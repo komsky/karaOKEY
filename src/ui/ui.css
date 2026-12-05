@@ -476,6 +476,9 @@
 .k-tabs {
   --c: var(--p1);
   display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+  flex-wrap: wrap;
   gap: 0.3rem;
   padding: 0.3rem;
   border-radius: calc(var(--r-md) + 0.3rem);
@@ -566,12 +569,11 @@
   position: fixed;
   z-index: 100;
   bottom: 2rem;
-  left: 50%;
-  transform: translateX(-50%);
+  right: var(--pad-x);
   display: flex;
   flex-direction: column;
   gap: 0.6rem;
-  align-items: center;
+  align-items: flex-end;
   pointer-events: none;
 }
 .k-toast {

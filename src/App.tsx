@@ -15,6 +15,8 @@ import { LeaderboardScreen } from "./party/LeaderboardScreen";
 import { SingScreen, ResultsScreen, EditorScreen, platform } from "./ui/deps";
 import { singFinished, singQuit, resultsContinue, editorClosed } from "./state/flow";
 import { setPreviewEnabled } from "./ui/preview";
+import { listenForSongDrops } from "./platform";
+import { toast } from "./state/toasts";
 import "./ui/ui.css";
 import "./ui/app.css";
 
@@ -56,7 +58,17 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     document.addEventListener("fullscreenchange", onFs);
+    // drop UltraStar folders/files anywhere on the window
+    const unDrop = listenForSongDrops(
+      (n) => {
+        if (n > 0) toast(`Added ${n} ${n === 1 ? "song" : "songs"}`, "ok");
+        else toast("No UltraStar songs found in what you dropped", "warn");
+        void useLibraryStore.getState().refresh();
+      },
+      (e) => toast(String((e as Error)?.message ?? e), "error"),
+    );
     return () => {
+      unDrop();
       dispose();
       window.removeEventListener("keydown", onKey);
       document.removeEventListener("fullscreenchange", onFs);
