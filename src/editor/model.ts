@@ -4,7 +4,7 @@
  * so the UI can keep an unlimited undo/redo stack of snapshots and preview drags from a base state.
  * Times are seconds (song time), pitches MIDI, exactly like src/chart/types.ts.
  */
-import type { Line, Note, NoteKind, Song } from "../chart/types";
+import type { AlignedWord, Analysis, Line, Note, NoteKind, Song } from "../chart/types";
 
 export interface NoteRef {
   line: number;
@@ -488,4 +488,45 @@ export class History<T> {
     this.future = [];
     this.present = present;
   }
+}
+
+/* ------------------------------------------------------------------ analyzer word confidence */
+
+
+function overlaps(a0: number, a1: number, b0: number, b1: number): boolean {
+  return Math.min(a1, b1) - Math.max(a0, b0) > 0.005;
+}
+
+/**
+ * Notes parsed from song.txt carry no confidence; take it from analysis.json words
+ * (lowest confidence of the words overlapping a note). Notes that already have a confidence are kept.
+ */
+export function withWordConfidence(song: Song, words: AlignedWord[] | undefined): Song {
+  if (!words?.length) return song;
+  const s = cloneSong(song);
+  const sorted = [...words].sort((a, b) => a.start - b.start);
+  for (const t of s.tracks)
+    for (const l of t.lines)
+      for (const n of l.notes) {
+        if (n.confidence !== undefined) continue;
+        const e = n.start + n.duration;
+        let c: number | undefined;
+        for (const w of sorted) {
+          if (w.start > e) break;
+          if (overlaps(n.start, e, w.start, w.end)) c = c === undefined ? w.confidence : Math.min(c, w.confidence);
+        }
+        if (c !== undefined) n.confidence = c;
+      }
+  return s;
+}
+
+/** After saving: words overlapping trusted notes (confidence 1) become trusted in analysis.json too. */
+export function trustWords(analysis: Analysis, song: Song): Analysis {
+  const trusted = song.tracks.flatMap((t) => t.lines.flatMap((l) => l.notes)).filter((n) => n.confidence === 1);
+  const words = analysis.words.map((w) =>
+    w.confidence < 1 && trusted.some((n) => overlaps(n.start, n.start + n.duration, w.start, w.end))
+      ? { ...w, confidence: 1 }
+      : w,
+  );
+  return { ...analysis, words };
 }

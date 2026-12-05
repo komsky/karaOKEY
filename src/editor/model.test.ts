@@ -241,3 +241,22 @@ describe("waveform", () => {
     expect(snapTo(1.6, on, 0.05)).toBeNull();
   });
 });
+
+describe("analysis word confidence", () => {
+  it("maps word confidence onto notes and trusts words of edited notes", async () => {
+    const { withWordConfidence, trustWords } = await import("./model");
+    const s0 = song();
+    s0.tracks[0].lines[1].notes.forEach((x) => delete x.confidence);
+    const words = [
+      { word: "world", start: 3, end: 3.4, confidence: 0.2, line: 1 },
+      { word: "now", start: 3.5, end: 4.1, confidence: 0.9, line: 1 },
+    ];
+    const s1 = withWordConfidence(s0, words);
+    expect(s1.tracks[0].lines[1].notes[0].confidence).toBe(0.2);
+    expect(s1.tracks[0].lines[1].notes[1].confidence).toBe(0.9);
+    const ed = moveNotes({ song: s1, track: 0, sel: [] }, [{ line: 1, note: 0 }], 0.01);
+    const a = trustWords({ version: 1, audioHash: "", durationSec: 10, words, sections: [], f0: { hopSec: 0.01, hz: [] }, alignmentSource: "ctc" }, ed.song);
+    expect(a.words[0].confidence).toBe(1);
+    expect(a.words[1].confidence).toBe(0.9);
+  });
+});
