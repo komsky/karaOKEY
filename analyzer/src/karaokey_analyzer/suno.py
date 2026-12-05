@@ -142,13 +142,6 @@ def parse_clip_json(data: Any, clip_id: str) -> SunoClip:
     )
 
 
-def _json_unescape(s: str) -> str:
-    try:
-        return json.loads('"' + s + '"')
-    except Exception:
-        return s.replace("\\n", "\n").replace('\\"', '"')
-
-
 def parse_song_page(html: str, clip_id: str) -> SunoClip:
     """Best-effort scrape of the public song page (og: tags + embedded Next.js data)."""
     def meta(prop: str) -> str:
@@ -166,23 +159,33 @@ def parse_song_page(html: str, clip_id: str) -> SunoClip:
         clip.title = re.sub(r"\s*\|\s*Suno$", "", title).strip()
     clip.image_url = meta("og:image")
     clip.audio_url = meta("og:audio") or meta("og:audio:url")
-    # Embedded flight data: the clip JSON appears with escaped quotes inside self.__next_f.push([...]).
-    for pat in (r'\\"prompt\\":\\"((?:[^"\\]|\\\\.|\\[^"])*?)\\"', r'"prompt":"((?:[^"\\]|\\.)*)"'):
-        m = re.search(pat, html)
-        if m:
-            s = m.group(1)
-            s = _json_unescape(s)
-            if "\\n" in s or '\\"' in s:
-                s = _json_unescape(s)
-            clip.lyrics = s
-            break
-    for key, attr in (("tags", "tags"), ("display_name", "artist")):
+    # Embedded Next.js flight data: JSON-encoded string chunks inside self.__next_f.push([1, "..."]).
+    texts = [html]
+    for m in re.finditer(r'self\.__next_f\.push\(\[\d+,\s*("(?:[^"\\]|\\.)*")\]\)', html):
+        try:
+            texts.append(json.loads(m.group(1)))
+        except Exception:
+            pass
+    blob = "".join(texts[1:]) + texts[0]
+    for key, attr in (("prompt", "lyrics"), ("tags", "tags"), ("display_name", "artist"), ("title", "title"), ("audio_url", "audio_url"), ("image_large_url", "image_url")):
         if getattr(clip, attr):
             continue
-        m = re.search(r'\\?"' + key + r'\\?":\\?"([^"\\]*)', html)
-        if m:
-            setattr(clip, attr, m.group(1))
+        val = _find_json_string(blob, key)
+        if val:
+            setattr(clip, attr, val)
     return clip
+
+
+def _find_json_string(text: str, key: str) -> Optional[str]:
+    dec = json.JSONDecoder()
+    for m in re.finditer(r'"' + re.escape(key) + r'"\s*:\s*"', text):
+        try:
+            val, _ = dec.raw_decode(text, m.end() - 1)
+            if isinstance(val, str) and val.strip():
+                return val
+        except Exception:
+            continue
+    return None
 
 
 def _html_unescape(s: str) -> str:

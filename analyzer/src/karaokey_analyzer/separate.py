@@ -82,7 +82,8 @@ def separate(audio_path: Path, out_dir: Path, job=None) -> tuple[Optional[Path],
             work.mkdir()
             sep = _make_separator(work)
             sep.load_model(model_filename=model)
-            files = sep.separate(str(audio_path), custom_output_names=STEM_NAMES)
+            with _Heartbeat(job, model):
+                files = sep.separate(str(audio_path), custom_output_names=STEM_NAMES)
             files = [Path(f) if os.path.isabs(f) else work / f for f in files]
             v, i = pick_stems(files, work)
             shutil.move(str(v), vocals)
@@ -94,6 +95,37 @@ def separate(audio_path: Path, out_dir: Path, job=None) -> tuple[Optional[Path],
                 raise
             log.warning("separation with %s failed: %s", model, e)
     return None, None, "none"
+
+
+class _Heartbeat:
+    """Emit slowly advancing progress while a long blocking separation runs (no callbacks from the library)."""
+
+    def __init__(self, job, model: str, lo: float = 0.2, hi: float = 0.53, tau: float = 240.0):
+        self.job, self.model, self.lo, self.hi, self.tau = job, model, lo, hi, tau
+
+    def __enter__(self):
+        import threading
+        import time
+
+        self._stop = threading.Event()
+        t0 = time.monotonic()
+
+        def run():
+            import math
+
+            while not self._stop.wait(3.0):
+                el = time.monotonic() - t0
+                p = self.lo + (self.hi - self.lo) * (1 - math.exp(-el / self.tau))
+                if self.job:
+                    self.job.progress("separate", p, f"separating vocals ({self.model}) {el:.0f} s")
+
+        self._t = threading.Thread(target=run, daemon=True)
+        self._t.start()
+        return self
+
+    def __exit__(self, *a):
+        self._stop.set()
+        return False
 
 
 def pick_stems(files: list[Path], work: Path) -> tuple[Path, Path]:
