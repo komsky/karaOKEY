@@ -54,6 +54,8 @@ export interface Scorer {
   readonly state: ScoreState;
   /** final result after song end */
   finish(): ScoreState;
+  /** 0..1 fraction of this note credited so far (for filling note bars); 0 for unknown/freestyle notes */
+  noteHit(note: Note): number;
 }
 
 export type CreateScorer = (song: Song, trackIndex: number, difficulty: Difficulty) => Scorer;
