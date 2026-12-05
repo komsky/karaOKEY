@@ -59,13 +59,10 @@ def available_engines() -> list[str]:
         eng.append("swift-f0")
     except Exception:
         pass
-    try:
-        import rmvpe_onnx  # noqa: F401
+    import importlib.util
 
-        if rmvpe_model_path().exists():
-            eng.append("rmvpe")
-    except Exception:
-        pass
+    if importlib.util.find_spec("rmvpe_onnx") is not None and rmvpe_model_path().exists():
+        eng.append("rmvpe")
     eng.append("yin")
     return eng
 

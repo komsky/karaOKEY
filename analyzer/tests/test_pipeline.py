@@ -143,3 +143,17 @@ def test_import_from_suno_mocked(synth_song, tmp_path, monkeypatch):
         assert im.format == "JPEG" and im.getpixel((5, 5))[0] > 200
     txt = (sd / "song.txt").read_text()
     assert "#TITLE:Neon Heart" in txt and "#ARTIST:DJ Test" in txt
+
+
+def test_import_polish_lyrics(synth_song, tmp_path, monkeypatch):
+    monkeypatch.setenv("KARAOKEY_ALIGN", "fallback")
+    d, _ = synth_song
+    ly = "[Zwrotka]\nKocham cię nad życie\nZawsze będę z tobą\n[Refren]\nŚwieci gwiazda nocą\nNie odchodź już"
+    res = import_song({"libraryDir": str(tmp_path), "audioPath": str(d / "song.wav"), "vocalsPath": str(d / "vocals.wav"),
+                       "lyrics": ly, "title": "Gwiazda", "artist": "Zespół"})
+    sd = Path(res["songDir"])
+    txt = (sd / "song.txt").read_text(encoding="utf-8")
+    assert "#LANGUAGE:Polish" in txt and "ży" in txt
+    a = json.loads((sd / "analysis.json").read_text(encoding="utf-8"))
+    assert a["language"] == "pl" and [s["name"] for s in a["sections"]] == ["Zwrotka", "Refren"]
+    assert txt.count("\n- ") == 3

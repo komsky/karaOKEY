@@ -188,13 +188,10 @@ def mms_model_dir() -> Path:
 
 
 def ctc_available() -> bool:
-    try:
-        import torch  # noqa: F401
-        import transformers  # noqa: F401
+    """Cheap check (no heavy import): torch + transformers installed."""
+    import importlib.util
 
-        return True
-    except Exception:
-        return False
+    return all(importlib.util.find_spec(m) is not None for m in ("torch", "transformers"))
 
 
 def ensure_mms(progress=None) -> Path:

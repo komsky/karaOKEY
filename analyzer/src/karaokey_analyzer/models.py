@@ -29,11 +29,9 @@ def _spec() -> list[dict]:
 
 
 def _has(mod: str) -> bool:
-    try:
-        __import__(mod)
-        return True
-    except Exception:
-        return False
+    import importlib.util
+
+    return importlib.util.find_spec(mod) is not None
 
 
 def list_models() -> dict:

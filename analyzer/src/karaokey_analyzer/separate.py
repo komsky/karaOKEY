@@ -24,12 +24,9 @@ def separation_dir() -> Path:
 
 
 def separator_available() -> bool:
-    try:
-        import audio_separator  # noqa: F401
+    import importlib.util
 
-        return True
-    except Exception:
-        return False
+    return importlib.util.find_spec("audio_separator") is not None and importlib.util.find_spec("torch") is not None
 
 
 def model_candidates() -> list[str]:

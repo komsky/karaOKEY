@@ -22,7 +22,7 @@ class Server:
         self.lock = threading.Lock()
         self.heavy = threading.Lock()  # one import / download at a time
         self.jobs: dict[str, Job] = {}
-        self.pool = ThreadPoolExecutor(max_workers=4)
+        self.pool = ThreadPoolExecutor(max_workers=16)
         self.methods: dict[str, Callable[[dict, Any], Any]] = {
             "ping": self.ping,
             "import": self.import_,
