@@ -1,0 +1,53 @@
+#VERSION:1.2.0
+#TITLE:Rocket Sauce
+#ARTIST:Fixture Crew
+#LANGUAGE:English
+#GENRE:Test
+#YEAR:2026
+#CREATOR:KaraOKEY fixtures
+#AUDIO:audio.mp3
+#MP3:audio.mp3
+#VOCALS:vocals.mp3
+#INSTRUMENTAL:instrumental.mp3
+#COVER:cover.jpg
+#BPM:480
+#GAP:2000
+#PREVIEWSTART:2.0
+: 0 7 9 Hot 
+: 8 7 9 hot 
+: 16 7 12 rock
+: 24 7 9 et 
+* 32 31 7 sauce 
+- 63
+: 128 7 4 pour 
+: 136 7 7 it 
+: 144 7 9 on 
+: 152 7 7 the 
+* 160 31 4 moon 
+- 191
+F 256 31 9 Yeah 
+F 288 15 7 come 
+F 304 15 4 on 
+- 319
+R 384 7 0 chop 
+R 392 7 0 the 
+R 400 7 0 chil
+R 408 7 0 li 
+R 416 7 0 mix 
+R 424 7 0 it 
+G 432 15 0 up 
+- 447
+R 512 7 0 stir 
+R 520 7 0 it 
+R 528 7 0 in 
+R 536 7 0 the 
+R 544 7 0 cos
+R 552 7 0 mic 
+G 560 15 0 cup 
+- 575
+: 640 7 9 Hot 
+: 648 7 9 hot 
+: 656 7 12 rock
+: 664 7 9 et 
+* 672 47 16 sauce 
+E

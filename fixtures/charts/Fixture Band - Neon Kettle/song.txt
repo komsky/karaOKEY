@@ -1,0 +1,63 @@
+#VERSION:1.2.0
+#TITLE:Neon Kettle
+#ARTIST:Fixture Band
+#LANGUAGE:English
+#GENRE:Test
+#YEAR:2026
+#CREATOR:KaraOKEY fixtures
+#AUDIO:audio.mp3
+#MP3:audio.mp3
+#VOCALS:vocals.mp3
+#INSTRUMENTAL:instrumental.mp3
+#COVER:cover.jpg
+#BPM:480
+#GAP:2000
+#PREVIEWSTART:2.0
+: 0 7 4 The 
+: 8 7 7 ket
+: 16 15 7 tle 
+: 32 15 9 hums 
+: 48 7 7 a 
+: 56 23 4 song 
+- 79
+: 192 7 4 steam 
+: 200 7 2 is 
+: 208 7 4 ris
+: 216 7 7 ing 
+: 224 31 4 slow 
+- 255
+: 320 7 0 lit 
+: 328 7 2 by 
+: 336 15 4 neon 
+: 352 7 2 in 
+: 360 7 0 the 
+: 368 7 2 kit
+: 376 23 4 chen 
+- 399
+: 512 15 7 pour 
+: 528 7 4 a 
+: 536 15 2 cup 
+: 552 7 2 and 
+: 560 31 0 go 
+- 591
+: 704 15 7 Oh 
+: 720 7 9 ne
+: 728 7 7 on 
+: 736 7 4 ket
+: 744 7 2 tle 
+: 752 31 4 shine 
+- 783
+: 896 15 9 sing 
+: 912 7 7 me 
+: 920 7 4 back 
+: 928 7 2 to 
+: 936 7 4 morn
+: 944 31 0 ing 
+- 975
+: 1088 7 7 ne
+: 1096 7 9 on 
+: 1104 7 7 ket
+: 1112 7 4 tle 
+: 1120 15 2 shine 
+: 1136 47 0 on 
+E

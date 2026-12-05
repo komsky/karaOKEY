@@ -1,0 +1,74 @@
+#VERSION:1.2.0
+#TITLE:Two Lanterns
+#ARTIST:Fixture Duo
+#LANGUAGE:English
+#GENRE:Test
+#YEAR:2026
+#CREATOR:KaraOKEY fixtures
+#AUDIO:audio.mp3
+#MP3:audio.mp3
+#VOCALS:vocals.mp3
+#INSTRUMENTAL:instrumental.mp3
+#COVER:cover.jpg
+#BPM:480
+#GAP:2000
+#PREVIEWSTART:2.0
+#P1:Ada
+#P2:Ben
+P1
+: 0 7 2 I 
+: 8 15 7 hold 
+: 24 7 9 a 
+: 32 7 11 lan
+: 40 7 9 tern 
+: 48 31 7 high 
+- 79
+: 384 15 7 yours 
+: 400 7 9 is 
+: 408 23 11 gold 
+: 432 7 9 and 
+: 440 7 7 mine 
+: 448 7 9 is 
+: 456 23 7 blue 
+- 479
+: 768 15 7 Two 
+: 784 7 9 lan
+: 792 7 11 terns 
+: 800 7 9 on 
+: 808 7 7 the 
+: 816 31 9 road 
+- 847
+: 960 7 11 we 
+: 968 7 9 walk 
+: 976 7 7 un
+: 984 7 4 til 
+: 992 7 2 the 
+: 1000 47 7 dawn 
+P2
+: 192 7 -1 I 
+: 200 15 2 hold 
+: 216 7 4 one 
+: 224 15 2 down 
+: 240 31 -1 low 
+- 271
+: 576 7 2 the 
+: 584 15 4 night 
+: 600 7 2 is 
+: 608 15 -1 long 
+: 624 7 -3 for 
+: 632 31 -5 two 
+- 663
+: 768 15 7 Two 
+: 784 7 9 lan
+: 792 7 11 terns 
+: 800 7 9 on 
+: 808 7 7 the 
+: 816 31 9 road 
+- 847
+: 960 7 11 we 
+: 968 7 9 walk 
+: 976 7 7 un
+: 984 7 4 til 
+: 992 7 2 the 
+: 1000 47 7 dawn 
+E

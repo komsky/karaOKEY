@@ -1,0 +1,49 @@
+#VERSION:1.2.0
+#TITLE:Mała Chmurka
+#ARTIST:Fixture Chór
+#LANGUAGE:Polish
+#GENRE:Test
+#YEAR:2026
+#CREATOR:KaraOKEY fixtures
+#AUDIO:audio.mp3
+#MP3:audio.mp3
+#VOCALS:vocals.mp3
+#INSTRUMENTAL:instrumental.mp3
+#COVER:cover.jpg
+#BPM:480
+#GAP:2000
+#PREVIEWSTART:2.0
+: 0 7 2 Ma
+: 8 7 5 ła 
+: 16 7 9 chmur
+: 24 7 7 ka 
+: 32 7 5 le
+: 40 7 4 ci 
+: 48 7 2 w 
+: 56 23 9 dal 
+- 79
+: 192 7 5 nad 
+: 200 7 7 łą
+: 208 15 9 ką 
+: 224 7 7 i 
+: 232 7 5 nad 
+: 240 7 4 la
+: 248 23 2 sem 
+- 271
+: 384 15 9 Leć 
+: 400 7 10 chmur
+: 408 7 9 ko 
+: 416 15 7 leć 
+: 432 7 5 da
+: 440 7 4 le
+: 448 31 2 ko 
+- 479
+: 576 7 5 wróć 
+: 584 7 4 do 
+: 592 15 2 nas 
+: 608 7 1 z 
+: 616 7 2 cie
+: 624 7 4 płym 
+: 632 7 4 desz
+: 640 39 2 czem 
+E

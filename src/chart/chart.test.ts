@@ -156,7 +156,7 @@ describe("fixtures", () => {
     const f = path.join(root, d, "song.txt");
     if (!existsSync(f)) continue;
     it(`round-trips ${d}`, () => {
-      const s = parseUltraStar(decodeText(readFileSync(f).buffer as ArrayBuffer));
+      const s = parseUltraStar(decodeText(new Uint8Array(readFileSync(f))));
       expect(s.header.title).not.toBe("");
       expect(allNotes(s.tracks[0]).length).toBeGreaterThan(5);
       const back = parseUltraStar(writeUltraStar(s));
