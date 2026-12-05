@@ -1,3 +1,139 @@
+import { useEffect } from "react";
+import { useRouter, isImmersive, type Route } from "./state/router";
+import { useSettings } from "./state/settings";
+import { useLibraryStore } from "./state/library";
+import { installNav, focusFirst } from "./ui/nav";
+import { ToastHost } from "./ui/components";
+import { TopBar } from "./ui/TopBar";
+import { StageBackdrop } from "./ui/StageBackdrop";
+import { LibraryScreen } from "./ui/screens/LibraryScreen";
+import { ImportScreen } from "./ui/screens/ImportScreen";
+import { SettingsScreen } from "./ui/screens/SettingsScreen";
+import { PartyLobby } from "./party/PartyLobby";
+import { NextUpScreen } from "./party/NextUpScreen";
+import { LeaderboardScreen } from "./party/LeaderboardScreen";
+import { SingScreen, ResultsScreen, EditorScreen, platform } from "./ui/deps";
+import { singFinished, singQuit, resultsContinue, editorClosed } from "./state/flow";
+import { setPreviewEnabled } from "./ui/preview";
+import "./ui/ui.css";
+import "./ui/app.css";
+
+async function toggleFullscreen() {
+  const s = useSettings.getState();
+  const on = !s.fullscreen;
+  s.set("fullscreen", on);
+  try {
+    await platform.setFullscreen(on);
+  } catch {
+    /* ignore */
+  }
+}
+
 export default function App() {
-  return <div style={{ padding: 40 }}>KaraOKEY: app shell coming (W7)</div>;
+  const route = useRouter((s) => s.route);
+
+  useEffect(() => {
+    void useSettings
+      .getState()
+      .load()
+      .then(() => {
+        const s = useSettings.getState();
+        if (s.fullscreen && platform.kind === "tauri") void platform.setFullscreen(true).catch(() => undefined);
+      });
+    void useLibraryStore.getState().refresh();
+    const dispose = installNav({
+      enabled: () => !isImmersive(useRouter.getState().route.name),
+      onBack: () => useRouter.getState().back(),
+    });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "F11") {
+        e.preventDefault();
+        void toggleFullscreen();
+      }
+    };
+    const onFs = () => {
+      if (platform.kind === "web") useSettings.setState({ fullscreen: !!document.fullscreenElement });
+    };
+    window.addEventListener("keydown", onKey);
+    document.addEventListener("fullscreenchange", onFs);
+    return () => {
+      dispose();
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("fullscreenchange", onFs);
+    };
+  }, []);
+
+  // no preview audio while singing/editing; refocus on screen change
+  useEffect(() => {
+    setPreviewEnabled(!isImmersive(route.name));
+    if (isImmersive(route.name)) return;
+    const t = setTimeout(() => {
+      const main = document.querySelector<HTMLElement>("[data-screen]");
+      const a = document.activeElement;
+      if (main && (!a || a === document.body || !document.contains(a))) focusFirst(main);
+    }, 60);
+    return () => clearTimeout(t);
+  }, [route]);
+
+  if (isImmersive(route.name)) {
+    return (
+      <div className="app app--immersive">
+        <Immersive route={route} />
+        <ToastHost />
+      </div>
+    );
+  }
+
+  return (
+    <div className="app">
+      <StageBackdrop />
+      <TopBar />
+      <main className="app__main" key={route.name} data-screen={route.name}>
+        <Screen route={route} />
+      </main>
+      <ToastHost />
+    </div>
+  );
+}
+
+function Screen({ route }: { route: Route }) {
+  switch (route.name) {
+    case "library":
+      return <LibraryScreen />;
+    case "import":
+      return <ImportScreen />;
+    case "settings":
+      return <SettingsScreen />;
+    case "party":
+      return <PartyLobby />;
+    case "nextUp":
+      return <NextUpScreen />;
+    case "leaderboard":
+      return <LeaderboardScreen final={route.final} />;
+    default:
+      return null;
+  }
+}
+
+function Immersive({ route }: { route: Route }) {
+  switch (route.name) {
+    case "sing":
+      return (
+        <SingScreen
+          key={route.entry.id + route.players.map((p) => p.name).join()}
+          entry={route.entry}
+          players={route.players}
+          onFinish={(results) => singFinished(route.entry, route.players, results, route.origin)}
+          onQuit={() => singQuit(route.origin)}
+        />
+      );
+    case "results":
+      return (
+        <ResultsScreen entry={route.entry} players={route.players} results={route.results} onContinue={() => resultsContinue(route.origin)} />
+      );
+    case "editor":
+      return <EditorScreen entry={route.entry} onClose={(saved) => editorClosed(saved)} />;
+    default:
+      return null;
+  }
 }

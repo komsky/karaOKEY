@@ -1,1 +1,143 @@
-body{margin:0;background:#0E0B1F;color:#F3F0FF;font-family:Inter,system-ui,sans-serif}
+/* KaraOKEY global styles + design tokens (W7). Component styles live in src/ui/ui.css. */
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource/inter/800.css";
+@import "@fontsource/space-grotesk/500.css";
+@import "@fontsource/space-grotesk/700.css";
+
+:root {
+  color-scheme: dark;
+  /* stage */
+  --stage: #0e0b1f;
+  --stage-deep: #08061a;
+  --panel: #1a1533;
+  --panel-2: #221a42;
+  --panel-3: #2a2152;
+  --line: #2e2752;
+  --line-2: #3a3266;
+  --ink: #f3f0ff;
+  --ink-2: #c9c3e0;
+  --mute: #a9a2c6;
+  /* accents */
+  --p1: #ff3d8b;
+  --p1-soft: #ff9cc2;
+  --p1-ink: #1a0612;
+  --p2: #3de0ff;
+  --p2-soft: #9befff;
+  --p2-ink: #04161c;
+  --gold: #ffc53d;
+  --gold-ink: #2a1d00;
+  --ok: #7cf0a9;
+  --amber: #ffa53d;
+  --danger: #ff5d6c;
+  --violet: #8b5cff;
+  /* type */
+  --font-display: "Space Grotesk", "Inter", system-ui, sans-serif;
+  --font-ui: "Inter", system-ui, sans-serif;
+  --fs-xs: 0.78rem;
+  --fs-sm: 0.89rem;
+  --fs-md: 1rem;
+  --fs-lg: 1.25rem;
+  --fs-xl: 1.6rem;
+  --fs-2xl: 2.2rem;
+  --fs-3xl: 3rem;
+  --fs-4xl: 4.2rem;
+  /* shape */
+  --r-sm: 0.5rem;
+  --r-md: 0.8rem;
+  --r-lg: 1.2rem;
+  --r-xl: 1.8rem;
+  --gap: 1.2rem;
+  --pad-x: clamp(1.2rem, 3.2vw, 4rem);
+  --ring: 0 0 0 0.18rem var(--stage), 0 0 0 0.36rem var(--p2), 0 0 1.6rem 0.2rem rgba(61, 224, 255, 0.45);
+  --glow-p1: 0 0 2rem rgba(255, 61, 139, 0.45);
+  --glow-p2: 0 0 2rem rgba(61, 224, 255, 0.4);
+  --glow-gold: 0 0 2rem rgba(255, 197, 61, 0.45);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --t-fast: 140ms;
+  --t-med: 260ms;
+}
+
+/* 10-foot type scale: 1rem = 18px at 1080p, 36px at 4K, never below 14px */
+html {
+  font-size: max(14px, 1.66vmin);
+  height: 100%;
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  min-width: 0;
+}
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--stage);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--fs-md);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+}
+#root {
+  height: 100%;
+}
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-display);
+  line-height: 1.05;
+  margin: 0;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+p {
+  margin: 0;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+input,
+textarea {
+  user-select: text;
+}
+:focus {
+  outline: none;
+}
+:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+::selection {
+  background: rgba(255, 61, 139, 0.45);
+}
+::-webkit-scrollbar {
+  width: 0.6rem;
+  height: 0.6rem;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line-2);
+  border-radius: 1rem;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}

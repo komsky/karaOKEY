@@ -1,0 +1,79 @@
+import { create } from "zustand";
+import type { Difficulty } from "../score/types";
+import { platform, getAudioEngine } from "../ui/deps";
+
+export interface Settings {
+  playerName: string;
+  micDeviceId?: string;
+  micChannel: number;
+  /** manual / calibrated latency per mic deviceId, ms */
+  micLatency: Record<string, number>;
+  defaultDifficulty: Difficulty;
+  /** guide vocal default volume, 0..100 */
+  guideVolume: number;
+  sunoToken: string;
+  fullscreen: boolean;
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  playerName: "Singer 1",
+  micDeviceId: undefined,
+  micChannel: 0,
+  micLatency: {},
+  defaultDifficulty: "easy",
+  guideVolume: 30,
+  sunoToken: "",
+  fullscreen: false,
+};
+
+export { DEFAULT_LATENCY_MS } from "../audio";
+
+/** the audio engine owns per-device latency (localStorage); we mirror it for rendering */
+function engineLatencies(): Record<string, number> {
+  try {
+    return JSON.parse(localStorage.getItem("karaokey.micLatencyMs") || "{}") || {};
+  } catch {
+    return {};
+  }
+}
+
+interface SettingsState extends Settings {
+  loaded: boolean;
+  load(): Promise<void>;
+  set<K extends keyof Settings>(key: K, value: Settings[K]): void;
+  latencyFor(deviceId?: string): number;
+  setLatency(deviceId: string | undefined, ms: number): void;
+}
+
+const KEYS = Object.keys(DEFAULT_SETTINGS) as (keyof Settings)[];
+
+export const useSettings = create<SettingsState>((set, get) => ({
+  ...DEFAULT_SETTINGS,
+  loaded: false,
+  async load() {
+    const entries = await Promise.all(
+      KEYS.map(async (k) => [k, await platform.getSetting(k, DEFAULT_SETTINGS[k]).catch(() => DEFAULT_SETTINGS[k])] as const),
+    );
+    const guide = await platform.getSetting<number | null>("stage.guideVolume", null).catch(() => null);
+    set({
+      ...Object.fromEntries(entries),
+      ...(typeof guide === "number" ? { guideVolume: Math.round(guide * 100) } : {}),
+      micLatency: engineLatencies(),
+      loaded: true,
+    } as Partial<SettingsState>);
+  },
+  set(key, value) {
+    set({ [key]: value } as Partial<SettingsState>);
+    void platform.setSetting(key, value).catch(() => undefined);
+    // the sing screen reads its guide volume (0..1) from this key
+    if (key === "guideVolume") void platform.setSetting("stage.guideVolume", (value as number) / 100).catch(() => undefined);
+  },
+  latencyFor(deviceId) {
+    void get().micLatency; // re-render dependency
+    return getAudioEngine().getLatency(deviceId ?? "default");
+  },
+  setLatency(deviceId, ms) {
+    getAudioEngine().setLatency(deviceId ?? "default", Math.round(ms));
+    set({ micLatency: engineLatencies() });
+  },
+}));
