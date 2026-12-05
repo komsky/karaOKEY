@@ -1,0 +1,174 @@
+name: Build
+
+# Windows installer (NSIS .exe + .msi) on every push to claude/** and master, published as a
+# workflow artifact AND as the rolling "nightly" prerelease (downloadable without logging in):
+#   https://github.com/komsky/karaokey/releases/tag/nightly
+
+on:
+  push:
+    branches: ["claude/**", "master", "main"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # Shallow clone of the pushed ref. The repo uses the SHA-256 object format, which
+  # actions/checkout (git init + fetch into a SHA-1 repo) does not handle; `git clone`
+  # negotiates the object format with the server.
+  CLONE_URL: https://github.com/${{ github.repository }}.git
+
+jobs:
+  windows:
+    name: Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 60
+    concurrency:
+      group: windows-${{ github.ref }}
+      cancel-in-progress: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Clone (SHA-256 repo)
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git --version
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" \
+            clone --depth 50 --branch "${GITHUB_REF_NAME}" "$CLONE_URL" .
+          if git cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then git checkout --detach "$GITHUB_SHA"; fi
+          echo "Building $(git rev-parse HEAD) (event sha ${GITHUB_SHA})"
+          echo "BUILD_SHA=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_ENV"
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Stage resources (analyzer source + uv.exe)
+        run: |
+          node scripts/prepare-resources.mjs
+          ls -la src-tauri/resources src-tauri/resources/bin
+          src-tauri/resources/bin/uv.exe --version
+
+      - name: Build installer
+        run: pnpm tauri build
+
+      - name: Collect installers
+        run: |
+          mkdir -p out
+          cp src-tauri/target/release/bundle/nsis/*.exe out/
+          cp src-tauri/target/release/bundle/msi/*.msi out/ || echo "no msi"
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KaraOKEY-windows-${{ env.BUILD_SHA }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 14
+
+      # Rolling "nightly" prerelease: drop the old release + tag, then recreate at this commit.
+      - name: Remove previous nightly
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release delete nightly --cleanup-tag --yes -R "${{ github.repository }}" || echo "no previous nightly"
+
+      - name: Publish nightly prerelease
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: nightly
+          name: KaraOKEY nightly
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          make_latest: false
+          body: |
+            Automated Windows build of `${{ github.ref_name }}` at `${{ env.BUILD_SHA }}` (run #${{ github.run_number }}).
+
+            **Install:** download `KaraOKEY_*_x64-setup.exe` below and run it (per-user install, no admin needed).
+            Windows SmartScreen may warn because the installer is unsigned: click *More info* -> *Run anyway*.
+            The `.msi` is an alternative installer for the same build.
+
+            First run: open Settings -> **Set up AI analyzer** (downloads Python + AI packages once, a few GB).
+          files: out/*
+          fail_on_unmatched_files: true
+
+  checks:
+    name: Typecheck, tests, analyzer tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Clone (SHA-256 repo)
+        run: |
+          git clone --depth 50 --branch "${GITHUB_REF_NAME}" "$CLONE_URL" .
+          if git cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then git checkout --detach "$GITHUB_SHA"; fi
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Unit tests (vitest)
+        run: pnpm test
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Analyzer tests (pytest)
+        if: hashFiles('analyzer/pyproject.toml') != ''
+        working-directory: analyzer
+        run: uv run --python 3.11 pytest -q
+
+  rust:
+    name: Rust check + tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Clone (SHA-256 repo)
+        run: |
+          git clone --depth 50 --branch "${GITHUB_REF_NAME}" "$CLONE_URL" .
+          if git cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then git checkout --detach "$GITHUB_SHA"; fi
+
+      - name: System libraries for Tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Placeholder frontend + resources
+        run: |
+          mkdir -p dist && [ -f dist/index.html ] || echo '<!doctype html><title>KaraOKEY</title>' > dist/index.html
+          node scripts/prepare-resources.mjs --skip-uv
+
+      - name: cargo test
+        working-directory: src-tauri
+        run: cargo test --locked
