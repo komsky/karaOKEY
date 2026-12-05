@@ -391,6 +391,8 @@ export function EditorScreen(props: EditorScreenProps) {
   useEffect(() => {
     const l = linesOf(st.song, st.track)[0];
     if (l) {
+      const r = remPx();
+      viewRef.current.pps = Math.max(60, (window.innerWidth - 25 * r) / 9);
       viewRef.current.t0 = Math.max(-0.5, l.start - 1.5);
       seek(Math.max(0, l.start - 1));
     }
@@ -808,6 +810,7 @@ export function EditorScreen(props: EditorScreenProps) {
     const tgt = e.target as HTMLElement | null;
     if (tgt && (tgt.tagName === "INPUT" || tgt.tagName === "TEXTAREA" || tgt.isContentEditable)) return;
     if (editing || shiftOpen || confirmClose) return;
+    if (tgt && tgt.tagName === "BUTTON") tgt.blur(); // keys belong to the editor, not the last clicked button
     const k = e.key;
     const ctrl = e.ctrlKey || e.metaKey;
     const S = H.present;
@@ -871,7 +874,7 @@ export function EditorScreen(props: EditorScreenProps) {
       const dir = k === "ArrowUp" ? 1 : -1;
       if (ctrl && S.sel.length) commit(moveNotes(S, S.sel, 0, dir), "pitch");
       else if (!ctrl) {
-        const li = (S.sel[0]?.line ?? focusRef.current) - dir;
+        const li = S.sel.length ? S.sel[0].line - dir : focusRef.current;
         if (li >= 0 && li < linesOf(S.song, S.track).length) jumpToLine(li);
       } else handled = false;
     } else if (ctrl || e.altKey) handled = false;

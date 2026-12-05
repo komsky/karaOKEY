@@ -663,3 +663,11 @@
   gap: 0.25rem;
   flex-wrap: wrap;
 }
+
+.ke-root button:focus {
+  outline: none;
+}
+.ke-root button:focus-visible {
+  outline: 2px solid var(--ke-p2);
+  outline-offset: 2px;
+}
