@@ -92,7 +92,8 @@ def test_align_ctc_with_fake_emissions(monkeypatch):
     ly = parse_lyrics("Zażółć gęślą 123")
     words = A.align_ctc(np.zeros(16000 * 3, np.float32), 16000, ly)
     assert [w.word for w in words] == ["Zażółć", "gęślą", "123"]
-    assert words[0].start == pytest.approx(0.2, abs=0.03) and words[0].end == pytest.approx(0.8, abs=0.05)
+    assert words[0].start == pytest.approx(0.2, abs=0.03)
+    assert words[0].end == pytest.approx(words[1].start)  # peaky CTC end extended to the next word
     assert words[1].start == pytest.approx(1.2, abs=0.03)
     assert words[0].confidence > 0.8
     assert words[2].confidence <= 0.2 and words[2].start >= words[1].end  # no letters -> interpolated

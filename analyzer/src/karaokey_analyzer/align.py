@@ -272,8 +272,22 @@ def align_ctc(audio: np.ndarray, sr: int, lyrics: Lyrics, job=None) -> list[Alig
         known.append(True)
     duration = len(a16) / 16000
     interpolate_missing(words, known, duration)
+    extend_ends(words, duration)
     fix_monotonic(words)
     return words
+
+
+def extend_ends(words: list[AlignedWord], duration: float, max_gap: float = 1.0, tail: float = 1.2) -> None:
+    """CTC emissions are peaky: a word 'ends' at its last letter spike although the vowel is sustained.
+    Extend each word to the next word's start (same line, short gap) or by `tail` at line ends; the pipeline
+    trims unvoiced stretches afterwards using the f0 curve."""
+    for i, w in enumerate(words):
+        nxt = words[i + 1] if i + 1 < len(words) else None
+        if nxt is not None and nxt.line == w.line and nxt.start - w.end <= max_gap:
+            w.end = max(w.end, nxt.start)
+        else:
+            limit = nxt.start if nxt is not None else duration
+            w.end = max(w.end, min(limit - 0.05, w.end + tail))
 
 
 # --------------------------------------------------------------------------------------------
