@@ -1,0 +1,409 @@
+"""Suno access: song URL -> clip metadata, audio, cover, and (unofficial, opt-in) word-aligned lyrics.
+
+The aligned-lyrics endpoint is unofficial and needs the user's own session token; the user
+explicitly opted in. Every response shape is parsed defensively since none of it is documented.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Optional
+
+log = logging.getLogger(__name__)
+
+API = "https://studio-api.prod.suno.com"
+CDN_AUDIO = "https://cdn1.suno.ai/{id}.mp3"
+CDN_IMAGE = "https://cdn2.suno.ai/image_large_{id}.jpeg"
+SONG_PAGE = "https://suno.com/song/{id}"
+CLERK = "https://clerk.suno.com"
+CLERK_JS = "5.15.0"
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+
+_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+_JWT = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$")
+
+
+def parse_suno_id(url_or_id: str) -> Optional[str]:
+    """Accepts https://suno.com/song/<uuid>, app.suno.ai/song/<uuid>, ...?sh=..., or a bare uuid."""
+    if not url_or_id:
+        return None
+    m = _UUID.search(url_or_id)
+    return m.group(0).lower() if m else None
+
+
+def parse_cookie(cookie: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for part in cookie.split(";"):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            out[k.strip()] = v.strip().strip('"')
+    return out
+
+
+def normalize_token(token: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    """Return (bearer_jwt, clerk_client_cookie). Accepts a bare JWT, 'Bearer x', or a full Cookie header."""
+    if not token:
+        return None, None
+    t = token.strip()
+    if t.lower().startswith("cookie:"):
+        t = t[7:].strip()
+    if t.lower().startswith("bearer "):
+        t = t[7:].strip()
+    if "=" in t and (";" in t or t.startswith("__") or not _JWT.match(t)):
+        jar = parse_cookie(t)
+        jwt = jar.get("__session")
+        if not jwt:
+            for k, v in jar.items():
+                if k.startswith("__session") and _JWT.match(v):
+                    jwt = v
+                    break
+        client = jar.get("__client")
+        if not client:
+            for k, v in jar.items():
+                if k.startswith("__client") and not k.startswith("__client_uat"):
+                    client = v
+                    break
+        return jwt, client
+    return t, None
+
+
+@dataclass
+class SunoWord:
+    text: str  # cleaned word text (no tags / newlines)
+    start: float
+    end: float
+    confidence: float
+    newline_before: bool = False
+    section: Optional[str] = None  # section tag that precedes this word
+
+
+@dataclass
+class SunoClip:
+    id: str
+    title: str = ""
+    artist: str = ""
+    lyrics: str = ""
+    tags: str = ""
+    audio_url: str = ""
+    image_url: str = ""
+    duration: Optional[float] = None
+    raw: Optional[dict] = None
+
+    def to_json(self) -> dict:
+        d = dict(self.__dict__)
+        d.pop("raw", None)
+        return d
+
+
+def _first(d: Any, *keys: str) -> Any:
+    for k in keys:
+        cur = d
+        ok = True
+        for part in k.split("."):
+            if isinstance(cur, dict) and part in cur and cur[part] not in (None, ""):
+                cur = cur[part]
+            else:
+                ok = False
+                break
+        if ok:
+            return cur
+    return None
+
+
+def parse_clip_json(data: Any, clip_id: str) -> SunoClip:
+    """Normalise the clip JSON (single clip, {'clips': [...]}, or a list)."""
+    clip = data
+    if isinstance(clip, dict) and isinstance(clip.get("clips"), list) and clip["clips"]:
+        clip = clip["clips"][0]
+    if isinstance(clip, list):
+        clip = next((c for c in clip if isinstance(c, dict) and c.get("id") == clip_id), clip[0] if clip else {})
+    if isinstance(clip, dict) and isinstance(clip.get("clip"), dict):
+        clip = clip["clip"]
+    if not isinstance(clip, dict):
+        raise ValueError("unexpected clip JSON")
+    md = clip.get("metadata") or {}
+    lyrics = _first(clip, "metadata.prompt", "lyrics", "prompt") or ""
+    if isinstance(md, dict) and md.get("type") == "gen" and md.get("gpt_description_prompt") and not md.get("prompt"):
+        lyrics = ""  # description-mode song without explicit lyrics; prompt was a description, not lyrics
+    dur = _first(clip, "metadata.duration", "duration")
+    return SunoClip(
+        id=str(clip.get("id") or clip_id),
+        title=str(_first(clip, "title") or "").strip(),
+        artist=str(_first(clip, "display_name", "handle", "user_display_name") or "").strip(),
+        lyrics=str(lyrics),
+        tags=str(_first(clip, "metadata.tags", "tags") or ""),
+        audio_url=str(_first(clip, "audio_url") or ""),
+        image_url=str(_first(clip, "image_large_url", "image_url") or ""),
+        duration=float(dur) if isinstance(dur, (int, float)) else None,
+        raw=clip,
+    )
+
+
+def _json_unescape(s: str) -> str:
+    try:
+        return json.loads('"' + s + '"')
+    except Exception:
+        return s.replace("\\n", "\n").replace('\\"', '"')
+
+
+def parse_song_page(html: str, clip_id: str) -> SunoClip:
+    """Best-effort scrape of the public song page (og: tags + embedded Next.js data)."""
+    def meta(prop: str) -> str:
+        m = re.search(r'<meta[^>]+(?:property|name)="' + re.escape(prop) + r'"[^>]+content="([^"]*)"', html)
+        if not m:
+            m = re.search(r'<meta[^>]+content="([^"]*)"[^>]+(?:property|name)="' + re.escape(prop) + '"', html)
+        return _html_unescape(m.group(1)) if m else ""
+
+    clip = SunoClip(id=clip_id)
+    title = meta("og:title")
+    m = re.match(r"^(.*?)\s+by\s+(.*?)(?:\s*\|\s*Suno)?$", title)
+    if m:
+        clip.title, clip.artist = m.group(1).strip(), m.group(2).strip()
+    else:
+        clip.title = re.sub(r"\s*\|\s*Suno$", "", title).strip()
+    clip.image_url = meta("og:image")
+    clip.audio_url = meta("og:audio") or meta("og:audio:url")
+    # Embedded flight data: the clip JSON appears with escaped quotes inside self.__next_f.push([...]).
+    for pat in (r'\\"prompt\\":\\"((?:[^"\\]|\\\\.|\\[^"])*?)\\"', r'"prompt":"((?:[^"\\]|\\.)*)"'):
+        m = re.search(pat, html)
+        if m:
+            s = m.group(1)
+            s = _json_unescape(s)
+            if "\\n" in s or '\\"' in s:
+                s = _json_unescape(s)
+            clip.lyrics = s
+            break
+    for key, attr in (("tags", "tags"), ("display_name", "artist")):
+        if getattr(clip, attr):
+            continue
+        m = re.search(r'\\?"' + key + r'\\?":\\?"([^"\\]*)', html)
+        if m:
+            setattr(clip, attr, m.group(1))
+    return clip
+
+
+def _html_unescape(s: str) -> str:
+    import html as _h
+
+    return _h.unescape(s)
+
+
+_SECTION_IN_WORD = re.compile(r"\[([^\]]*)\]")
+
+
+def parse_aligned_words(data: Any) -> list[SunoWord]:
+    """Parse the aligned_lyrics/v2 response defensively.
+
+    Known shape: {"aligned_words": [{"word", "start_s", "end_s", "success", "p_align"}], ...}.
+    Also tolerates a bare list, {"aligned_lyrics": [...]}, line objects with nested "words",
+    and start/end without the _s suffix (or in ms).
+    """
+    items: Any = data
+    if isinstance(data, dict):
+        for k in ("aligned_words", "alignedWords", "words", "aligned_lyrics", "alignment", "data"):
+            if isinstance(data.get(k), list):
+                items = data[k]
+                break
+        else:
+            items = []
+    if not isinstance(items, list):
+        return []
+    flat: list[tuple[dict, bool]] = []
+    for it in items:
+        if isinstance(it, dict) and isinstance(it.get("words"), list) and not _has_word_text(it):
+            for j, w in enumerate(it["words"]):
+                if isinstance(w, dict):
+                    flat.append((w, j == 0))
+        elif isinstance(it, dict):
+            flat.append((it, False))
+    out: list[SunoWord] = []
+    pending_section: Optional[str] = None
+    pending_newline = False
+    for w, line_start in flat:
+        text = w.get("word")
+        if text is None:
+            text = w.get("text", "")
+        text = str(text)
+        start = _num(w, "start_s", "start", "startS", "start_time")
+        end = _num(w, "end_s", "end", "endS", "end_time")
+        if "start_ms" in w or "end_ms" in w:
+            start = _num(w, "start_ms") / 1000.0 if "start_ms" in w else start
+            end = _num(w, "end_ms") / 1000.0 if "end_ms" in w else end
+        if start is None or end is None:
+            continue
+        if line_start:
+            pending_newline = True
+        # sections and newlines are embedded in the word text, e.g. "[Verse 1]\nHello" or "world\n\n"
+        for m in _SECTION_IN_WORD.finditer(text):
+            from .lyrics import clean_section_name
+
+            pending_section = clean_section_name(m.group(1))
+            pending_newline = True
+        body = _SECTION_IN_WORD.sub(" ", text)
+        lead, core, trail = _split_ws(body)
+        if "\n" in lead:
+            pending_newline = True
+        core = core.strip()
+        if core:
+            success = w.get("success", True)
+            p = w.get("p_align", w.get("confidence", w.get("score")))
+            conf = float(p) if isinstance(p, (int, float)) else (0.9 if success is not False else 0.2)
+            conf = max(0.0, min(1.0, conf))
+            if success is False or conf < 0.5:
+                conf = min(conf, 0.3)
+            for k, part in enumerate(core.split()):
+                out.append(SunoWord(text=part, start=float(start), end=float(max(end, start)), confidence=conf,
+                                    newline_before=pending_newline and k == 0, section=pending_section if k == 0 else None))
+            pending_newline = False
+            pending_section = None
+        if "\n" in trail:
+            pending_newline = True
+    if out:
+        out[0].newline_before = True
+    return out
+
+
+def _has_word_text(d: dict) -> bool:
+    return isinstance(d.get("word"), str)
+
+
+def _split_ws(s: str) -> tuple[str, str, str]:
+    m = re.match(r"^(\s*)(.*?)(\s*)$", s, re.S)
+    return (m.group(1), m.group(2), m.group(3)) if m else ("", s, "")
+
+
+def _num(d: dict, *keys: str) -> Optional[float]:
+    for k in keys:
+        v = d.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return float(v)
+        if isinstance(v, str):
+            try:
+                return float(v)
+            except ValueError:
+                pass
+    return None
+
+
+class SunoClient:
+    def __init__(self, token: Optional[str] = None, session: Any = None, timeout: float = 30.0):
+        import requests
+
+        self.http = session or requests.Session()
+        self.http.headers.setdefault("User-Agent", UA)
+        self.timeout = timeout
+        self.jwt, self.client_cookie = normalize_token(token)
+
+    # --- auth -------------------------------------------------------------
+    def _auth_headers(self) -> dict[str, str]:
+        if not self.jwt and self.client_cookie:
+            try:
+                self.jwt = self._jwt_from_clerk(self.client_cookie)
+            except Exception as e:
+                log.warning("could not refresh Suno session from __client cookie: %s", e)
+                self.client_cookie = None
+        return {"Authorization": f"Bearer {self.jwt}"} if self.jwt else {}
+
+    def _jwt_from_clerk(self, client: str) -> str:
+        hdr = {"Cookie": f"__client={client}"}
+        r = self.http.get(f"{CLERK}/v1/client?_clerk_js_version={CLERK_JS}", headers=hdr, timeout=self.timeout)
+        r.raise_for_status()
+        resp = r.json().get("response") or {}
+        sid = resp.get("last_active_session_id") or ((resp.get("sessions") or [{}])[0].get("id"))
+        if not sid:
+            raise RuntimeError("no active Suno session in cookie")
+        r = self.http.post(f"{CLERK}/v1/client/sessions/{sid}/tokens?_clerk_js_version={CLERK_JS}", headers=hdr, timeout=self.timeout)
+        r.raise_for_status()
+        jwt = r.json().get("jwt")
+        if not jwt:
+            raise RuntimeError("Clerk returned no jwt")
+        return jwt
+
+    # --- clip -------------------------------------------------------------
+    def get_clip(self, clip_id: str) -> SunoClip:
+        errors = []
+        for headers in ([self._auth_headers()] if self.jwt or self.client_cookie else []) + [{}]:
+            try:
+                r = self.http.get(f"{API}/api/clip/{clip_id}", headers=headers, timeout=self.timeout)
+                if r.status_code == 200:
+                    clip = parse_clip_json(r.json(), clip_id)
+                    if clip.title or clip.audio_url or clip.lyrics:
+                        return self._fill_defaults(clip)
+                errors.append(f"clip api HTTP {r.status_code}")
+            except Exception as e:
+                errors.append(f"clip api: {e}")
+        try:
+            r = self.http.get(SONG_PAGE.format(id=clip_id), timeout=self.timeout)
+            r.raise_for_status()
+            clip = parse_song_page(r.text, clip_id)
+            return self._fill_defaults(clip)
+        except Exception as e:
+            errors.append(f"song page: {e}")
+        log.warning("Suno metadata unavailable (%s); using CDN defaults", "; ".join(errors))
+        return self._fill_defaults(SunoClip(id=clip_id))
+
+    @staticmethod
+    def _fill_defaults(clip: SunoClip) -> SunoClip:
+        if not clip.audio_url:
+            clip.audio_url = CDN_AUDIO.format(id=clip.id)
+        if not clip.image_url:
+            clip.image_url = CDN_IMAGE.format(id=clip.id)
+        return clip
+
+    # --- downloads ----------------------------------------------------------
+    def download(self, url: str, dest: Path, progress=None) -> Path:
+        tmp = dest.with_suffix(dest.suffix + ".part")
+        with self.http.get(url, stream=True, timeout=self.timeout) as r:
+            r.raise_for_status()
+            total = int(r.headers.get("Content-Length") or 0)
+            done = 0
+            with open(tmp, "wb") as f:
+                for chunk in r.iter_content(1 << 16):
+                    if chunk:
+                        f.write(chunk)
+                        done += len(chunk)
+                        if progress and total:
+                            progress(done / total)
+        if tmp.stat().st_size == 0:
+            tmp.unlink()
+            raise RuntimeError(f"empty download from {url}")
+        tmp.replace(dest)
+        return dest
+
+    def download_audio(self, clip: SunoClip, dest: Path, progress=None) -> Path:
+        urls = [u for u in (clip.audio_url, CDN_AUDIO.format(id=clip.id)) if u]
+        last: Exception | None = None
+        for u in dict.fromkeys(urls):
+            try:
+                return self.download(u, dest, progress)
+            except Exception as e:
+                last = e
+                log.warning("audio download failed from %s: %s", u, e)
+        raise RuntimeError(f"could not download Suno audio: {last}")
+
+    # --- aligned lyrics -------------------------------------------------------
+    def aligned_raw(self, clip_id: str) -> Optional[Any]:
+        """Raw JSON of the (unofficial) aligned lyrics endpoint, or None without a usable token."""
+        headers = self._auth_headers()
+        if not headers:
+            return None
+        for path in (f"/api/gen/{clip_id}/aligned_lyrics/v2/", f"/api/gen/{clip_id}/aligned_lyrics/v2"):
+            try:
+                r = self.http.get(API + path, headers=headers, timeout=self.timeout)
+                if r.status_code in (401, 403):
+                    log.warning("Suno aligned lyrics: HTTP %s (token expired or invalid?)", r.status_code)
+                    return None
+                if r.status_code != 200:
+                    log.warning("Suno aligned lyrics: HTTP %s", r.status_code)
+                    continue
+                return r.json()
+            except Exception as e:
+                log.warning("Suno aligned lyrics failed: %s", e)
+        return None
+
+    def aligned_words(self, clip_id: str) -> Optional[list[SunoWord]]:
+        raw = self.aligned_raw(clip_id)
+        return (parse_aligned_words(raw) or None) if raw is not None else None

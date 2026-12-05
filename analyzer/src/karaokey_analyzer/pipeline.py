@@ -1,0 +1,409 @@
+"""The import pipeline: Suno/file -> separate -> align -> syllables -> f0 -> notes -> song folder."""
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import logging
+import os
+import re
+import shutil
+from pathlib import Path
+from typing import Any, Optional
+
+import numpy as np
+
+from . import __version__
+from .align import AlignedWord, align_ctc, align_fallback, align_suno, ctc_available, fix_monotonic
+from .audio import load_audio
+from .f0 import F0Track, compute_f0
+from .lyrics import LANGUAGE_NAMES, Lyrics, detect_language, parse_lyrics
+from .notes import build_notes
+from .syllables import syllabify
+from .ultrastar import ChartHeader, write_song_txt
+from .util import Job, read_json, sanitize_filename, sha256_file, sha256_text, write_json
+
+log = logging.getLogger(__name__)
+CACHE_VERSION = "1"
+
+
+class ImportError_(RuntimeError):
+    pass
+
+
+def _ext(path: Path, default: str = ".mp3") -> str:
+    e = path.suffix.lower()
+    return e if re.fullmatch(r"\.[a-z0-9]{2,5}", e or "") else default
+
+
+def _split_artist_title(stem: str) -> tuple[Optional[str], str]:
+    m = re.match(r"^\s*(.+?)\s+-\s+(.+?)\s*$", stem)
+    return (m.group(1), m.group(2)) if m else (None, stem.strip())
+
+
+def import_song(params: dict, job: Optional[Job] = None) -> dict:
+    job = job or Job(params.get("jobId", ""))
+    lib = Path(params["libraryDir"]).expanduser()
+    lib.mkdir(parents=True, exist_ok=True)
+    cache_root = lib / ".cache"
+    cache_root.mkdir(exist_ok=True)
+    warnings: list[str] = []
+
+    title = (params.get("title") or "").strip()
+    artist = (params.get("artist") or "").strip()
+    lyrics_text: str = params.get("lyrics") or ""
+    source = "file"
+    suno_id: Optional[str] = None
+    style_tags: Optional[str] = None
+    cover_src: Optional[Path] = None
+    suno_raw_words: Any = None
+
+    # ---------------------------------------------------------------- download
+    job.progress("download", 0.01, "starting")
+    if params.get("sunoUrl"):
+        from .suno import SunoClient, parse_suno_id
+
+        suno_id = parse_suno_id(params["sunoUrl"])
+        if not suno_id:
+            raise ImportError_(f"not a Suno song link: {params['sunoUrl']}")
+        source = "suno"
+        sdir = cache_root / "suno" / suno_id
+        sdir.mkdir(parents=True, exist_ok=True)
+        client = SunoClient(params.get("sunoToken"))
+        job.progress("download", 0.02, "fetching song info from Suno")
+        clip = client.get_clip(suno_id)
+        clip_cache = sdir / "clip.json"
+        if clip.title or clip.lyrics:
+            write_json(clip_cache, clip.to_json())
+        elif clip_cache.exists():
+            cached = read_json(clip_cache)
+            for k in ("title", "artist", "lyrics", "tags"):
+                if not getattr(clip, k):
+                    setattr(clip, k, cached.get(k, ""))
+        title = title or clip.title
+        artist = artist or clip.artist
+        lyrics_text = lyrics_text or clip.lyrics
+        style_tags = clip.tags or None
+        audio_path = params.get("audioPath") and Path(params["audioPath"])
+        if not audio_path:
+            audio_path = sdir / "audio.mp3"
+            if not audio_path.exists() or audio_path.stat().st_size == 0:
+                job.progress("download", 0.03, "downloading audio")
+                client.download_audio(clip, audio_path, lambda f: job.progress("download", 0.03 + 0.06 * f))
+        cover = sdir / "cover.img"
+        if not cover.exists() and clip.image_url:
+            try:
+                client.download(clip.image_url, cover)
+            except Exception as e:
+                log.warning("cover download failed: %s", e)
+        if cover.exists():
+            cover_src = cover
+        if params.get("sunoToken"):
+            aligned_cache = sdir / "aligned_lyrics.json"
+            job.progress("download", 0.09, "fetching Suno word timings")
+            raw = client.aligned_raw(suno_id)
+            if raw is not None:
+                write_json(aligned_cache, raw)
+            elif aligned_cache.exists():
+                raw = read_json(aligned_cache)
+            suno_raw_words = raw
+            if raw is None:
+                warnings.append("Suno word timings unavailable (token invalid or expired?); aligned locally")
+        if params.get("coverPath"):
+            cover_src = Path(params["coverPath"])
+    elif params.get("audioPath"):
+        audio_path = Path(params["audioPath"])
+        if params.get("coverPath"):
+            cover_src = Path(params["coverPath"])
+    else:
+        raise ImportError_("import needs sunoUrl or audioPath")
+    audio_path = Path(audio_path)
+    if not audio_path.exists():
+        raise ImportError_(f"audio file not found: {audio_path}")
+    if not title:
+        a, t = _split_artist_title(audio_path.stem if source == "file" else "Untitled")
+        title = t
+        artist = artist or (a or "")
+    artist = artist or ("Suno" if source == "suno" else "Unknown Artist")
+    job.check()
+
+    # ---------------------------------------------------------------- ingest
+    job.progress("ingest", 0.10, "reading audio")
+    audio_hash = sha256_file(audio_path)
+    cdir = cache_root / audio_hash[:32]
+    cdir.mkdir(exist_ok=True)
+    mix, sr = load_audio(audio_path)
+    duration = len(mix) / sr
+    song_dir = _song_dir(lib, artist, title, audio_hash)
+    song_dir.mkdir(parents=True, exist_ok=True)
+    audio_name = "audio" + _ext(audio_path)
+    if not (song_dir / audio_name).exists() or sha256_file(song_dir / audio_name) != audio_hash:
+        shutil.copyfile(audio_path, song_dir / audio_name)
+    job.progress("ingest", 0.14, f"{duration:.0f} s of audio")
+    job.check()
+
+    # ---------------------------------------------------------------- separate
+    vocals_name: Optional[str] = None
+    inst_name: Optional[str] = None
+    if params.get("vocalsPath"):
+        vp = Path(params["vocalsPath"])
+        if not vp.exists():
+            raise ImportError_(f"vocals file not found: {vp}")
+        separation = "suno-stem"
+        vocals_name = "vocals" + _ext(vp, ".wav")
+        shutil.copyfile(vp, song_dir / vocals_name)
+        vocals_src: Optional[Path] = vp
+        vocals_key = sha256_file(vp)[:16]
+        if params.get("instrumentalPath") and Path(params["instrumentalPath"]).exists():
+            ip = Path(params["instrumentalPath"])
+            inst_name = "instrumental" + _ext(ip, ".wav")
+            shutil.copyfile(ip, song_dir / inst_name)
+        job.progress("separate", 0.55, "using the provided vocal stem")
+    else:
+        sep_meta = cdir / "separation.json"
+        stems = cdir / "stems"
+        v, i, separation = None, None, "none"
+        if sep_meta.exists():
+            m = read_json(sep_meta)
+            if m.get("model") != "none" and (stems / "vocals.wav").exists() and (stems / "instrumental.wav").exists():
+                v, i, separation = stems / "vocals.wav", stems / "instrumental.wav", m["model"]
+                job.progress("separate", 0.55, "vocal separation cached")
+        if v is None and os.environ.get("KARAOKEY_SKIP_SEPARATION") != "1":
+            from .separate import separate
+
+            job.progress("separate", 0.16, "separating vocals from the backing track")
+            v, i, separation = separate(audio_path, stems, job)
+            write_json(sep_meta, {"model": separation})
+        if v is not None and i is not None:
+            vocals_name, inst_name = "vocals.wav", "instrumental.wav"
+            shutil.copyfile(v, song_dir / vocals_name)
+            shutil.copyfile(i, song_dir / inst_name)
+            vocals_src = v
+            vocals_key = "sep-" + separation
+        else:
+            warnings.append("vocal separation unavailable; analysed the full mix (pitch may be less accurate)")
+            vocals_src = None
+            vocals_key = "mix"
+            separation = "none"
+        job.progress("separate", 0.55, f"separation: {separation}")
+    job.check()
+
+    # ---------------------------------------------------------------- f0 (needed by aligner fallback + syllables)
+    job.progress("align", 0.56, "tracking the vocal melody")
+    f0_cache = cdir / f"f0-{vocals_key}-v{CACHE_VERSION}.npz"
+    if f0_cache.exists():
+        f0 = F0Track.load(f0_cache)
+    else:
+        if vocals_src is not None:
+            voc, vsr = load_audio(vocals_src)
+        else:
+            voc, vsr = mix, sr
+        f0 = compute_f0(voc, vsr)
+        f0.save(f0_cache)
+    # pad/trim f0 to the mix duration so indices line up with song time
+    n_need = int(np.ceil(duration / f0.hop))
+    if len(f0.hz) < n_need:
+        f0 = F0Track(f0.hop, np.concatenate([f0.hz, np.zeros(n_need - len(f0.hz))]), f0.engine)
+    job.check()
+
+    # ---------------------------------------------------------------- align
+    lyrics = parse_lyrics(lyrics_text)
+    suno_words = None
+    if suno_raw_words is not None:
+        from .suno import parse_aligned_words
+
+        suno_words = parse_aligned_words(suno_raw_words) or None
+    if not lyrics.lines and not suno_words:
+        raise ImportError_("no lyrics: paste the song's lyrics (Suno lyrics with [Verse]/[Chorus] tags are fine)")
+    lang = params.get("language") if params.get("language") in ("en", "pl") else detect_language(lyrics_text or " ".join(w.text for w in suno_words or []))
+    words: Optional[list[AlignedWord]] = None
+    align_src = "ctc"
+    align_detail = ""
+    if suno_words:
+        try:
+            job.progress("align", 0.6, "using Suno's word timings")
+            lyrics, words = align_suno(lyrics, suno_words, duration)
+            align_src, align_detail = "suno", "suno-aligned-lyrics"
+        except Exception as e:
+            warnings.append(f"Suno timings unusable ({e}); aligned locally")
+            words = None
+    if words is None:
+        akey = sha256_text(lyrics.text + "|" + vocals_key)[:16]
+        acache = cdir / f"align-ctc-{akey}.json"
+        if acache.exists():
+            words = [AlignedWord(**w) for w in read_json(acache)]
+            align_src, align_detail = "ctc", "mms-ctc"
+        elif ctc_available() and os.environ.get("KARAOKEY_ALIGN", "auto") != "fallback":
+            try:
+                job.progress("align", 0.6, "aligning lyrics to the vocals (MMS forced aligner)")
+                if vocals_src is not None:
+                    voc, vsr = load_audio(vocals_src)
+                else:
+                    voc, vsr = mix, sr
+                words = align_ctc(voc, vsr, lyrics, job)
+                write_json(acache, [w.to_json() for w in words])
+                align_src, align_detail = "ctc", "mms-ctc"
+            except Exception as e:
+                if e.__class__.__name__ == "Cancelled":
+                    raise
+                log.warning("CTC alignment failed: %s", e)
+                warnings.append(f"forced alignment failed ({e}); used rough timing from vocal activity")
+        else:
+            warnings.append("forced aligner not installed; used rough timing from vocal activity (check in the editor)")
+    if words is None:
+        job.progress("align", 0.7, "estimating word timing from vocal activity")
+        words = align_fallback(f0.voiced, f0.hop, lyrics, lang, duration, f0.hz)
+        align_src, align_detail = "ctc", "fallback-vocal-activity"
+    _trim_to_voiced(words, f0)
+    job.progress("align", 0.75, f"aligned {len(words)} words ({align_detail})")
+    job.check()
+
+    # ---------------------------------------------------------------- syllables + notes
+    job.progress("syllables", 0.78, "splitting syllables")
+    from .align import onset_candidates
+
+    sylls = syllabify(words, lang, f0.midi(), f0.hop, onset_candidates(f0.hz, f0.hop))
+    job.progress("pitch", 0.84, f"pitch: {f0.engine}")
+    job.progress("notes", 0.88, "building notes")
+    notes, key = build_notes(sylls, f0, key_snap=params.get("keySnap", True))
+    if not notes:
+        raise ImportError_("no notes could be created")
+    job.check()
+
+    # ---------------------------------------------------------------- write chart
+    job.progress("chart", 0.93, "writing song files")
+    sections = []
+    seen_lines = set()
+    for w in words:
+        if w.line in seen_lines:
+            continue
+        seen_lines.add(w.line)
+        sec = lyrics.lines[w.line].section if w.line < len(lyrics.lines) else None
+        if sec:
+            sections.append({"name": sec, "start": round(w.start, 3)})
+    preview = next((s["start"] for s in sections if "chorus" in s["name"].lower()), None)
+    cover_name = _write_cover(song_dir, cover_src, title, artist)
+    header = ChartHeader(
+        title=title, artist=artist, language=LANGUAGE_NAMES.get(lang, lang), audio=audio_name,
+        vocals=vocals_name, instrumental=inst_name, cover=cover_name,
+        preview_start=preview,
+    )
+    text, gap = write_song_txt(header, notes)
+    meta_path = song_dir / "meta.json"
+    if (song_dir / "song.txt").exists() and meta_path.exists():
+        try:
+            if read_json(meta_path).get("edited"):
+                shutil.copyfile(song_dir / "song.txt", song_dir / "song.edited-backup.txt")
+        except Exception:
+            pass
+    (song_dir / "song.txt").write_text(text, encoding="utf-8", newline="\n")
+    analysis = {
+        "version": 1,
+        "audioHash": audio_hash,
+        "durationSec": round(duration, 3),
+        "words": [w.to_json() for w in words],
+        "sections": sections,
+        "f0": {"hopSec": f0.hop, "hz": [round(float(x), 1) for x in f0.hz[:n_need]]},
+        "alignmentSource": align_src,
+        "separation": separation,
+        # extra (non-contract) diagnostics
+        "alignmentDetail": align_detail,
+        "f0Engine": f0.engine,
+        "language": lang,
+        "analyzerVersion": __version__,
+    }
+    if key:
+        analysis["key"] = key
+    write_json(song_dir / "analysis.json", analysis)
+    meta = {"source": source, "importedAt": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"), "edited": False}
+    if suno_id:
+        meta["sunoId"] = suno_id
+    if style_tags:
+        meta["styleTags"] = style_tags
+    write_json(meta_path, meta)
+    low = sum(1 for w in words if w.confidence < 0.5)
+    status = "needs-review" if align_detail == "fallback-vocal-activity" or low > 0.25 * max(1, len(words)) else "ready"
+    job.progress("done", 1.0, f"imported {artist} - {title}", songId=song_dir.name)
+    return {
+        "songDir": str(song_dir), "songId": song_dir.name, "status": status,
+        "alignmentSource": align_src, "alignmentDetail": align_detail, "separation": separation,
+        "notes": len(notes), "warnings": warnings,
+    }
+
+
+def _song_dir(lib: Path, artist: str, title: str, audio_hash: str) -> Path:
+    base = sanitize_filename(f"{artist} - {title}")
+    for k in range(1, 100):
+        name = base if k == 1 else f"{base} ({k})"
+        d = lib / name
+        if not d.exists():
+            return d
+        a = d / "analysis.json"
+        try:
+            if a.exists() and read_json(a).get("audioHash") == audio_hash:
+                return d
+        except Exception:
+            pass
+        if not any(d.iterdir()):
+            return d
+    raise ImportError_("too many songs with the same name")
+
+
+def _trim_to_voiced(words: list[AlignedWord], f0: F0Track) -> None:
+    """Pull word edges in when they carry long unvoiced stretches (pauses swallowed by the aligner)."""
+    v = f0.voiced
+    for w in words:
+        sl = f0.frames(w.start, w.end)
+        idx = np.where(v[sl])[0]
+        if len(idx) == 0:
+            continue
+        first = w.start + idx[0] * f0.hop
+        last = w.start + (idx[-1] + 1) * f0.hop
+        if first - w.start > 0.15:
+            w.start = first - 0.05
+        if w.end - last > 0.15:
+            w.end = last + 0.05
+    fix_monotonic(words)
+
+
+def _write_cover(song_dir: Path, src: Optional[Path], title: str, artist: str) -> Optional[str]:
+    dest = song_dir / "cover.jpg"
+    try:
+        from PIL import Image
+
+        if src and src.exists():
+            with Image.open(src) as im:
+                im.convert("RGB").save(dest, "JPEG", quality=90)
+            return dest.name
+        if dest.exists():
+            return dest.name
+        _placeholder_cover(dest, title, artist)
+        return dest.name
+    except Exception as e:
+        log.warning("cover failed: %s", e)
+        if src and src.exists():
+            shutil.copyfile(src, dest)
+            return dest.name
+    return None
+
+
+def _placeholder_cover(dest: Path, title: str, artist: str) -> None:
+    from PIL import Image, ImageDraw, ImageFont
+
+    size = 600
+    y = np.linspace(0, 1, size)[:, None]
+    x = np.linspace(0, 1, size)[None, :]
+    bg = np.array([14, 11, 31], float)
+    mag = np.array([255, 61, 139], float)
+    cyan = np.array([61, 224, 255], float)
+    t = np.clip(0.6 * x + 0.4 * y, 0, 1)[..., None]
+    img = bg * (1 - 0.55 * t) + (mag * (1 - t) + cyan * t) * 0.55 * t
+    im = Image.fromarray(np.clip(img, 0, 255).astype(np.uint8), "RGB")
+    d = ImageDraw.Draw(im)
+    try:
+        font = ImageFont.load_default(size=44)
+        small = ImageFont.load_default(size=30)
+    except TypeError:  # Pillow < 10.1
+        font = small = ImageFont.load_default()
+    d.text((40, size - 170), title[:22], fill=(255, 255, 255), font=font)
+    d.text((40, size - 100), artist[:30], fill=(255, 197, 61), font=small)
+    im.save(dest, "JPEG", quality=90)
