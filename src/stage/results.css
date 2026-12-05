@@ -36,3 +36,6 @@
 @keyframes krsRise { from { opacity: 0; transform: translateY(8vmin); } to { opacity: 1; transform: none; } }
 @keyframes krsStar { from { opacity: 0; transform: scale(0.2) rotate(-30deg); } to { opacity: 1; transform: none; } }
 @keyframes krsBar { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+.krs-legend { display: flex; gap: 1.6vmin; font-size: 1.5vmin; color: #8D86AD; margin-top: -0.6vmin; }
+.krs-legend span { display: inline-flex; align-items: center; gap: 0.5vmin; }
+.krs-legend i { display: inline-block; width: 1.2vmin; height: 1.2vmin; border-radius: 0.3vmin; }

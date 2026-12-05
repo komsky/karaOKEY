@@ -101,9 +101,11 @@ export function ResultsScreen({ entry, players, results, onContinue }: ResultsSc
       ? tie
         ? "It's a tie!"
         : `${winner.p.name} takes it!`
-      : ratingTitle
-        ? `${ratingTitle(winner.res?.total ?? 0)}!`
-        : "Nice singing!";
+      : (winner.res?.total ?? 0) >= 7510
+        ? `Amazing, ${winner.p.name}!`
+        : (winner.res?.total ?? 0) >= 4010
+          ? `Nice one, ${winner.p.name}!`
+          : `Good effort, ${winner.p.name}!`;
 
   return (
     <div className="krs-wrap">
@@ -161,6 +163,16 @@ export function ResultsScreen({ entry, players, results, onContinue }: ResultsSc
                           animationDelay: `${delay + 300 + k * 35}ms`,
                         }}
                       />
+                    ))}
+                  </div>
+                )}
+                {lines.length > 0 && (
+                  <div className="krs-legend" aria-hidden="true">
+                    {(["perfect", "great", "good", "ok", "miss"] as LineRating[]).map((r) => (
+                      <span key={r}>
+                        <i style={{ background: RATING_COLOR[r] }} />
+                        {r === "ok" ? "OK" : r[0].toUpperCase() + r.slice(1)}
+                      </span>
                     ))}
                   </div>
                 )}

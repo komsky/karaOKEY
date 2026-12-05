@@ -567,7 +567,7 @@ export class StageEngine {
     const mx = Math.max(3 * v, W * 0.03);
     const n = this.lanes.length;
     // [highwayTop, highwayH, lyricsH] as fractions of H
-    const spec = n === 1 ? [[0.17, 0.45, 0.3]] : [[0.13, 0.25, 0.165], [0.56, 0.25, 0.165]];
+    const spec = n === 1 ? [[0.17, 0.45, 0.3]] : [[0.155, 0.235, 0.16], [0.57, 0.235, 0.16]];
     this.lanes.forEach((l, i) => {
       const [top, hh, lh] = spec[i];
       l.hw = { x: mx, y: H * top, w: W - mx * 2, h: H * hh };
