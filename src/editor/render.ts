@@ -87,9 +87,9 @@ export function pitchRange(song: Song, track: number): [number, number] {
       hi = Math.max(hi, n.pitch);
     }
   if (!Number.isFinite(lo)) return [52, 76];
-  lo -= 4;
-  hi += 4;
-  while (hi - lo < 18) {
+  lo -= 3;
+  hi += 3;
+  while (hi - lo < 15) {
     lo--;
     hi++;
   }
@@ -233,8 +233,8 @@ export function drawEditor(ctx: CanvasRenderingContext2D, d: DrawData): void {
     }
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
-    ctx.strokeStyle = "rgba(61,224,255,0.16)";
-    ctx.lineWidth = Math.max(6, L.rowH * 1.1);
+    ctx.strokeStyle = "rgba(61,224,255,0.10)";
+    ctx.lineWidth = Math.max(6, L.rowH * 0.9);
     ctx.stroke(path);
     ctx.strokeStyle = "rgba(61,224,255,0.85)";
     ctx.lineWidth = Math.max(1.5, rem * 0.11);
@@ -262,7 +262,7 @@ export function drawEditor(ctx: CanvasRenderingContext2D, d: DrawData): void {
       }
       rr(ctx, x, y, w, nh, Math.min(nh / 2, rem * 0.35));
       ctx.fillStyle = noteFill(n);
-      ctx.globalAlpha = selected ? 1 : d.hoverKey === key ? 0.95 : 0.82;
+      ctx.globalAlpha = selected || d.hoverKey === key ? 1 : n.kind === "freestyle" ? 1 : 0.94;
       ctx.fill();
       ctx.globalAlpha = 1;
       ctx.shadowBlur = 0;
