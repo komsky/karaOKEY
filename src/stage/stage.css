@@ -1,0 +1,115 @@
+/* W5 stage styles. Everything in vmin so it scales laptop -> 4K TV. Prefix kst- (karaokey stage). */
+.kst-wrap { position: fixed; inset: 0; overflow: hidden; background: #0E0B1F; color: #F3F0FF; font-family: Inter, system-ui, sans-serif; cursor: none; user-select: none; }
+.kst-wrap.kst-cursor { cursor: default; }
+.kst-root { position: absolute; inset: 0; overflow: hidden; }
+.kst-root[data-phase="outro"] .kst-canvas, .kst-root[data-phase="outro"] .kst-hud, .kst-root[data-phase="done"] .kst-canvas { opacity: 0.18; transition: opacity 1s ease; }
+.kst-canvas { position: absolute; left: 0; top: 0; }
+.kst-hud { position: absolute; inset: 0; pointer-events: none; }
+
+/* ---------- background ---------- */
+.kst-bg { position: absolute; inset: 0; background: #0E0B1F; overflow: hidden; }
+.kst-cover { position: absolute; inset: -12%; width: 124%; height: 124%; object-fit: cover; filter: blur(5vmin) saturate(1.4); opacity: 0.2; }
+.kst-blob { position: absolute; width: 90vmax; height: 90vmax; border-radius: 50%; will-change: transform; opacity: 0.55; }
+.kst-blob-a { left: -35vmax; top: -45vmax; background: radial-gradient(closest-side, rgba(255,61,139,0.22), rgba(255,61,139,0)); animation: kstDriftA 26s ease-in-out infinite alternate; }
+.kst-blob-b { right: -40vmax; bottom: -50vmax; background: radial-gradient(closest-side, rgba(61,224,255,0.17), rgba(61,224,255,0)); animation: kstDriftB 31s ease-in-out infinite alternate; }
+.kst-bg-glow { position: absolute; left: 10%; right: 10%; top: 25%; height: 70%; background: radial-gradient(closest-side, rgba(180,110,255,0.22), rgba(255,61,139,0.06) 60%, rgba(0,0,0,0)); opacity: 0.15; will-change: opacity; }
+.kst-vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 55%, rgba(5,3,14,0.75) 100%); }
+@keyframes kstDriftA { from { transform: translate(0,0) scale(1); } to { transform: translate(18vmax, 14vmax) scale(1.15); } }
+@keyframes kstDriftB { from { transform: translate(0,0) scale(1.1); } to { transform: translate(-16vmax, -12vmax) scale(0.95); } }
+
+/* ---------- player cards ---------- */
+.kst-card { position: absolute; top: 2vmin; min-width: 24vmin; padding: 1vmin 2.2vmin 1.1vmin; border-radius: 1.8vmin; box-sizing: border-box;
+  background: linear-gradient(180deg, rgba(30,22,62,0.85), rgba(18,13,40,0.85)); border: 0.22vmin solid color-mix(in srgb, var(--pc) 65%, transparent);
+  box-shadow: 0 0 0 rgba(0,0,0,0); transition: box-shadow 160ms ease, transform 160ms ease; }
+.kst-card-l { left: 3vw; }
+.kst-card-r { right: 3vw; text-align: right; }
+.kst-card.kst-onpitch { box-shadow: 0 0 3vmin color-mix(in srgb, var(--pc) 55%, transparent); }
+.kst-card-name { font: 700 2vmin/1.2 "Space Grotesk", Inter, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; color: color-mix(in srgb, var(--pc) 70%, white); }
+.kst-card-score { font: 700 5vmin/1.05 "Space Grotesk", Inter, sans-serif; color: #fff; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.kst-card-meta { display: flex; gap: 1vmin; align-items: center; min-height: 2.6vmin; font-size: 1.6vmin; color: #A9A2C6; text-transform: capitalize; }
+.kst-card-r .kst-card-meta { justify-content: flex-end; }
+.kst-combo { display: none; }
+.kst-combo-on { display: inline-block; background: var(--pc); color: #12081A; font-weight: 800; border-radius: 99vmin; padding: 0.2vmin 1vmin; text-transform: none; font-size: 1.6vmin; }
+.kst-combo-bump { animation: kstBump 420ms cubic-bezier(.3,1.8,.5,1); }
+@keyframes kstBump { 0% { transform: scale(0.6); } 100% { transform: scale(1); } }
+
+.kst-info { position: absolute; top: 3vmin; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; max-width: 44vw; text-align: center; }
+.kst-info-title { font: 700 2.6vmin/1.2 "Space Grotesk", Inter, sans-serif; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.kst-info-artist { font-size: 1.9vmin; color: #A9A2C6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+
+/* ---------- lyrics ---------- */
+.kst-lyrics { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 0.6vmin; transition: opacity 300ms; }
+.kst-line { white-space: nowrap; text-align: center; max-width: 100%; }
+.kst-cur { font: 700 var(--fs)/1.18 "Space Grotesk", Inter, sans-serif; letter-spacing: -0.005em; }
+.kst-enter { animation: kstEnter 280ms ease-out; }
+@keyframes kstEnter { from { opacity: 0; transform: translateY(1.2vmin); } to { opacity: 1; transform: none; } }
+.kst-next { font: 600 var(--fsn)/1.2 Inter, system-ui, sans-serif; color: rgba(200,192,235,0.5); overflow: hidden; text-overflow: ellipsis; }
+.kst-waiting .kst-cur { opacity: 0.5; }
+.kst-syl { position: relative; display: inline-block; white-space: pre; transition: transform 140ms ease-out; transform-origin: 50% 80%; }
+.kst-lo { color: rgba(236,232,252,0.78); text-shadow: 0 0.04em 0.12em rgba(0,0,0,0.5); }
+.kst-hi { position: absolute; left: 0; top: 0; color: color-mix(in srgb, var(--pc) 80%, white);
+  text-shadow: 0 0 0.25em color-mix(in srgb, var(--pc) 75%, transparent), 0 0 0.05em var(--pc); visibility: hidden; }
+.kst-duel .kst-hi { color: #fff; text-shadow: 0 0 0.25em rgba(255,255,255,0.6); }
+.kst-gold .kst-lo { color: rgba(255,214,120,0.85); }
+.kst-gold .kst-hi { color: #FFD873; text-shadow: 0 0 0.3em rgba(255,197,61,0.9); }
+.kst-free .kst-lo { font-style: italic; }
+.kst-act { transform: translateY(-0.05em) scale(1.08); }
+.kst-dots { display: flex; gap: 1.8vmin; height: 2.2vmin; align-items: center; justify-content: center; }
+.kst-dots i { display: block; width: 2vmin; height: 2vmin; border-radius: 50%; background: var(--pc); box-shadow: 0 0 1.6vmin var(--pc); animation: kstDot 700ms ease-out; }
+.kst-duel .kst-dots i { background: #fff; box-shadow: 0 0 1.6vmin #fff; }
+@keyframes kstDot { from { transform: scale(1.6); opacity: 0.4; } to { transform: scale(1); opacity: 1; } }
+
+/* ---------- popups ---------- */
+.kst-popup { position: absolute; font: 700 4.4vmin/1 "Space Grotesk", Inter, sans-serif; color: #fff; opacity: 0; white-space: nowrap; transform-origin: 0 50%; letter-spacing: 0.01em; }
+.kst-pop-go { animation: kstPop 1.5s cubic-bezier(.2,.9,.3,1) forwards; }
+.kst-pop-perfect { color: #FFC53D; text-shadow: 0 0 2vmin rgba(255,197,61,0.8); font-size: 5.4vmin; }
+.kst-pop-great { color: #7CF0A9; text-shadow: 0 0 1.6vmin rgba(124,240,169,0.6); }
+.kst-pop-good { color: color-mix(in srgb, var(--pc) 60%, white); text-shadow: 0 0 1.4vmin color-mix(in srgb, var(--pc) 60%, transparent); }
+.kst-pop-ok { color: #A9A2C6; font-size: 3.2vmin; }
+@keyframes kstPop {
+  0% { opacity: 0; transform: translateY(1vmin) scale(0.6); }
+  12% { opacity: 1; transform: translateY(0) scale(1.12); }
+  22% { transform: scale(1); }
+  75% { opacity: 1; transform: translateY(-1vmin); }
+  100% { opacity: 0; transform: translateY(-3vmin); }
+}
+
+/* ---------- progress, hints ---------- */
+.kst-progress { position: absolute; left: 3vw; right: 3vw; bottom: 2.2vmin; height: 0.7vmin; border-radius: 1vmin; background: rgba(255,255,255,0.08); overflow: hidden; }
+.kst-progress-fill { position: absolute; inset: 0; transform-origin: 0 50%; transform: scaleX(0); background: linear-gradient(90deg, #FF3D8B, #B48CFF 60%, #3DE0FF); will-change: transform; }
+.kst-skip { position: absolute; bottom: 4.5vmin; left: 50%; transform: translateX(-50%); font-size: 2vmin; color: #C9C3E0; background: rgba(20,15,43,0.8); border-radius: 99vmin; padding: 0.8vmin 2.2vmin; opacity: 0; transition: opacity 400ms; }
+.kst-skip.kst-show { opacity: 1; }
+
+/* ---------- intro + countdown ---------- */
+.kst-intro { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity 700ms ease; pointer-events: none;
+  background: radial-gradient(ellipse at 50% 50%, rgba(14,11,31,0.92) 30%, rgba(14,11,31,0.55) 70%, rgba(14,11,31,0) 100%); }
+.kst-intro.kst-show { opacity: 1; }
+.kst-intro-inner { display: flex; align-items: center; gap: 4vmin; transform: translateY(2vmin) scale(0.97); transition: transform 900ms cubic-bezier(.2,.9,.3,1); max-width: 86vw; }
+.kst-show .kst-intro-inner { transform: none; }
+.kst-intro-art { flex: none; width: 26vmin; height: 26vmin; border-radius: 2.4vmin; overflow: hidden; display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(135deg, #FF3D8B, #7B4DFF 55%, #3DE0FF); font: 700 13vmin "Space Grotesk", sans-serif; color: rgba(255,255,255,0.9);
+  box-shadow: 0 2vmin 6vmin rgba(0,0,0,0.5), 0 0 6vmin rgba(255,61,139,0.25); }
+.kst-intro-art img { width: 100%; height: 100%; object-fit: cover; }
+.kst-intro-text { display: flex; flex-direction: column; gap: 1vmin; min-width: 0; }
+.kst-intro-title { font: 700 7.5vmin/1.02 "Space Grotesk", Inter, sans-serif; color: #fff; letter-spacing: -0.02em; overflow: hidden; text-overflow: ellipsis; }
+.kst-intro-artist { font: 500 3.6vmin/1.2 Inter, sans-serif; color: #C9C3E0; }
+.kst-intro-who { margin-top: 1.6vmin; display: flex; gap: 1.4vmin; align-items: center; font: 600 2.6vmin Inter, sans-serif; color: #A9A2C6; }
+.kst-intro-player { color: #fff; padding: 0.6vmin 1.8vmin; border-radius: 99vmin; border: 0.25vmin solid var(--pc); background: color-mix(in srgb, var(--pc) 18%, transparent); }
+.kst-countdown { position: absolute; left: 50%; top: 80%; transform: translate(-50%, -50%); font: 700 11vmin/1 "Space Grotesk", sans-serif; color: #fff; opacity: 0; text-shadow: 0 0 4vmin rgba(255,61,139,0.7); }
+.kst-cd-go { animation: kstCd 1s ease-out forwards; }
+@keyframes kstCd { 0% { opacity: 0; transform: translate(-50%, -50%) scale(1.8); } 25% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 85% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -50%) scale(0.85); } }
+
+/* ---------- React overlays: pause menu, toast, outro ---------- */
+.kst-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(8,6,20,0.72); animation: kstFade 200ms ease-out; }
+@keyframes kstFade { from { opacity: 0; } to { opacity: 1; } }
+.kst-menu { display: flex; flex-direction: column; gap: 1.6vmin; min-width: 40vmin; padding: 4vmin 5vmin; border-radius: 3vmin; background: linear-gradient(180deg, #1C1540, #140F2B); border: 1px solid #3A3266; box-shadow: 0 3vmin 8vmin rgba(0,0,0,0.6); }
+.kst-menu h2 { margin: 0 0 1vmin; font: 700 5vmin "Space Grotesk", sans-serif; color: #fff; text-align: center; }
+.kst-menu button { font: 600 3vmin Inter, sans-serif; color: #E9E6F5; background: #241C4A; border: 0.3vmin solid transparent; border-radius: 1.6vmin; padding: 1.6vmin 3vmin; cursor: pointer; text-align: center; transition: background 120ms, transform 120ms, border-color 120ms; }
+.kst-menu button.kst-sel, .kst-menu button:hover { background: #FF3D8B; color: #1A0612; transform: scale(1.03); border-color: #FF9CC2; }
+.kst-menu-hint { margin-top: 1vmin; font-size: 1.7vmin; color: #8D86AD; text-align: center; line-height: 1.6; }
+.kst-toast { position: absolute; left: 50%; bottom: 6vmin; transform: translateX(-50%); padding: 1.2vmin 3vmin; border-radius: 99vmin; background: rgba(28,21,64,0.92); border: 1px solid #3A3266; color: #fff; font: 600 2.4vmin Inter, sans-serif; animation: kstToast 2.4s ease forwards; pointer-events: none; }
+@keyframes kstToast { 0% { opacity: 0; transform: translate(-50%, 1vmin); } 10%, 80% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; } }
+.kst-outro { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 700 9vmin "Space Grotesk", sans-serif; color: #fff; text-shadow: 0 0 4vmin rgba(255,61,139,0.6); animation: kstFade 600ms ease-out; pointer-events: none; }
+.kst-loading { position: absolute; left: 50%; bottom: 10vmin; transform: translateX(-50%); font: 500 2.2vmin Inter, sans-serif; color: #A9A2C6; }
+.kst-pausebtn { position: absolute; right: 2vmin; bottom: 4vmin; width: 6vmin; height: 6vmin; border-radius: 50%; border: 0; background: rgba(46,39,82,0.7); color: #fff; font: 700 2.2vmin Inter, sans-serif; cursor: pointer; opacity: 0; transition: opacity 300ms; }
+.kst-cursor .kst-pausebtn { opacity: 1; }

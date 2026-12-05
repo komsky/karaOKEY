@@ -1,0 +1,1138 @@
+/**
+ * StageEngine: owns the sing session (audio player, mics, scorers) and draws the screen on a
+ * requestAnimationFrame loop OUTSIDE React. Canvas2D for the highway/particles, imperative DOM for
+ * lyrics + HUD (crisp text at any resolution). React only mounts the root and the pause menu.
+ */
+import type { Line, Note, SongEntry, Track } from "../chart/types";
+import type { MicInput, PitchFrame, Player } from "../audio/types";
+import { DIFFICULTY_TOLERANCE, type LineResult, type Scorer } from "../score/types";
+import type { PlayerSetup, StageResult } from "./types";
+import { CapsuleSprite, makeDot, makeSparkle, rgba, mix } from "./gfx";
+import { createDemoMic, createScorer, getAudioEngine, platform } from "./deps";
+import { createClockPlayer } from "./clockPlayer";
+
+export type Phase = "loading" | "countdown" | "playing" | "paused" | "outro" | "done";
+
+export interface EngineCallbacks {
+  onPhase(p: Phase): void;
+  onFinish(results: StageResult[]): void;
+  onToast(msg: string): void;
+}
+
+const GOLD = "#FFC53D";
+const COUNTDOWN_SEC = 3;
+const AHEAD_SEC = 3.6;
+const PLAYHEAD = 0.22; // fraction of highway width
+const TRAIL_CAP = 512;
+const LEADIN_STEP = 0.7; // seconds per lead-in dot
+
+interface Rect { x: number; y: number; w: number; h: number }
+
+interface Syl { el: HTMLSpanElement; hi: HTMLSpanElement; note: Note; lastP: number; active: boolean }
+
+interface Lane {
+  idx: number;
+  trackIndex: number;
+  track: Track;
+  lines: Line[];
+  notes: Note[];
+  players: PRt[];
+  color: string;
+  hw: Rect;
+  bh: number;
+  pps: number;
+  center: number;
+  span: number;
+  rangeInit: boolean;
+  // lyrics DOM
+  lyr: HTMLDivElement;
+  cur: HTMLDivElement;
+  next: HTMLDivElement;
+  dots: HTMLDivElement;
+  curLine: number;
+  syls: Syl[];
+  dotsShown: number;
+  baseFont: number;
+  sprites: Map<string, CapsuleSprite>;
+}
+
+interface PRt {
+  setup: PlayerSetup;
+  idx: number;
+  color: string;
+  lane: Lane;
+  slot: number;
+  scorer: Scorer;
+  mic?: MicInput;
+  unsub?: () => void;
+  hits: Map<Note, number[]>;
+  tT: Float64Array;
+  tM: Float32Array;
+  tC: Float32Array;
+  tHead: number;
+  tLen: number;
+  prevT: number;
+  lastWall: number;
+  lastMidi: number;
+  lastCredit: number;
+  curY: number;
+  curA: number;
+  card: HTMLDivElement;
+  scoreEl: HTMLDivElement;
+  comboEl: HTMLSpanElement;
+  popup: HTMLDivElement;
+  shown: number;
+  shownInt: number;
+  lastCombo: number;
+  dot: HTMLCanvasElement | null;
+  goldEmit: number;
+}
+
+interface Particle { x: number; y: number; vx: number; vy: number; life: number; max: number; size: number; img: HTMLCanvasElement; spin: number }
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent?: HTMLElement, text?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  parent?.appendChild(e);
+  return e;
+}
+
+const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
+const sylText = (t: string) => t.replace(/~/g, "");
+
+export function isDemoUrl(): boolean {
+  try {
+    return new URLSearchParams(location.search).has("demo");
+  } catch {
+    return false;
+  }
+}
+
+export class StageEngine {
+  phase: Phase = "loading";
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private hud: HTMLDivElement;
+  private bgGlow: HTMLDivElement;
+  private progressFill: HTMLDivElement;
+  private intro: HTMLDivElement;
+  private countdownEl: HTMLDivElement;
+  private skipHint: HTMLDivElement;
+  private lanes: Lane[] = [];
+  private prts: PRt[] = [];
+  private player: Player | null = null;
+  private raf = 0;
+  private W = 0;
+  private H = 0;
+  private dpr = 1;
+  private vmin = 10;
+  private countdownEnd = 0;
+  private endTime = 0;
+  private lastNoteEnd = 0;
+  private firstNote = 0;
+  private lastFrameWall = 0;
+  private energy = 0;
+  private particles: Particle[] = [];
+  private ambient: { x: number; y: number; s: number; v: number; a: number; ph: number; img: number }[] = [];
+  private ambientImgs: HTMLCanvasElement[] = [];
+  private sparkle: HTMLCanvasElement | null = null;
+  private goldDot: HTMLCanvasElement | null = null;
+  private ro: ResizeObserver;
+  private disposed = false;
+  private guide = 0.25;
+  private guideMuted = false;
+  private hasGuide = false;
+  private progressShown = -1;
+  private fpsAcc = { n: 0, t: 0, fps: 0, worst: 0 };
+  private jsAcc = 0;
+  private outroTimer = 0;
+  private lastCountdownText = "";
+
+  constructor(
+    private root: HTMLElement,
+    private entry: SongEntry,
+    private setups: PlayerSetup[],
+    private demo: boolean,
+    private cb: EngineCallbacks,
+  ) {
+    root.classList.add("kst-root");
+    // background layers
+    const bg = el("div", "kst-bg", root);
+    if (entry.coverUrl) {
+      const img = el("img", "kst-cover", bg) as HTMLImageElement;
+      img.src = entry.coverUrl;
+      img.alt = "";
+    }
+    el("div", "kst-blob kst-blob-a", bg);
+    el("div", "kst-blob kst-blob-b", bg);
+    this.bgGlow = el("div", "kst-bg-glow", bg);
+    el("div", "kst-vignette", bg);
+    this.canvas = el("canvas", "kst-canvas", root);
+    this.ctx = this.canvas.getContext("2d", { alpha: true })!;
+    this.hud = el("div", "kst-hud", root);
+
+    this.buildLanes();
+    this.buildHud();
+    const prog = el("div", "kst-progress", this.hud);
+    this.progressFill = el("div", "kst-progress-fill", prog);
+    this.skipHint = el("div", "kst-skip", this.hud, "Press Enter to skip to results");
+    this.intro = this.buildIntro();
+    this.countdownEl = el("div", "kst-countdown", this.hud);
+
+    this.ro = new ResizeObserver(() => this.layout());
+    this.ro.observe(root);
+    this.layout();
+    this.raf = requestAnimationFrame(this.frame);
+    if (demo) (window as any).__kstEngine = this;
+  }
+
+  /** dev/demo: jump to a song time */
+  devSeek(t: number) {
+    this.player?.seek(t);
+    for (const p of this.prts) (p.tLen = 0), (p.prevT = NaN);
+  }
+
+  // ---------------------------------------------------------------- setup
+  private buildLanes() {
+    const song = this.entry.song;
+    const order: number[] = [];
+    for (const p of this.setups) {
+      const ti = clamp(p.trackIndex, 0, song.tracks.length - 1);
+      if (!order.includes(ti)) order.push(ti);
+    }
+    if (!order.length) order.push(0);
+    this.lanes = order.slice(0, 2).map((ti, idx) => {
+      const track = song.tracks[ti];
+      const notes = track.lines.flatMap((l) => l.notes).sort((a, b) => a.start - b.start);
+      const lyr = el("div", "kst-lyrics", this.hud);
+      const dots = el("div", "kst-dots", lyr);
+      const cur = el("div", "kst-line kst-cur", lyr);
+      const next = el("div", "kst-line kst-next", lyr);
+      return {
+        idx, trackIndex: ti, track, lines: track.lines, notes, players: [], color: "#B8B0E0",
+        hw: { x: 0, y: 0, w: 1, h: 1 }, bh: 10, pps: 100, center: 64, span: 14, rangeInit: false,
+        lyr, cur, next, dots, curLine: -2, syls: [], dotsShown: -1, baseFont: 0, sprites: new Map(),
+      } as Lane;
+    });
+    for (const l of this.lanes) {
+      const last = l.notes[l.notes.length - 1];
+      if (last) this.lastNoteEnd = Math.max(this.lastNoteEnd, last.start + last.duration);
+    }
+    this.firstNote = Math.min(...this.lanes.map((l) => l.notes[0]?.start ?? 0));
+  }
+
+  private buildHud() {
+    const ti = (p: PlayerSetup) => clamp(p.trackIndex, 0, this.entry.song.tracks.length - 1);
+    this.setups.forEach((setup, i) => {
+      const lane = this.lanes.find((l) => l.trackIndex === ti(setup)) ?? this.lanes[0];
+      const card = el("div", `kst-card kst-card-${i % 2 ? "r" : "l"}`, this.hud);
+      card.style.setProperty("--pc", setup.color);
+      el("div", "kst-card-name", card, `${setup.name}`);
+      const scoreEl = el("div", "kst-card-score", card, "0");
+      const meta = el("div", "kst-card-meta", card);
+      el("span", "kst-card-diff", meta, setup.difficulty);
+      const comboEl = el("span", "kst-combo", meta, "");
+      const popup = el("div", "kst-popup", this.hud);
+      popup.style.setProperty("--pc", setup.color);
+      const prt: PRt = {
+        setup, idx: i, color: setup.color, lane, slot: lane.players.length, scorer: null as any,
+        hits: new Map(), tT: new Float64Array(TRAIL_CAP), tM: new Float32Array(TRAIL_CAP), tC: new Float32Array(TRAIL_CAP),
+        tHead: 0, tLen: 0, prevT: NaN, lastWall: 0, lastMidi: NaN, lastCredit: 0, curY: NaN, curA: 0,
+        card, scoreEl, comboEl, popup, shown: 0, shownInt: -1, lastCombo: 0, dot: null, goldEmit: 0,
+      };
+      lane.players.push(prt);
+      this.prts.push(prt);
+    });
+    for (const l of this.lanes) {
+      l.color = l.players.length === 1 ? l.players[0].color : l.players.length ? "#C9BEFF" : "#C9BEFF";
+      l.lyr.style.setProperty("--pc", l.players.length === 1 ? l.players[0].color : "#FFFFFF");
+      l.lyr.classList.toggle("kst-duel", l.players.length > 1);
+    }
+    // song info pill (top center)
+    const h = this.entry.song.header;
+    const info = el("div", "kst-info", this.hud);
+    el("span", "kst-info-title", info, h.title);
+    el("span", "kst-info-artist", info, h.artist);
+  }
+
+  private buildIntro(): HTMLDivElement {
+    const h = this.entry.song.header;
+    const intro = el("div", "kst-intro", this.hud);
+    const inner = el("div", "kst-intro-inner", intro);
+    const art = el("div", "kst-intro-art", inner);
+    if (this.entry.coverUrl) {
+      const img = el("img", "", art) as HTMLImageElement;
+      img.src = this.entry.coverUrl;
+      img.alt = "";
+    } else {
+      art.textContent = (h.title || "?").trim().charAt(0).toUpperCase();
+    }
+    const txt = el("div", "kst-intro-text", inner);
+    el("div", "kst-intro-title", txt, h.title);
+    el("div", "kst-intro-artist", txt, h.artist);
+    const who = el("div", "kst-intro-who", txt);
+    this.setups.forEach((p, i) => {
+      if (i) el("span", "kst-intro-vs", who, this.lanes.length > 1 ? "&" : "vs");
+      const s = el("span", "kst-intro-player", who, p.name);
+      s.style.setProperty("--pc", p.color);
+    });
+    return intro;
+  }
+
+  /** async part: load modules, audio, mics, scorers; then countdown */
+  async start() {
+    try {
+      for (const p of this.prts) p.scorer = createScorer(this.entry.song, p.lane.trackIndex, p.setup.difficulty);
+
+      const h = this.entry.song.header;
+      let player: Player | null = null;
+      if (h.audio || h.instrumental) {
+        try {
+          const eng = getAudioEngine();
+          player = eng.createPlayer();
+          const url = async (rel: string) => {
+            try {
+              return await platform.fileUrl(this.entry, rel);
+            } catch {
+              return await platform.readFile(this.entry, rel);
+            }
+          };
+          const src: { audio?: string | ArrayBuffer; instrumental?: string | ArrayBuffer; vocals?: string | ArrayBuffer } = {};
+          if (h.instrumental) {
+            src.instrumental = await url(h.instrumental);
+            if (h.vocals) {
+              src.vocals = await url(h.vocals);
+              this.hasGuide = true;
+            }
+          } else if (h.audio) src.audio = await url(h.audio);
+          await player.load(src);
+          try {
+            await eng.ctx.resume();
+          } catch {}
+          this.guide = await platform.getSetting<number>("stage.guideVolume", 0.25).catch(() => 0.25);
+          player.setMixer({ guide: this.hasGuide ? this.guide : 0 });
+        } catch (e) {
+          console.error("[stage] audio load failed", e);
+          this.cb.onToast("Couldn't load the song audio. Playing silently.");
+          player?.dispose();
+          player = null;
+          this.hasGuide = false;
+        }
+      }
+      if (!player) player = createClockPlayer(this.lastNoteEnd + 4);
+      if (this.disposed) {
+        player.dispose();
+        return;
+      }
+      this.player = player;
+      const dur = player.duration > 0 && Number.isFinite(player.duration) ? player.duration : this.lastNoteEnd + 4;
+      this.endTime = h.end && h.end > 0 ? Math.min(dur, h.end / 1000) : dur;
+      if (this.endTime < this.lastNoteEnd + 0.5) this.endTime = Math.max(dur, this.lastNoteEnd + 1);
+      player.onEnded(() => this.finish());
+
+      // mics
+      const songClock = () => this.player?.now() ?? 0;
+      for (const p of this.prts) {
+        try {
+          let mic: MicInput;
+          if (this.demo) {
+            mic = createDemoMic({ song: this.entry.song, trackIndex: p.lane.trackIndex, songClock, skill: p.idx ? 0.7 : 0.88, seed: 7 + p.idx * 31 });
+          } else {
+            mic = await getAudioEngine().openMic({ deviceId: p.setup.micDeviceId, channel: p.setup.channel ?? 0, songClock });
+          }
+          if (this.disposed) {
+            mic.stop();
+            return;
+          }
+          p.mic = mic;
+          p.unsub = mic.onFrame((f) => this.handleFrame(p, f));
+        } catch (e) {
+          console.error("[stage] mic failed", e);
+          this.cb.onToast(`No microphone for ${p.setup.name}`);
+        }
+      }
+      this.beginCountdown();
+    } catch (e) {
+      console.error("[stage] start failed", e);
+      this.cb.onToast("Something went wrong starting the song.");
+    }
+  }
+
+  private setPhase(p: Phase) {
+    this.phase = p;
+    this.root.dataset.phase = p;
+    this.cb.onPhase(p);
+  }
+
+  private beginCountdown() {
+    this.countdownEnd = performance.now() + COUNTDOWN_SEC * 1000;
+    this.setPhase("countdown");
+  }
+
+  // ---------------------------------------------------------------- controls
+  pause() {
+    if (this.phase !== "playing" && this.phase !== "countdown") return;
+    if (this.phase === "playing") this.player?.pause();
+    this.setPhase("paused");
+  }
+  resume() {
+    if (this.phase !== "paused") return;
+    const t = this.player?.now() ?? 0;
+    if (t <= 0.05) this.beginCountdown();
+    else {
+      this.player?.play();
+      this.setPhase("playing");
+    }
+  }
+  togglePause() {
+    if (this.phase === "paused") this.resume();
+    else this.pause();
+  }
+  restart() {
+    if (!this.player) return;
+    clearTimeout(this.outroTimer);
+    this.player.pause();
+    this.player.seek(0);
+    for (const p of this.prts) {
+      p.scorer = createScorer(this.entry.song, p.lane.trackIndex, p.setup.difficulty);
+      p.hits.clear();
+      p.tLen = 0;
+      p.prevT = NaN;
+      p.shown = 0;
+      p.shownInt = -1;
+      p.lastCombo = 0;
+      p.popup.className = "kst-popup";
+    }
+    for (const l of this.lanes) l.curLine = -2;
+    this.particles.length = 0;
+    this.beginCountdown();
+  }
+  adjustGuide(delta: number) {
+    if (!this.hasGuide) {
+      this.cb.onToast("This song has no guide vocal");
+      return;
+    }
+    this.guideMuted = false;
+    this.guide = clamp(Math.round((this.guide + delta) * 20) / 20, 0, 1);
+    this.player?.setMixer({ guide: this.guide });
+    this.cb.onToast(`Guide vocal ${Math.round(this.guide * 100)}%`);
+    platform.setSetting("stage.guideVolume", this.guide).catch(() => {});
+  }
+  toggleGuideMute() {
+    if (!this.hasGuide) {
+      this.cb.onToast("This song has no guide vocal");
+      return;
+    }
+    this.guideMuted = !this.guideMuted;
+    this.player?.setMixer({ guide: this.guideMuted ? 0 : this.guide });
+    this.cb.onToast(this.guideMuted ? "Guide vocal muted" : `Guide vocal ${Math.round(this.guide * 100)}%`);
+  }
+  /** Enter during the instrumental tail skips to results */
+  trySkipOutro(): boolean {
+    const t = this.songTime();
+    if (this.phase === "playing" && t > this.lastNoteEnd + 1) {
+      this.finish();
+      return true;
+    }
+    return false;
+  }
+
+  private finish() {
+    if (this.phase === "outro" || this.phase === "done" || this.disposed) return;
+    this.player?.pause();
+    this.setPhase("outro");
+    const results: StageResult[] = this.prts.map((p) => {
+      const s = p.scorer.finish() as StageResult;
+      return { ...s, stage: this.stats(p) };
+    });
+    this.outroTimer = window.setTimeout(() => {
+      if (this.disposed) return;
+      this.setPhase("done");
+      this.cb.onFinish(results);
+    }, 1400);
+  }
+
+  private stats(p: PRt) {
+    let gHit = 0, gTot = 0, cov = 0, tot = 0;
+    for (const n of p.lane.notes) {
+      if (n.kind === "freestyle") continue;
+      const segs = p.hits.get(n);
+      let c = 0;
+      if (segs) for (let i = 0; i < segs.length; i += 2) c += segs[i + 1] - segs[i];
+      const f = n.duration > 0 ? clamp(c / n.duration, 0, 1) : 0;
+      cov += f * n.duration;
+      tot += n.duration;
+      if (n.kind === "golden" || n.kind === "rapGolden") {
+        gTot++;
+        if (f >= 0.5) gHit++;
+      }
+    }
+    return { goldenHit: gHit, goldenTotal: gTot, notesHitPct: tot ? cov / tot : 0 };
+  }
+
+  dispose() {
+    this.disposed = true;
+    cancelAnimationFrame(this.raf);
+    clearTimeout(this.outroTimer);
+    this.ro.disconnect();
+    for (const p of this.prts) {
+      p.unsub?.();
+      p.mic?.stop();
+    }
+    this.player?.pause();
+    this.player?.dispose();
+    this.root.innerHTML = "";
+  }
+
+  // ---------------------------------------------------------------- pitch input
+  private noteAt(lane: Lane, t: number): Note | null {
+    const ns = lane.notes;
+    let lo = 0, hi = ns.length - 1, ans = -1;
+    while (lo <= hi) {
+      const m = (lo + hi) >> 1;
+      if (ns[m].start <= t) (ans = m), (lo = m + 1);
+      else hi = m - 1;
+    }
+    if (ans < 0) return null;
+    const n = ns[ans];
+    return t <= n.start + n.duration ? n : null;
+  }
+
+  private handleFrame(p: PRt, f: PitchFrame) {
+    if (this.phase !== "playing") return;
+    try {
+      p.scorer.push(f);
+    } catch (e) {
+      console.warn(e);
+    }
+    const dt = Number.isFinite(p.prevT) ? clamp(f.t - p.prevT, 0, 0.05) : 0.0116;
+    p.prevT = f.t;
+    const lane = p.lane;
+    const note = this.noteAt(lane, f.t);
+    let folded = NaN;
+    let credit = 0;
+    if (Number.isFinite(f.midi) && f.hz > 0) {
+      const target = note && note.kind !== "freestyle" ? note.pitch : lane.center;
+      folded = f.midi + 12 * Math.round((target - f.midi) / 12);
+      if (note && note.kind !== "freestyle") {
+        if (note.kind === "rap" || note.kind === "rapGolden") credit = 1;
+        else {
+          const tol = DIFFICULTY_TOLERANCE[p.setup.difficulty] ?? DIFFICULTY_TOLERANCE.normal;
+          const d = Math.abs(folded - note.pitch);
+          credit = d <= tol.full ? 1 : d >= tol.zero ? 0 : 1 - (d - tol.full) / (tol.zero - tol.full);
+        }
+        if (credit >= 0.5) {
+          const t0 = Math.max(note.start, f.t - dt);
+          const t1 = Math.min(note.start + note.duration, f.t);
+          if (t1 > t0) {
+            let segs = p.hits.get(note);
+            if (!segs) p.hits.set(note, (segs = []));
+            const L = segs.length;
+            if (L && t0 - segs[L - 1] < 0.06) segs[L - 1] = Math.max(segs[L - 1], t1);
+            else segs.push(t0, t1);
+          }
+        }
+      }
+    }
+    // trail ring
+    const i = p.tHead;
+    p.tT[i] = f.t;
+    p.tM[i] = folded;
+    p.tC[i] = credit;
+    p.tHead = (i + 1) % TRAIL_CAP;
+    p.tLen = Math.min(TRAIL_CAP, p.tLen + 1);
+    if (Number.isFinite(folded)) {
+      p.lastWall = performance.now();
+      p.lastMidi = folded;
+    }
+    p.lastCredit = credit;
+  }
+
+  // ---------------------------------------------------------------- layout
+  private layout() {
+    const r = this.root.getBoundingClientRect();
+    const W = Math.max(320, r.width);
+    const H = Math.max(200, r.height);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.W = W;
+    this.H = H;
+    this.dpr = dpr;
+    this.vmin = Math.min(W, H) / 100;
+    this.canvas.width = Math.round(W * dpr);
+    this.canvas.height = Math.round(H * dpr);
+    this.canvas.style.width = W + "px";
+    this.canvas.style.height = H + "px";
+    const v = this.vmin;
+    const mx = Math.max(3 * v, W * 0.03);
+    const n = this.lanes.length;
+    // [highwayTop, highwayH, lyricsH] as fractions of H
+    const spec = n === 1 ? [[0.17, 0.45, 0.3]] : [[0.13, 0.25, 0.165], [0.56, 0.25, 0.165]];
+    this.lanes.forEach((l, i) => {
+      const [top, hh, lh] = spec[i];
+      l.hw = { x: mx, y: H * top, w: W - mx * 2, h: H * hh };
+      l.bh = Math.round(l.hw.h / (n === 1 ? 11 : 9.5));
+      l.pps = (l.hw.w * (1 - PLAYHEAD)) / AHEAD_SEC;
+      l.lyr.style.left = mx + "px";
+      l.lyr.style.width = W - mx * 2 + "px";
+      l.lyr.style.top = l.hw.y + l.hw.h + v * 1.2 + "px";
+      l.lyr.style.height = H * lh + "px";
+      l.baseFont = n === 1 ? v * 7.2 : v * 4.9;
+      l.lyr.style.setProperty("--fs", l.baseFont + "px");
+      l.lyr.style.setProperty("--fsn", (n === 1 ? v * 3.9 : v * 2.9) + "px");
+      l.sprites.clear();
+      l.curLine = -2; // refit fonts
+    });
+    for (const p of this.prts) {
+      const l = p.lane;
+      const per = l.players.length;
+      p.popup.style.left = l.hw.x + l.hw.w * PLAYHEAD + v * 2.5 + "px";
+      p.popup.style.top = l.hw.y + (l.hw.h / per) * p.slot + v * 1.5 + "px";
+      p.dot = makeDot(p.color, v * 4, dpr, 0.12);
+    }
+    this.sparkle = makeSparkle(GOLD, v * 1.6, dpr);
+    this.goldDot = makeDot(GOLD, v * 1.2, dpr);
+    this.ambientImgs = ["#FF3D8B", "#3DE0FF", "#B48CFF", "#FFC53D"].map((c) => makeDot(c, v * 1.4, dpr, 0.05));
+    if (!this.ambient.length) {
+      for (let i = 0; i < 70; i++) {
+        this.ambient.push({ x: Math.random(), y: Math.random(), s: 0.25 + Math.random() * 0.9, v: 0.004 + Math.random() * 0.012, a: 0.08 + Math.random() * 0.25, ph: Math.random() * 6.28, img: i % 4 });
+      }
+    }
+  }
+
+  private sprite(l: Lane, key: string, color: string, h: number, blur: number, solid = true, core: string | null = "rgba(255,255,255,0.55)") {
+    let s = l.sprites.get(key);
+    if (!s) l.sprites.set(key, (s = new CapsuleSprite(color, h, blur, this.dpr, core, solid)));
+    return s;
+  }
+
+  // ---------------------------------------------------------------- loop
+  songTime(): number {
+    if (this.phase === "countdown") return -Math.max(0, this.countdownEnd - performance.now()) / 1000 + (this.player?.now() ?? 0);
+    return this.player?.now() ?? 0;
+  }
+
+  private frame = (wall: number) => {
+    if (this.disposed) return;
+    this.raf = requestAnimationFrame(this.frame);
+    const dt = this.lastFrameWall ? clamp((wall - this.lastFrameWall) / 1000, 0, 0.1) : 1 / 60;
+    this.lastFrameWall = wall;
+    this.fps(dt);
+
+    if (this.phase === "countdown" && performance.now() >= this.countdownEnd && this.player) {
+      this.player.play(this.player.now());
+      this.setPhase("playing");
+    }
+    const now = this.songTime();
+    if (this.phase === "playing") {
+      for (const p of this.prts) {
+        if (!p.scorer) continue;
+        let r: LineResult | null = null;
+        try {
+          r = p.scorer.tick(now);
+        } catch (e) {
+          console.warn(e);
+        }
+        if (r) this.popup(p, r);
+      }
+      if (now >= this.endTime - 0.03) this.finish();
+    }
+    // energy (on-pitch) for background
+    let on = 0;
+    for (const p of this.prts) if (performance.now() - p.lastWall < 150 && p.lastCredit >= 0.5) on++;
+    const target = this.prts.length ? on / this.prts.length : 0;
+    this.energy += (target - this.energy) * (1 - Math.exp(-dt * (target > this.energy ? 6 : 1.5)));
+
+    const j0 = performance.now();
+    this.draw(now, dt);
+    this.updateDom(now, dt);
+    this.jsAcc += performance.now() - j0;
+  };
+
+  private fps(dt: number) {
+    const a = this.fpsAcc;
+    a.n++;
+    a.t += dt;
+    a.worst = Math.max(a.worst, dt);
+    if (a.t >= 1) {
+      a.fps = a.n / a.t;
+      (window as any).__stageStats = { fps: Math.round(a.fps * 10) / 10, worstMs: Math.round(a.worst * 1000), jsMs: Math.round((this.jsAcc / a.n) * 100) / 100, w: this.canvas.width, h: this.canvas.height };
+      a.n = 0;
+      a.t = 0;
+      this.jsAcc = 0;
+      a.worst = 0;
+    }
+  }
+
+  // ---------------------------------------------------------------- drawing
+  private yOf(l: Lane, pitch: number): number {
+    const pad = l.bh * 0.9;
+    const inner = l.hw.h - pad * 2;
+    const y = l.hw.y + l.hw.h / 2 - ((pitch - l.center) / l.span) * inner;
+    return clamp(y, l.hw.y + pad * 0.6, l.hw.y + l.hw.h - pad * 0.6);
+  }
+
+  private updateRange(l: Lane, now: number, dt: number) {
+    const t0 = now - 1.2, t1 = now + AHEAD_SEC;
+    let lo = Infinity, hi = -Infinity;
+    for (const n of l.notes) {
+      if (n.start > t1) break;
+      if (n.start + n.duration < t0 || n.kind === "freestyle") continue;
+      lo = Math.min(lo, n.pitch);
+      hi = Math.max(hi, n.pitch);
+    }
+    if (lo === Infinity) {
+      // nothing visible: look at the next line
+      const nx = l.notes.find((n) => n.start > now && n.kind !== "freestyle");
+      if (nx) {
+        const line = l.lines.find((ln) => ln.notes.includes(nx));
+        for (const n of line?.notes ?? [nx]) {
+          if (n.kind === "freestyle") continue;
+          lo = Math.min(lo, n.pitch);
+          hi = Math.max(hi, n.pitch);
+        }
+      }
+    }
+    if (lo === Infinity) return;
+    const c = (lo + hi) / 2;
+    const s = Math.max(hi - lo + 4, 11);
+    if (!l.rangeInit) {
+      l.center = c;
+      l.span = s;
+      l.rangeInit = true;
+      return;
+    }
+    const k = 1 - Math.exp(-dt * 2.2);
+    l.center += (c - l.center) * k;
+    l.span += (s - l.span) * k;
+  }
+
+  private draw(now: number, dt: number) {
+    const ctx = this.ctx;
+    const { W, H, dpr } = this;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    this.drawAmbient(dt);
+    for (const l of this.lanes) {
+      this.updateRange(l, now, dt);
+      this.drawLane(l, now);
+    }
+    for (const l of this.lanes) for (const p of l.players) this.drawTrail(p, now, dt);
+    this.drawParticles(dt);
+  }
+
+  private drawAmbient(dt: number) {
+    const ctx = this.ctx;
+    const { W, H } = this;
+    const boost = 1 + this.energy * 3;
+    ctx.globalCompositeOperation = "lighter";
+    const t = performance.now() / 1000;
+    for (const a of this.ambient) {
+      a.y -= a.v * dt * boost;
+      if (a.y < -0.05) (a.y = 1.05), (a.x = Math.random());
+      const x = a.x * W + Math.sin(t * 0.3 + a.ph) * this.vmin * 2;
+      const s = this.vmin * 1.4 * a.s * (1 + this.energy * 0.4);
+      ctx.globalAlpha = a.a * (0.6 + 0.4 * Math.sin(t * 1.3 + a.ph)) * (0.7 + this.energy * 0.6);
+      ctx.drawImage(this.ambientImgs[a.img], x - s, a.y * H - s, s * 2, s * 2);
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+  }
+
+  private drawLane(l: Lane, now: number) {
+    const ctx = this.ctx;
+    const { hw, bh, pps } = l;
+    const phx = hw.x + hw.w * PLAYHEAD;
+    const v = this.vmin;
+    const R = v * 2.2;
+
+    // panel
+    const g = ctx.createLinearGradient(0, hw.y, 0, hw.y + hw.h);
+    g.addColorStop(0, "rgba(40,30,80,0.42)");
+    g.addColorStop(1, "rgba(18,12,40,0.55)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.roundRect(hw.x, hw.y, hw.w, hw.h, R);
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = rgba(l.color === "#C9BEFF" ? "#C9BEFF" : l.color, 0.16);
+    ctx.stroke();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(hw.x, hw.y, hw.w, hw.h, R);
+    ctx.clip();
+    // past region tint
+    const pg = ctx.createLinearGradient(hw.x, 0, phx, 0);
+    pg.addColorStop(0, "rgba(8,5,20,0.45)");
+    pg.addColorStop(1, "rgba(8,5,20,0.0)");
+    ctx.fillStyle = pg;
+    ctx.fillRect(hw.x, hw.y, phx - hw.x, hw.h);
+    // staff lines
+    ctx.strokeStyle = "rgba(200,190,255,0.06)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 1; i < 6; i++) {
+      const y = Math.round(hw.y + (hw.h * i) / 6) + 0.5;
+      ctx.moveTo(hw.x, y);
+      ctx.lineTo(hw.x + hw.w, y);
+    }
+    ctx.stroke();
+
+    // line start markers (subtle)
+    ctx.strokeStyle = "rgba(200,190,255,0.08)";
+    ctx.setLineDash([v * 0.6, v * 0.6]);
+    ctx.beginPath();
+    for (const ln of l.lines) {
+      const x = phx + (ln.start - now) * pps - bh * 0.4;
+      if (x < hw.x || x > hw.x + hw.w) continue;
+      ctx.moveTo(x, hw.y + v);
+      ctx.lineTo(x, hw.y + hw.h - v);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // notes
+    const tMin = now - (phx - hw.x) / pps - 0.2;
+    const tMax = now + (hw.x + hw.w - phx) / pps + 0.2;
+    const per = l.players.length || 1;
+    const fillH = per > 1 ? Math.round(bh * 0.5) : bh;
+    const tsec = performance.now() / 1000;
+    for (let ni = 0; ni < l.notes.length; ni++) {
+      const n = l.notes[ni];
+      if (n.start > tMax) break;
+      if (n.start + n.duration < tMin) continue;
+      const x0 = phx + (n.start - now) * pps;
+      const x1 = x0 + Math.max(n.duration * pps - 2, bh * 0.6);
+      const y = this.yOf(l, n.pitch);
+      const past = n.start + n.duration < now;
+      const active = now >= n.start && now <= n.start + n.duration;
+      const golden = n.kind === "golden" || n.kind === "rapGolden";
+      const base = golden ? GOLD : l.color;
+      const r = bh / 2;
+      if (n.kind === "freestyle" || n.kind === "rap" || n.kind === "rapGolden") {
+        ctx.beginPath();
+        ctx.roundRect(x0, y - bh / 2, x1 - x0, bh, r);
+        ctx.fillStyle = rgba(base, 0.07);
+        ctx.fill();
+        if (n.kind === "freestyle") ctx.setLineDash([bh * 0.35, bh * 0.3]);
+        ctx.lineWidth = Math.max(2, bh * 0.09);
+        ctx.strokeStyle = rgba(base, past ? 0.3 : 0.8);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else {
+        const muted = mix(base, "#140E2C", golden ? 0.45 : 0.58);
+        const sp = this.sprite(l, `b${muted}`, muted, bh, bh * 0.3, true, "rgba(255,255,255,0.22)");
+        if (past) ctx.globalAlpha = 0.45;
+        sp.draw(ctx, x0, x1, y);
+        ctx.globalAlpha = 1;
+        if (active || golden) {
+          ctx.beginPath();
+          ctx.roundRect(x0, y - bh / 2, x1 - x0, bh, r);
+          ctx.lineWidth = active ? Math.max(2, bh * 0.08) : Math.max(1.5, bh * 0.05);
+          ctx.strokeStyle = active ? "rgba(255,255,255,0.9)" : rgba(GOLD, past ? 0.35 : 0.9);
+          ctx.stroke();
+        }
+      }
+      // hit fills
+      for (const p of l.players) {
+        const segs = p.hits.get(n);
+        if (!segs) continue;
+        const col = golden ? GOLD : p.color;
+        const yy = per > 1 ? y + (p.slot === 0 ? -bh / 4 : bh / 4) : y;
+        const sp = this.sprite(l, `f${col}${fillH}`, col, fillH, bh * 0.42, true, "rgba(255,255,255,0.6)");
+        for (let i = 0; i < segs.length; i += 2) {
+          const a = phx + (segs[i] - now) * pps;
+          const b = Math.min(x1, phx + (segs[i + 1] - now) * pps);
+          if (b - a < 0.5) continue;
+          sp.draw(ctx, Math.max(x0, a), Math.max(b, Math.max(x0, a) + fillH * 0.5), yy);
+        }
+      }
+      // golden shimmer + sparkles
+      if (golden && !past && this.sparkle) {
+        ctx.globalCompositeOperation = "lighter";
+        const len = x1 - x0;
+        for (let k = 0; k < 3; k++) {
+          const ph = (tsec * 0.8 + k * 0.37 + ni * 0.21) % 1;
+          const sx = x0 + len * ((k * 0.33 + ni * 0.17 + tsec * 0.05) % 1);
+          const a = Math.sin(ph * Math.PI);
+          const s = bh * 0.7 * a;
+          ctx.globalAlpha = a * 0.9;
+          ctx.drawImage(this.sparkle, sx - s, y - bh * 0.6 - s, s * 2, s * 2);
+        }
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = "source-over";
+      }
+    }
+
+    // playhead
+    const plg = ctx.createLinearGradient(0, hw.y, 0, hw.y + hw.h);
+    plg.addColorStop(0, "rgba(255,255,255,0)");
+    plg.addColorStop(0.2, "rgba(255,255,255,0.75)");
+    plg.addColorStop(0.8, "rgba(255,255,255,0.75)");
+    plg.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = "rgba(255,255,255,0.05)";
+    ctx.fillRect(phx - v * 1.2, hw.y, v * 2.4, hw.h);
+    ctx.fillStyle = plg;
+    ctx.fillRect(phx - 1.5, hw.y, 3, hw.h);
+    ctx.restore();
+  }
+
+  private drawTrail(p: PRt, now: number, dt: number) {
+    const ctx = this.ctx;
+    const l = p.lane;
+    const phx = l.hw.x + l.hw.w * PLAYHEAD;
+    const span = (phx - l.hw.x) / l.pps;
+    const bh = l.bh;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(l.hw.x, l.hw.y, l.hw.w, l.hw.h, this.vmin * 2.2);
+    ctx.clip();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    const N = p.tLen;
+    const passes: [number, number, boolean][] = [[bh * 0.6, 0.16, false], [bh * 0.16, 0.9, true]];
+    for (const [lw, alpha, core] of passes) {
+      ctx.lineWidth = lw;
+      let px = NaN, py = NaN, pt = NaN;
+      for (let k = N - 1; k >= 0; k--) {
+        const i = (p.tHead - 1 - k + TRAIL_CAP * 2) % TRAIL_CAP;
+        const t = p.tT[i];
+        const age = now - t;
+        if (age > span || age < -0.05) {
+          px = NaN;
+          continue;
+        }
+        const m = p.tM[i];
+        if (!Number.isFinite(m)) {
+          px = NaN;
+          continue;
+        }
+        const x = phx - age * l.pps;
+        const y = this.yOf(l, m);
+        if (Number.isFinite(px) && t - pt < 0.09) {
+          const fade = Math.pow(1 - clamp(age / span, 0, 1), 1.8);
+          const c = p.tC[i];
+          ctx.globalAlpha = alpha * fade;
+          ctx.strokeStyle = core ? (c >= 0.5 ? mix(p.color, "#FFFFFF", 0.55) : rgba(p.color, 0.75)) : p.color;
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(x, y);
+          ctx.stroke();
+        }
+        px = x;
+        py = y;
+        pt = t;
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+
+    // cursor
+    const fresh = performance.now() - p.lastWall < 140 && this.phase === "playing";
+    p.curA += ((fresh ? 1 : 0) - p.curA) * (1 - Math.exp(-dt * (fresh ? 20 : 6)));
+    if (Number.isFinite(p.lastMidi)) {
+      const ty = this.yOf(l, p.lastMidi);
+      p.curY = Number.isFinite(p.curY) ? p.curY + (ty - p.curY) * (1 - Math.exp(-dt * 28)) : ty;
+    }
+    if (p.curA < 0.02 || !Number.isFinite(p.curY) || !p.dot) return;
+    const on = p.lastCredit >= 0.5 && fresh;
+    const tsec = performance.now() / 1000;
+    const R = bh * (on ? 1.5 + Math.sin(tsec * 12) * 0.12 : 1.0);
+    ctx.globalCompositeOperation = "lighter";
+    ctx.globalAlpha = p.curA * (on ? 1 : 0.6);
+    ctx.drawImage(p.dot, phx - R, p.curY - R, R * 2, R * 2);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = p.curA;
+    ctx.beginPath();
+    ctx.arc(phx, p.curY, bh * 0.3, 0, Math.PI * 2);
+    ctx.fillStyle = "#fff";
+    ctx.fill();
+    ctx.lineWidth = Math.max(2, bh * 0.09);
+    ctx.strokeStyle = p.color;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    if (on) {
+      const note = this.noteAt(l, now);
+      const golden = note && (note.kind === "golden" || note.kind === "rapGolden");
+      p.goldEmit += dt * (golden ? 40 : 18);
+      while (p.goldEmit >= 1) {
+        p.goldEmit -= 1;
+        this.emit(phx, p.curY, golden ? this.sparkle! : p.dot!, golden ? bh * 0.9 : bh * 0.35, l.pps);
+      }
+    }
+  }
+
+  private emit(x: number, y: number, img: HTMLCanvasElement, size: number, pps: number) {
+    if (this.particles.length > 260) return;
+    const a = Math.random() * Math.PI * 2;
+    const sp = this.vmin * (2 + Math.random() * 6);
+    this.particles.push({
+      x, y, vx: -pps * (0.6 + Math.random() * 0.5) + Math.cos(a) * sp, vy: Math.sin(a) * sp - this.vmin * 2,
+      life: 0, max: 0.45 + Math.random() * 0.5, size: size * (0.6 + Math.random() * 0.6), img, spin: Math.random(),
+    });
+  }
+
+  private drawParticles(dt: number) {
+    const ctx = this.ctx;
+    ctx.globalCompositeOperation = "lighter";
+    const ps = this.particles;
+    let w = 0;
+    for (let i = 0; i < ps.length; i++) {
+      const p = ps[i];
+      p.life += dt;
+      if (p.life >= p.max) continue;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += this.vmin * 6 * dt;
+      const k = 1 - p.life / p.max;
+      const s = p.size * (0.4 + k * 0.6);
+      ctx.globalAlpha = k;
+      ctx.drawImage(p.img, p.x - s, p.y - s, s * 2, s * 2);
+      ps[w++] = p;
+    }
+    ps.length = w;
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+  }
+
+  // ---------------------------------------------------------------- DOM HUD
+  private popup(p: PRt, r: LineResult) {
+    const text: Record<string, string> = { perfect: "Perfect line!", great: "Great!", good: "Good", ok: "OK", miss: "" };
+    const t = text[r.rating] ?? "";
+    if (!t) return;
+    const e = p.popup;
+    e.textContent = t;
+    e.className = "kst-popup";
+    void e.offsetWidth;
+    e.className = `kst-popup kst-pop-${r.rating} kst-pop-go`;
+    if (r.rating === "perfect" || r.rating === "great") {
+      // burst
+      const l = p.lane;
+      const phx = l.hw.x + l.hw.w * PLAYHEAD;
+      const y = Number.isFinite(p.curY) ? p.curY : l.hw.y + l.hw.h / 2;
+      for (let i = 0; i < (r.rating === "perfect" ? 40 : 18); i++) this.emit(phx, y, r.rating === "perfect" ? this.sparkle! : p.dot!, l.bh * 0.8, l.pps * 0.3);
+    }
+  }
+
+  private currentLine(l: Lane, now: number): number {
+    const ls = l.lines;
+    for (let i = 0; i < ls.length; i++) if (ls[i].end > now - 0.2) return i;
+    return ls.length;
+  }
+
+  private buildLine(l: Lane, i: number) {
+    l.curLine = i;
+    l.syls = [];
+    l.cur.textContent = "";
+    l.next.textContent = "";
+    l.cur.style.fontSize = "";
+    const line = l.lines[i];
+    if (line) {
+      for (const n of line.notes) {
+        const txt = sylText(n.text);
+        const s: HTMLSpanElement = el("span", "kst-syl" + (n.kind === "golden" || n.kind === "rapGolden" ? " kst-gold" : "") + (n.kind === "freestyle" ? " kst-free" : ""), l.cur);
+        el("span", "kst-lo", s, txt);
+        const hi = el("span", "kst-hi", s, txt);
+        l.syls.push({ el: s, hi, note: n, lastP: -1, active: false });
+      }
+      // fit
+      const avail = l.lyr.clientWidth * 0.96;
+      const w = l.cur.scrollWidth;
+      if (w > avail && w > 0) l.cur.style.fontSize = (l.baseFont * avail) / w + "px";
+    }
+    const nx = l.lines[i + 1];
+    l.next.textContent = nx ? nx.notes.map((n) => sylText(n.text)).join("") : "";
+    l.cur.classList.remove("kst-enter");
+    void l.cur.offsetWidth;
+    l.cur.classList.add("kst-enter");
+  }
+
+  private updateDom(now: number, dt: number) {
+    // lyrics
+    for (const l of this.lanes) {
+      const li = this.currentLine(l, now);
+      if (li !== l.curLine) this.buildLine(l, li);
+      for (const s of l.syls) {
+        const n = s.note;
+        const p = clamp((now - n.start) / Math.max(0.01, n.duration), 0, 1);
+        if (Math.abs(p - s.lastP) > 0.004 || (p === 1 && s.lastP !== 1) || (p === 0 && s.lastP !== 0)) {
+          if (p <= 0) s.hi.style.visibility = "hidden";
+          else {
+            s.hi.style.visibility = "visible";
+            s.hi.style.clipPath = p >= 1 ? "none" : `inset(-30% ${((1 - p) * 100).toFixed(2)}% -30% -0.4em)`;
+          }
+          s.lastP = p;
+        }
+        const act = now >= n.start && now <= n.start + n.duration;
+        if (act !== s.active) {
+          s.active = act;
+          s.el.classList.toggle("kst-act", act);
+        }
+      }
+      // lead-in dots
+      let dots = 0;
+      const line = l.lines[li];
+      let waiting = false;
+      if (line) {
+        const prevEnd = li > 0 ? l.lines[li - 1].end : Math.min(0, line.start - 99);
+        const gap = line.start - prevEnd;
+        if (gap > 2.5 && now < line.start) {
+          const k = Math.ceil((line.start - now) / LEADIN_STEP);
+          dots = k <= 3 ? k : 0;
+          waiting = k > 3;
+        }
+      }
+      if (dots !== l.dotsShown) {
+        l.dotsShown = dots;
+        l.dots.innerHTML = dots ? "<i></i>".repeat(dots) : "";
+        l.dots.classList.toggle("kst-dots-on", dots > 0);
+      }
+      l.lyr.classList.toggle("kst-waiting", waiting);
+    }
+    // scores
+    for (const p of this.prts) {
+      const st = p.scorer?.state;
+      if (!st) continue;
+      p.shown += (st.total - p.shown) * (1 - Math.exp(-dt * 5));
+      if (Math.abs(st.total - p.shown) < 1) p.shown = st.total;
+      const iv = Math.round(p.shown);
+      if (iv !== p.shownInt) {
+        p.shownInt = iv;
+        p.scoreEl.textContent = iv.toLocaleString("en-US");
+      }
+      if (st.combo !== p.lastCombo) {
+        p.lastCombo = st.combo;
+        p.comboEl.textContent = st.combo >= 2 ? `×${st.combo} combo` : "";
+        p.comboEl.className = "kst-combo";
+        if (st.combo >= 2) {
+          void p.comboEl.offsetWidth;
+          p.comboEl.className = "kst-combo kst-combo-on kst-combo-bump";
+        }
+      }
+      p.card.classList.toggle("kst-onpitch", performance.now() - p.lastWall < 140 && p.lastCredit >= 0.5);
+    }
+    // progress
+    const pr = this.endTime > 0 ? clamp(now / this.endTime, 0, 1) : 0;
+    if (Math.abs(pr - this.progressShown) > 0.0005) {
+      this.progressShown = pr;
+      this.progressFill.style.transform = `scaleX(${pr})`;
+    }
+    // intro card, countdown, skip hint, bg energy
+    const introOn = this.phase === "loading" || this.phase === "countdown" || (this.phase !== "outro" && now < Math.min(Math.max(2.5, this.firstNote - 1.2), 6));
+    this.intro.classList.toggle("kst-show", introOn);
+    let cd = "";
+    if (this.phase === "countdown") cd = String(Math.max(1, Math.ceil((this.countdownEnd - performance.now()) / 1000)));
+    if (cd !== this.lastCountdownText) {
+      this.lastCountdownText = cd;
+      this.countdownEl.textContent = cd;
+      this.countdownEl.className = "kst-countdown";
+      if (cd) {
+        void this.countdownEl.offsetWidth;
+        this.countdownEl.className = "kst-countdown kst-cd-go";
+      }
+    }
+    this.skipHint.classList.toggle("kst-show", this.phase === "playing" && now > this.lastNoteEnd + 1 && this.endTime - now > 4);
+    this.bgGlow.style.opacity = (0.15 + this.energy * 0.85).toFixed(3);
+  }
+}

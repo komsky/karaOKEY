@@ -1,0 +1,137 @@
+import { useEffect, useRef, useState } from "react";
+import type { SingScreenProps } from "./types";
+import { StageEngine, isDemoUrl, type Phase } from "./engine";
+import "./stage.css";
+
+const MENU = ["Resume", "Restart", "Quit"] as const;
+
+/**
+ * The sing screen. React mounts a root div; StageEngine draws everything on its own rAF loop.
+ * Keyboard: Esc / P / Space pause (menu: arrows + Enter), Up/Down (or Left/Right) guide vocal volume,
+ * M mute guide, Enter skips the instrumental tail after the last line.
+ */
+export function SingScreen({ entry, players, onFinish, onQuit, demo }: SingScreenProps) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const engRef = useRef<StageEngine | null>(null);
+  const cbs = useRef({ onFinish, onQuit });
+  cbs.current = { onFinish, onQuit };
+  const [phase, setPhase] = useState<Phase>("loading");
+  const [toast, setToast] = useState<{ msg: string; id: number } | null>(null);
+  const [sel, setSel] = useState(0);
+  const selRef = useRef(0);
+  selRef.current = sel;
+  const [cursor, setCursor] = useState(false);
+  const playersKey = JSON.stringify(players);
+
+  useEffect(() => {
+    const root = rootRef.current!;
+    const eng = new StageEngine(root, entry, players, demo ?? isDemoUrl(), {
+      onPhase: (p) => setPhase(p),
+      onFinish: (r) => cbs.current.onFinish(r),
+      onToast: (msg) => setToast({ msg, id: Math.random() }),
+    });
+    engRef.current = eng;
+    void eng.start();
+    return () => {
+      eng.dispose();
+      engRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entry, playersKey, demo]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2400);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  useEffect(() => {
+    if (phase === "paused") setSel(0);
+  }, [phase]);
+
+  const choose = (i: number) => {
+    const eng = engRef.current;
+    if (!eng) return;
+    const item = MENU[i];
+    if (item === "Resume") eng.resume();
+    else if (item === "Restart") eng.restart();
+    else cbs.current.onQuit();
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const eng = engRef.current;
+      if (!eng) return;
+      const k = e.key;
+      const paused = eng.phase === "paused";
+      let handled = true;
+      if (paused) {
+        if (k === "ArrowUp") setSel((s) => (s + MENU.length - 1) % MENU.length);
+        else if (k === "ArrowDown" || k === "Tab") setSel((s) => (s + 1) % MENU.length);
+        else if (k === "Enter") {
+          if (!e.repeat) choose(selRef.current);
+        } else if (k === "Escape" || k === "p" || k === "P" || k === " ") {
+          if (!e.repeat) eng.resume();
+        } else handled = false;
+      } else {
+        if (k === "Escape" || k === "p" || k === "P" || k === " ") {
+          if (!e.repeat) eng.pause();
+        } else if (k === "ArrowUp" || k === "ArrowRight") eng.adjustGuide(0.1);
+        else if (k === "ArrowDown" || k === "ArrowLeft") eng.adjustGuide(-0.1);
+        else if (k === "m" || k === "M") {
+          if (!e.repeat) eng.toggleGuideMute();
+        } else if (k === "Enter") eng.trySkipOutro();
+        else handled = false;
+      }
+      if (handled) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // show the mouse cursor briefly after movement
+  useEffect(() => {
+    if (!cursor) return;
+    const t = setTimeout(() => setCursor(false), 2500);
+    return () => clearTimeout(t);
+  }, [cursor]);
+
+  return (
+    <div className={"kst-wrap" + (cursor || phase === "paused" ? " kst-cursor" : "")} onMouseMove={() => !cursor && setCursor(true)}>
+      <div ref={rootRef} className="kst-root" />
+      {phase === "loading" && <div className="kst-loading">Warming up the stage…</div>}
+      {phase === "outro" && <div className="kst-outro">That's a wrap!</div>}
+      {phase !== "paused" && phase !== "outro" && phase !== "done" && (
+        <button className="kst-pausebtn" aria-label="Pause" onClick={() => engRef.current?.pause()}>
+          II
+        </button>
+      )}
+      {phase === "paused" && (
+        <div className="kst-overlay">
+          <div className="kst-menu" role="menu">
+            <h2>Paused</h2>
+            {MENU.map((m, i) => (
+              <button key={m} role="menuitem" className={i === sel ? "kst-sel" : ""} onMouseEnter={() => setSel(i)} onClick={() => choose(i)}>
+                {m}
+              </button>
+            ))}
+            <div className="kst-menu-hint">
+              ↑ ↓ choose · Enter select · Esc resume
+              <br />
+              In song: ↑ ↓ guide vocal · M mute guide
+            </div>
+          </div>
+        </div>
+      )}
+      {toast && (
+        <div key={toast.id} className="kst-toast">
+          {toast.msg}
+        </div>
+      )}
+    </div>
+  );
+}

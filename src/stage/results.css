@@ -1,0 +1,38 @@
+.krs-wrap { position: fixed; inset: 0; overflow: hidden; background: #0E0B1F; color: #E9E6F5; font-family: Inter, system-ui, sans-serif; display: flex; flex-direction: column; padding: 4vmin 5vw 3vmin; box-sizing: border-box; }
+.krs-bg { position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(60vmax 40vmax at 50% 110%, rgba(255,61,139,0.22), rgba(0,0,0,0) 70%), radial-gradient(50vmax 35vmax at 10% -10%, rgba(61,224,255,0.12), rgba(0,0,0,0) 70%), radial-gradient(50vmax 35vmax at 90% -10%, rgba(255,197,61,0.10), rgba(0,0,0,0) 70%); }
+.krs-head { position: relative; text-align: center; animation: krsIn 600ms ease-out both; }
+.krs-kicker { font: 600 1.9vmin Inter, sans-serif; letter-spacing: 0.16em; color: #FFC53D; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.krs-title { margin: 0.6vmin 0 0; font: 700 8vmin/1.05 "Space Grotesk", Inter, sans-serif; color: #fff; letter-spacing: -0.02em; }
+.krs-podium { position: relative; flex: 1; display: flex; align-items: flex-end; justify-content: center; gap: 4vmin; min-height: 0; padding-top: 2vmin; }
+.krs-col { width: min(64vmin, 44vw); display: flex; flex-direction: column; align-items: center; gap: 0.6vmin; animation: krsRise 800ms cubic-bezier(.2,.9,.3,1) both; }
+.krs-multi .krs-col { width: min(56vmin, 40vw); }
+.krs-name { font: 700 4.4vmin/1.1 "Space Grotesk", sans-serif; color: #fff; }
+.krs-rating { font: 600 2.8vmin Inter, sans-serif; color: color-mix(in srgb, var(--pc) 60%, white); }
+.krs-win .krs-rating { color: #FFC53D; }
+.krs-block { width: 100%; box-sizing: border-box; margin-top: 1vmin; border-radius: 2.6vmin 2.6vmin 0 0; padding: 3vmin 3vmin 2.6vmin; display: flex; flex-direction: column; align-items: center; gap: 1.6vmin;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--pc) 16%, #150F2E), #120D27 80%); border: 0.25vmin solid var(--pc); border-bottom: 0;
+  box-shadow: 0 0 6vmin color-mix(in srgb, var(--pc) 22%, transparent); min-height: 44vmin; }
+.krs-multi .krs-col:not(.krs-win) .krs-block { min-height: 36vmin; }
+.krs-multi .krs-win .krs-block { min-height: 48vmin; }
+.krs-rank { font: 700 2.2vmin Inter, sans-serif; letter-spacing: 0.14em; color: color-mix(in srgb, var(--pc) 60%, white); text-transform: uppercase; }
+.krs-score { font: 700 12vmin/1 "Space Grotesk", sans-serif; color: #fff; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; text-shadow: 0 0 4vmin color-mix(in srgb, var(--pc) 45%, transparent); }
+.krs-multi .krs-col:not(.krs-win) .krs-score { font-size: 9vmin; }
+.krs-stars { display: flex; gap: 1vmin; }
+.krs-star { width: 5.4vmin; height: 5.4vmin; animation: krsStar 500ms cubic-bezier(.3,1.7,.5,1) both; filter: drop-shadow(0 0 1vmin rgba(255,197,61,0.45)); }
+.krs-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 1vmin; }
+.krs-chip { font-size: 2vmin; color: #C9C3E0; background: rgba(255,255,255,0.06); border-radius: 99vmin; padding: 0.6vmin 1.6vmin; }
+.krs-chip b { color: #fff; font-weight: 800; }
+.krs-chip-gold b { color: #FFC53D; }
+.krs-lines { width: 100%; height: 9vmin; display: flex; align-items: flex-end; gap: 0.4vmin; padding: 0 0.5vmin; box-sizing: border-box; }
+.krs-lines i { flex: 1; min-width: 0.3vmin; border-radius: 0.5vmin 0.5vmin 0.2vmin 0.2vmin; transform-origin: 50% 100%; animation: krsBar 500ms cubic-bezier(.2,.9,.3,1) both; }
+.krs-breakdown { font-size: 1.8vmin; color: #8D86AD; }
+.krs-foot { position: relative; display: flex; justify-content: center; padding-top: 2.4vmin; }
+.krs-continue { font: 700 3vmin Inter, sans-serif; color: #1A0612; background: #FF3D8B; border: 0; border-radius: 1.8vmin; padding: 1.8vmin 5vmin; cursor: pointer; display: flex; align-items: center; gap: 1.6vmin; opacity: 0; transform: translateY(1vmin); transition: opacity 400ms, transform 400ms, box-shadow 200ms; box-shadow: 0 0 4vmin rgba(255,61,139,0.4); }
+.krs-continue.krs-ready { opacity: 1; transform: none; }
+.krs-continue:hover, .krs-continue:focus-visible { box-shadow: 0 0 6vmin rgba(255,61,139,0.7); outline: none; }
+.krs-key { font-size: 1.8vmin; font-weight: 700; padding: 0.4vmin 1vmin; border-radius: 0.8vmin; background: rgba(26,6,18,0.2); }
+@keyframes krsIn { from { opacity: 0; transform: translateY(-2vmin); } to { opacity: 1; transform: none; } }
+@keyframes krsRise { from { opacity: 0; transform: translateY(8vmin); } to { opacity: 1; transform: none; } }
+@keyframes krsStar { from { opacity: 0; transform: scale(0.2) rotate(-30deg); } to { opacity: 1; transform: none; } }
+@keyframes krsBar { from { transform: scaleY(0); } to { transform: scaleY(1); } }
