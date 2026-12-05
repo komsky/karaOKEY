@@ -1,0 +1,38 @@
+# src/platform (W1)
+
+`import { platform, isTauri, listenForSongDrops } from "@/platform"` — `platform` implements `Platform` (types.ts).
+`web.ts` = browser (bundled `fixtures/charts/*` via `import.meta.glob` + user folders in IndexedDB, settings in
+localStorage, analyzer unavailable: "AI import needs the desktop app"). `tauri.ts` = desktop.
+
+Behaviour notes for all streams:
+- `saveSong(entry)` writes the chart (song.txt, or the original community .txt name), `meta.json` with `edited: true`
+  (this clears "needs-review"), and `analysis.json` if `entry.analysis` is set.
+- `status` = `"needs-review"` when analysis.json has a word with confidence < 0.5 and meta.edited is not true, else `"ready"`.
+- `startImport` resolves with the new **songId** (folder basename) when the import finishes; progress callbacks
+  end with `stage: "done"` (with `songId`) or `stage: "error"`.
+- Song id = folder name. `listenForSongDrops(onAdded)` handles drag-drop on web (IndexedDB) and desktop (native drop, copies to library).
+- Desktop extras in `tauri.ts`: `addSongPaths(paths)`, `pickFiles(filters)`, `pickFolder()`.
+
+## Tauri commands W8 must implement (exact names; JS camelCase args = Rust snake_case args)
+| command | args | returns |
+|---|---|---|
+| `library_dir` | – | `string` absolute library dir (create it if missing) |
+| `set_library_dir` | `{ path }` | – |
+| `list_song_dirs` | `{ root }` | `string[]` absolute paths of song folders (immediate subdirs containing a `.txt`; a chart `.txt` path is accepted too) |
+| `read_text` | `{ path }` | `string` (UTF-8, lossy / latin-1 fallback ok); **error if missing** |
+| `read_bytes` | `{ path }` | bytes (`tauri::ipc::Response` -> ArrayBuffer preferred, `Vec<u8>` ok) |
+| `write_text` | `{ path, contents }` | – (create parent dirs) |
+| `get_settings` | – | `string` JSON of all settings (`"{}"` if none). Stored in app config dir `settings.json` |
+| `set_settings` | `{ json }` | – writes that JSON string to `settings.json` |
+| `analyzer_status` | – | `{ installed, device?, message? }` |
+| `analyzer_setup` | – | resolves when done; emits event `analyzer-log` (payload: string line) |
+| `analyzer_call` | `{ method, params }` | JSON-RPC `result` (rejects with `error.message`); forwards every sidecar event object as Tauri event `analyzer-event` (payload = the event JSON, has `jobId`) |
+| `open_path` | `{ path }` | – |
+| `set_fullscreen` | `{ on }` | – |
+| `pick_folder` | – | `string \| null` |
+| `pick_files` | `{ filters: {name, extensions[]}[] }` | `string[]` |
+
+Also used: `@tauri-apps/plugin-fs` `readDir`, `mkdir`, `copyFile` (adding folders, finding community `.txt` names)
+-> W8: register `tauri-plugin-fs` with `fs:allow-read-dir`, `fs:allow-mkdir`, `fs:allow-copy-file` scoped to `**`;
+asset protocol enabled with scope `**` for `convertFileSrc`; drag-drop enabled on the window (default).
+Settings key `sunoToken` (if set) is passed to the analyzer `import` call.
