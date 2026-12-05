@@ -131,7 +131,12 @@ function SunoForm({ disabled }: { disabled: boolean }) {
           <>
             {valid.length} {valid.length === 1 ? "song" : "songs"} found
             {invalid > 0 && <span className="warn-text"> · {invalid} line(s) don't look like Suno links</span>}
-            {!hasToken && " · Tip: add your Suno token in Settings for Suno's own word timing"}
+            {!hasToken && (
+              <span className="warn-text">
+                {" "}· Suno only gives the audio to signed-in users: paste your Suno token in Settings first (or import a
+                downloaded MP3 under Audio files)
+              </span>
+            )}
           </>
         }
       />

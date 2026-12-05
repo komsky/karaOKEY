@@ -206,8 +206,10 @@ export function SettingsScreen() {
           </div>
           <div className="settings__help">
             <b>How to get it:</b> log in at suno.com in your browser, open developer tools (F12) &rsaquo; Application &rsaquo; Cookies &rsaquo;
-            https://suno.com, and copy the value of the <code>__session</code> cookie. It lets the import use Suno's own word timing. It
-            expires after a while; paste a fresh one if imports stop finding timing. Stored only on this computer.
+            https://suno.com, and copy the value of the <code>__session</code> cookie. Suno needs it to hand over the song audio (the same
+            file as its Download button) and its own word timing. A <code>__session</code> value expires after about an hour; for a
+            long-lived login paste <code>__client=</code> followed by the <code>__client</code> cookie value instead. Stored only on this
+            computer.
           </div>
         </Card>
       </div>

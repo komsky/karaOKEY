@@ -190,3 +190,44 @@ def test_rejects_html_error_page_and_falls_back(tmp_path):
     good = tmp_path / "g.m4a"
     good.write_bytes(b"\x00\x00\x00\x20ftypM4A \x00\x00")
     assert looks_like_audio(good)
+
+
+def test_official_download_flow_and_no_token_message(tmp_path):
+    """Mirrors what suno.com's Download button does (observed 2026-12-05): the download API answers JSON with a
+    signed S3 URL; the S3 URL must be fetched WITHOUT the bearer header. Logged-out media (m4a) is obfuscated."""
+    s3 = "https://suno-data-uploads.s3.amazonaws.com/studio/uploads/x_paid_wm.mp3?Signature=abc&Expires=1"
+    state = {"n": 0}
+
+    def dl_api(headers):
+        if headers.get("Authorization") != f"Bearer {JWT}":
+            return FakeResp(401, {"detail": "Unauthorized"})
+        state["n"] += 1
+        r = FakeResp(200, {"status": "preparing"} if state["n"] == 1 else {"url": s3})
+        r.headers["Content-Type"] = "application/json"
+        return r
+
+    def s3_get(headers):
+        assert "Authorization" not in headers
+        return FakeResp(200, content=b"ID3\x04real-mp3")
+
+    sess = FakeSession({
+        f"{suno.API}/api/clip/{UUID}": FakeResp(200, {**CLIP, "audio_url": "https://studio-api.prod.suno.com/api/forbidden"}),
+        "https://suno.com/a/api/download/clip/": dl_api,
+        "https://suno-data-uploads.s3.amazonaws.com/": s3_get,
+        "https://cdn1.suno.ai/": FakeResp(403),
+    })
+    import karaokey_analyzer.suno as m
+    m.time = __import__("time")
+    c = SunoClient(JWT, session=sess)
+    clip = c.get_clip(UUID)
+    import time as _t
+    orig = _t.sleep
+    _t.sleep = lambda s: None
+    try:
+        dest = c.download_audio(clip, tmp_path / "a.mp3")
+    finally:
+        _t.sleep = orig
+    assert dest.read_bytes().startswith(b"ID3")
+    import pytest
+    with pytest.raises(RuntimeError, match="signed-in"):
+        SunoClient(None, session=sess).download_audio(clip, tmp_path / "b.mp3")

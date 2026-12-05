@@ -15,6 +15,7 @@ from typing import Any, Optional
 log = logging.getLogger(__name__)
 
 API = "https://studio-api.prod.suno.com"
+DOWNLOAD_API = "https://suno.com/a/api/download/clip/{id}?format={fmt}"
 CDN_AUDIO = "https://cdn1.suno.ai/{id}.mp3"
 CDN_IMAGE = "https://cdn2.suno.ai/image_large_{id}.jpeg"
 SONG_PAGE = "https://suno.com/song/{id}"
@@ -327,6 +328,15 @@ class SunoClient:
         return {"Authorization": f"Bearer {self.jwt}"} if self.jwt else {}
 
     def _jwt_from_clerk(self, client: str) -> str:
+        last: Exception | None = None
+        for host in (CLERK, "https://auth.suno.com"):
+            try:
+                return self._jwt_from_clerk_host(host, client)
+            except Exception as e:  # noqa: BLE001
+                last = e
+        raise RuntimeError(f"could not refresh Suno session: {last}")
+
+    def _jwt_from_clerk_host(self, CLERK: str, client: str) -> str:
         hdr = {"Cookie": f"__client={client}"}
         r = self.http.get(f"{CLERK}/v1/client?_clerk_js_version={CLERK_JS}", headers=hdr, timeout=self.timeout)
         r.raise_for_status()
@@ -373,9 +383,9 @@ class SunoClient:
         return clip
 
     # --- downloads ----------------------------------------------------------
-    def download(self, url: str, dest: Path, progress=None) -> Path:
+    def download(self, url: str, dest: Path, progress=None, headers: Optional[dict] = None) -> Path:
         tmp = dest.with_suffix(dest.suffix + ".part")
-        with self.http.get(url, stream=True, timeout=self.timeout) as r:
+        with self.http.get(url, stream=True, timeout=self.timeout, headers=headers or {}) as r:
             r.raise_for_status()
             total = int(r.headers.get("Content-Length") or 0)
             done = 0
@@ -392,23 +402,71 @@ class SunoClient:
         tmp.replace(dest)
         return dest
 
-    def download_audio(self, clip: SunoClip, dest: Path, progress=None) -> Path:
-        urls = [u for u in (clip.audio_url, CDN_AUDIO.format(id=clip.id), *media_urls(clip)) if u]
-        last: Exception | None = None
-        for u in dict.fromkeys(urls):
-            try:
-                self.download(u, dest, progress)
-                from .audio import looks_like_audio
+    def official_download_url(self, clip_id: str, fmt: str = "mp3", wait_s: float = 90.0) -> Optional[str]:
+        """Suno's own Download button: GET suno.com/a/api/download/clip/<id>?format=mp3 (needs the user's
+        session) returns JSON holding a short-lived signed URL (S3 ..._paid_wm.mp3). It may answer before the
+        file is ready, so poll. Returns None without a usable token."""
+        import time
 
+        headers = self._auth_headers()
+        if not headers:
+            return None
+        url = DOWNLOAD_API.format(id=clip_id, fmt=fmt)
+        deadline = time.monotonic() + wait_s
+        last = ""
+        while True:
+            r = self.http.get(url, headers=headers, timeout=self.timeout)
+            if r.status_code in (401, 403):
+                raise RuntimeError(
+                    "Suno refused the download (sign-in expired). Copy a fresh __session value from suno.com "
+                    "into Settings > Suno token and try again."
+                )
+            r.raise_for_status()
+            ctype = (r.headers.get("Content-Type") or "").lower()
+            if "json" not in ctype:
+                return url  # served the file directly
+            found = _find_download_url(r.json())
+            if found:
+                return found
+            last = str(r.text)[:200]
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"Suno did not provide a download link in time: {last}")
+            time.sleep(2.0)
+
+    def download_audio(self, clip: SunoClip, dest: Path, progress=None) -> Path:
+        """Official download with the user's session first. Suno's public player stream (media_urls .m4a) is
+        obfuscated and cdn1 mp3 links are no longer public, so without a token there is no usable source."""
+        from .audio import looks_like_audio
+
+        errors: list[str] = []
+        candidates: list[tuple[str, Optional[dict]]] = []
+        if self.jwt or self.client_cookie:
+            try:
+                u = self.official_download_url(clip.id)
+                if u:
+                    hdr = self._auth_headers() if u.startswith(("https://suno.com", "https://studio-api")) else None
+                    candidates.append((u, hdr))
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"official download: {e}")
+        if clip.audio_url:
+            candidates.append((clip.audio_url, None))
+        candidates.append((CDN_AUDIO.format(id=clip.id), None))
+        for u, hdr in dict((c[0], c) for c in candidates).values():
+            try:
+                self.download(u, dest, progress, headers=hdr)
                 if not looks_like_audio(dest):
-                    head = dest.read_bytes()[:80]
                     dest.unlink(missing_ok=True)
-                    raise RuntimeError(f"not an audio file (starts with {head!r})")
+                    raise RuntimeError("response was not an audio file")
                 return dest
-            except Exception as e:
-                last = e
-                log.warning("audio download failed from %s: %s", u, e)
-        raise RuntimeError(f"could not download Suno audio: {last}")
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{u.split('?')[0]}: {e}")
+                log.warning("audio download failed from %s: %s", u.split("?")[0], e)
+        if not (self.jwt or self.client_cookie):
+            raise RuntimeError(
+                "Suno only gives the song audio to signed-in users. Paste your Suno token in Settings, "
+                "or download the MP3 from Suno and import it as a file together with this link."
+            )
+        raise RuntimeError("could not download Suno audio: " + " | ".join(errors))
 
     # --- aligned lyrics -------------------------------------------------------
     def aligned_raw(self, clip_id: str) -> Optional[Any]:
@@ -433,3 +491,24 @@ class SunoClient:
     def aligned_words(self, clip_id: str) -> Optional[list[SunoWord]]:
         raw = self.aligned_raw(clip_id)
         return (parse_aligned_words(raw) or None) if raw is not None else None
+
+
+def _find_download_url(data: Any) -> Optional[str]:
+    """First http(s) URL in the download API JSON, preferring audio-looking ones."""
+    urls: list[str] = []
+
+    def walk(v: Any) -> None:
+        if isinstance(v, str) and v.startswith("http"):
+            urls.append(v)
+        elif isinstance(v, dict):
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+
+    walk(data)
+    for u in urls:
+        if any(ext in u.split("?")[0].lower() for ext in (".mp3", ".wav", ".m4a")):
+            return u
+    return urls[0] if urls else None
