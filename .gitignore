@@ -10,3 +10,4 @@ __pycache__
 /songs-local
 *.log
 .DS_Store
+*.tsbuildinfo
