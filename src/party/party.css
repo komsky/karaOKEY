@@ -356,7 +356,7 @@
   inset: -10%;
   background-size: cover;
   background-position: center;
-  filter: blur(5rem) saturate(1.6) brightness(0.45);
+  filter: blur(56px) saturate(1.6) brightness(0.45);
   opacity: 0.8;
   z-index: -1;
 }

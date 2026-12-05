@@ -20,7 +20,7 @@
   inset: -20%;
   background-size: cover;
   background-position: center;
-  filter: blur(3.5rem) saturate(1.5) brightness(0.55);
+  filter: blur(48px) saturate(1.5) brightness(0.55);
   opacity: 0.85;
   animation: k-fade 600ms var(--ease);
 }
