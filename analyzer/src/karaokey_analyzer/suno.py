@@ -135,11 +135,27 @@ def parse_clip_json(data: Any, clip_id: str) -> SunoClip:
         artist=str(_first(clip, "display_name", "handle", "user_display_name") or "").strip(),
         lyrics=str(lyrics),
         tags=str(_first(clip, "metadata.tags", "tags") or ""),
-        audio_url=str(_first(clip, "audio_url") or ""),
+        audio_url=_usable_audio_url(_first(clip, "audio_url")),
         image_url=str(_first(clip, "image_large_url", "image_url") or ""),
         duration=float(dur) if isinstance(dur, (int, float)) else None,
         raw=clip,
     )
+
+
+def _usable_audio_url(u: Any) -> str:
+    """Suno returns audio_url='.../api/forbidden' for logged-out requests; treat that as missing."""
+    u = str(u or "")
+    return "" if (not u or "forbidden" in u) else u
+
+
+def media_urls(clip: "SunoClip") -> list[str]:
+    """Progressive media URLs (public CloudFront m4a/opus) from clip JSON media_urls."""
+    raw = clip.raw if isinstance(getattr(clip, "raw", None), dict) else {}
+    out = []
+    for m in raw.get("media_urls") or []:
+        if isinstance(m, dict) and m.get("url"):
+            out.append(str(m["url"]))
+    return out
 
 
 def parse_song_page(html: str, clip_id: str) -> SunoClip:
@@ -377,7 +393,7 @@ class SunoClient:
         return dest
 
     def download_audio(self, clip: SunoClip, dest: Path, progress=None) -> Path:
-        urls = [u for u in (clip.audio_url, CDN_AUDIO.format(id=clip.id)) if u]
+        urls = [u for u in (clip.audio_url, CDN_AUDIO.format(id=clip.id), *media_urls(clip)) if u]
         last: Exception | None = None
         for u in dict.fromkeys(urls):
             try:

@@ -89,6 +89,7 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
             if not audio_path.exists() or audio_path.stat().st_size == 0:
                 job.progress("download", 0.03, "downloading audio")
                 client.download_audio(clip, audio_path, lambda f: job.progress("download", 0.03 + 0.06 * f))
+                _ensure_real_mp3(audio_path)
         cover = sdir / "cover.img"
         if not cover.exists() and clip.image_url:
             try:
@@ -407,3 +408,23 @@ def _placeholder_cover(dest: Path, title: str, artist: str) -> None:
     d.text((40, size - 170), title[:22], fill=(255, 255, 255), font=font)
     d.text((40, size - 100), artist[:30], fill=(255, 197, 61), font=small)
     im.save(dest, "JPEG", quality=90)
+
+
+def _ensure_real_mp3(path: Path) -> None:
+    """Suno's public media is m4a/opus; transcode to MP3 so players and #AUDIO agree."""
+    import subprocess
+
+    from .audio import _no_window, find_ffmpeg
+
+    head = path.read_bytes()[:12]
+    if head[4:8] != b"ftyp" and not head.startswith(b"OggS") and not head.startswith(b"RIFF"):
+        return
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        log.warning("downloaded audio is not MP3 and ffmpeg is unavailable; keeping as-is")
+        return
+    tmp = path.with_suffix(".src")
+    path.replace(tmp)
+    subprocess.run([ffmpeg, "-v", "error", "-y", "-i", str(tmp), "-codec:a", "libmp3lame", "-q:a", "2", str(path)],
+                   check=True, capture_output=True, **_no_window())
+    tmp.unlink(missing_ok=True)

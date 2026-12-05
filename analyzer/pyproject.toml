@@ -13,6 +13,7 @@ dependencies = [
   "requests>=2.31",
   "pillow>=10.1",
   "swift-f0>=0.3",
+  "imageio-ffmpeg>=0.5",  # static ffmpeg for m4a/opus Suno media on Windows
   # ONNX Runtime: DirectML build on Windows (Intel Arc / any DX12 GPU), plain build elsewhere.
   # Both ship the same `onnxruntime` module; see [tool.uv] override below so they never co-install.
   "onnxruntime-directml>=1.17; sys_platform == 'win32'",
