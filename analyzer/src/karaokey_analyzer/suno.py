@@ -397,7 +397,14 @@ class SunoClient:
         last: Exception | None = None
         for u in dict.fromkeys(urls):
             try:
-                return self.download(u, dest, progress)
+                self.download(u, dest, progress)
+                from .audio import looks_like_audio
+
+                if not looks_like_audio(dest):
+                    head = dest.read_bytes()[:80]
+                    dest.unlink(missing_ok=True)
+                    raise RuntimeError(f"not an audio file (starts with {head!r})")
+                return dest
             except Exception as e:
                 last = e
                 log.warning("audio download failed from %s: %s", u, e)

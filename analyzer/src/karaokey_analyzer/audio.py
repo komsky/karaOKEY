@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+import os
 import subprocess
 from math import gcd
 from pathlib import Path
@@ -13,24 +14,79 @@ log = logging.getLogger(__name__)
 
 
 def find_ffmpeg() -> str | None:
-    """ffmpeg on PATH, else the static binary shipped by the imageio-ffmpeg wheel (Windows has no ffmpeg)."""
-    exe = shutil.which("ffmpeg")
-    if exe:
-        return exe
+    """First ffmpeg candidate (see ffmpeg_candidates)."""
+    c = ffmpeg_candidates()
+    return c[0] if c else None
+
+
+def ffmpeg_candidates() -> list[str]:
+    """Bundled imageio-ffmpeg static build first (known-good), then any ffmpeg on PATH."""
+    out: list[str] = []
     try:
         import imageio_ffmpeg
 
-        return imageio_ffmpeg.get_ffmpeg_exe()
+        out.append(imageio_ffmpeg.get_ffmpeg_exe())
     except Exception:
-        return None
+        pass
+    exe = shutil.which("ffmpeg")
+    if exe and exe not in out:
+        out.append(exe)
+    return out
+
+
+AUDIO_MAGIC = (b"ID3", b"fLaC", b"OggS", b"RIFF")
+
+
+def looks_like_audio(path: Path | str) -> bool:
+    """Cheap sniff: MP3 (ID3 or frame sync), MP4/M4A (ftyp), Ogg, WAV, FLAC. Rejects HTML/JSON error pages."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(16)
+    except OSError:
+        return False
+    if head.startswith(AUDIO_MAGIC) or head[4:8] == b"ftyp":
+        return True
+    return len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0
+
+
+def ffmpeg_decode(path: str, sr: int = 44100) -> np.ndarray:
+    """Decode any audio to float32 stereo via ffmpeg into a temp WAV file (no stdout pipe), trying each ffmpeg."""
+    import tempfile
+
+    import soundfile as sf
+
+    errors = []
+    for exe in ffmpeg_candidates():
+        fd, tmp = tempfile.mkstemp(suffix=".wav")
+        os.close(fd)
+        try:
+            r = subprocess.run(
+                [exe, "-nostdin", "-v", "error", "-y", "-i", path, "-vn", "-ac", "2", "-ar", str(sr), "-c:a", "pcm_f32le", tmp],
+                capture_output=True, **_no_window(),
+            )
+            if r.returncode == 0:
+                data, _ = sf.read(tmp, dtype="float32", always_2d=True)
+                if len(data):
+                    return data
+            errors.append(f"{exe} exit {r.returncode}: {r.stderr.decode('utf-8', 'replace').strip()[-300:]}")
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{exe}: {e}")
+        finally:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+    raise RuntimeError("ffmpeg could not decode " + path + (": " + " | ".join(errors) if errors else ": no ffmpeg found"))
 
 
 def _no_window() -> dict:
     import sys
 
+    # stdin=DEVNULL: the analyzer's own stdin is the JSON-RPC pipe; a child (ffmpeg) must never inherit it.
+    kw: dict = {"stdin": subprocess.DEVNULL}
     if sys.platform == "win32":
-        return {"creationflags": 0x08000000}  # CREATE_NO_WINDOW
-    return {}
+        kw["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
+    return kw
 
 
 def load_audio(path: Path | str, mono: bool = True) -> tuple[np.ndarray, int]:
@@ -41,16 +97,9 @@ def load_audio(path: Path | str, mono: bool = True) -> tuple[np.ndarray, int]:
 
         data, sr = sf.read(path, dtype="float32", always_2d=True)
     except Exception as e:
-        ffmpeg = find_ffmpeg()
-        if not ffmpeg:
-            raise RuntimeError(f"cannot decode {path}: {e} (and ffmpeg not found)") from e
         log.info("soundfile failed (%s); decoding with ffmpeg", e)
         sr = 44100
-        out = subprocess.run(
-            [ffmpeg, "-v", "error", "-i", path, "-f", "f32le", "-ac", "2", "-ar", str(sr), "-"],
-            check=True, capture_output=True, **_no_window(),
-        ).stdout
-        data = np.frombuffer(out, dtype=np.float32).reshape(-1, 2).copy()
+        data = ffmpeg_decode(path, sr)
     if mono:
         return data.mean(axis=1).astype(np.float32), int(sr)
     return data.astype(np.float32), int(sr)

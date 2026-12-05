@@ -159,5 +159,15 @@ def main_serve() -> int:
     out = sys.stdout.buffer
     # anything printed by libraries must not corrupt the protocol stream
     sys.stdout = sys.stderr
-    Server(out).serve(sys.stdin.buffer)
+    # Keep the protocol pipes private: duplicate them, then point fd 0/1 at devnull/stderr so that no
+    # child process (ffmpeg, audio-separator, torch helpers) can read RPC input or write into the protocol.
+    import os
+
+    inp = os.fdopen(os.dup(0), "rb")
+    proto = os.fdopen(os.dup(1), "wb")
+    devnull = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(devnull, 0)
+    os.dup2(2, 1)
+    out = proto
+    Server(out).serve(inp)
     return 0

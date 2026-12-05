@@ -179,3 +179,14 @@ def test_clerk_cookie_flow():
     c = SunoClient("__client=abc; other=1", session=sess)
     assert c.aligned_words(UUID)[0].text == "Hello"
     assert any(call[2].get("Cookie") == "__client=abc" for call in sess.calls)
+
+
+def test_rejects_html_error_page_and_falls_back(tmp_path):
+    from karaokey_analyzer.audio import looks_like_audio
+
+    bad = tmp_path / "b.mp3"
+    bad.write_bytes(b"<html><body>Access denied</body></html>")
+    assert not looks_like_audio(bad)
+    good = tmp_path / "g.m4a"
+    good.write_bytes(b"\x00\x00\x00\x20ftypM4A \x00\x00")
+    assert looks_like_audio(good)
