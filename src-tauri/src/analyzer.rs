@@ -227,6 +227,7 @@ fn spawn<R: Runtime>(app: &AppHandle<R>, state: &AnalyzerState) -> Res<Proc> {
     if !venv_ready(&rt) {
         return Err("Analyzer is not set up yet (run Set up AI analyzer)".into());
     }
+    refresh_if_stale(app, &rt)?;
     if !rt.project.join("pyproject.toml").is_file() {
         return Err(format!("Analyzer project missing at {} (run setup again)", rt.project.display()));
     }
@@ -564,7 +565,28 @@ fn run_setup<R: Runtime>(app: &AppHandle<R>) -> Res<()> {
         return Err(last_err);
     }
     log("Analyzer packages installed.");
+    let _ = std::fs::write(rt.project.join(STAMP), app_stamp(app));
     Ok(())
+}
+
+const STAMP: &str = ".karaokey-app-version";
+
+fn app_stamp<R: Runtime>(app: &AppHandle<R>) -> String {
+    app.package_info().version.to_string()
+}
+
+/// After an app update the writable analyzer copy is stale: refresh it (copy + incremental uv sync).
+fn refresh_if_stale<R: Runtime>(app: &AppHandle<R>, rt: &Rt) -> Res<()> {
+    let Some(src) = source_project(app) else { return Ok(()) };
+    if src == rt.project {
+        return Ok(());
+    }
+    let have = std::fs::read_to_string(rt.project.join(STAMP)).unwrap_or_default();
+    if have.trim() == app_stamp(app) {
+        return Ok(());
+    }
+    emit_log(app, &mut log_file(app), "App was updated: refreshing the AI analyzer (one-off, usually under a minute) ...");
+    run_setup(app)
 }
 
 /// Installs Python + the analyzer venv with uv, streaming output as `analyzer-log` events,
