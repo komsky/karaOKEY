@@ -4,7 +4,7 @@
 import type { AudioEngine, MicDevice, MicInput, Mixer, PitchFrame, Player } from "./types";
 import { PitchDetectorCore, type PitchDetectorOptions } from "./pitch";
 // plain JS worklet, emitted as a static asset (no imports, so no bundling problems in worklet scope)
-import workletUrl from "./mic-worklet.js?url";
+import workletUrl from "./mic-worklet.js?url&no-inline";
 
 const LATENCY_KEY = "karaokey.micLatencyMs";
 export const DEFAULT_LATENCY_MS = 150;
