@@ -530,3 +530,35 @@ export function trustWords(analysis: Analysis, song: Song): Analysis {
   );
   return { ...analysis, words };
 }
+
+/* ------------------------------------------------------------------ save resolution */
+
+/**
+ * UltraStar stores beats, so edits finer than one beat would be rounded away on save.
+ * If any note does not sit on the beat grid (±2 ms), multiply BPM by the smallest integer k that makes
+ * one beat <= maxBeatSec (old beats map exactly to k*beat, so untouched notes stay put) and re-derive beats.
+ */
+export function ensureBeatResolution(song: Song, maxBeatSec = 0.01): Song {
+  const h = song.header;
+  const bs = 60 / (h.bpm * 4);
+  const onGrid = (t: number) => {
+    const b = (t - h.gap / 1000) / bs;
+    return Math.abs(b - Math.round(b)) * bs < 0.002;
+  };
+  const all = song.tracks.flatMap((t) => t.lines.flatMap((l) => l.notes));
+  if (all.every((n) => onGrid(n.start) && onGrid(n.start + n.duration))) return song;
+  const k = Math.max(1, Math.ceil(bs / maxBeatSec - 1e-9));
+  const s = cloneSong(song);
+  s.header.bpm = h.bpm * k;
+  const nbs = bs / k;
+  const gapS = s.header.gap / 1000;
+  for (const t of s.tracks)
+    for (const l of t.lines)
+      for (const n of l.notes) {
+        const b0 = Math.round((n.start - gapS) / nbs);
+        const b1 = Math.round((n.start + n.duration - gapS) / nbs);
+        n.beat = b0;
+        n.beats = Math.max(n.kind === "freestyle" ? 0 : 1, b1 - b0);
+      }
+  return s;
+}

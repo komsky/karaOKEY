@@ -260,3 +260,19 @@ describe("analysis word confidence", () => {
     expect(a.words[1].confidence).toBe(0.9);
   });
 });
+
+describe("save resolution", () => {
+  it("keeps songs on grid, raises BPM resolution for off-grid edits", async () => {
+    const { ensureBeatResolution } = await import("./model");
+    const s = song(); // bpm 400 => 37.5 ms beats; all notes at multiples? 1.0 s = 26.67 beats -> off grid
+    s.header.bpm = 300; // 50 ms beats: every fixture time is on grid
+    expect(ensureBeatResolution(s)).toBe(s);
+    const e = moveNotes({ song: s, track: 0, sel: [] }, [{ line: 0, note: 0 }], 0.01).song;
+    const r = ensureBeatResolution(e);
+    expect(r.header.bpm).toBe(1500);
+    const n0 = r.tracks[0].lines[0].notes[0];
+    expect(n0.beat! * (60 / (1500 * 4))).toBeCloseTo(1.01, 3);
+    const n1 = r.tracks[0].lines[0].notes[1];
+    expect(n1.beat).toBe(150); // untouched note maps exactly (old beat 30 * 5)
+  });
+});

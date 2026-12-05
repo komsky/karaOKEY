@@ -15,6 +15,7 @@ import {
   changedLines,
   cloneSong,
   deleteNotes,
+  ensureBeatResolution,
   findRepeats,
   getNote,
   isUncertain,
@@ -692,10 +693,11 @@ export function EditorScreen(props: EditorScreenProps) {
     const song = H.present.song;
     try {
       setBusy("Saving…");
-      writeUltraStar(song); // validates the chart serialises before touching disk
+      const out = ensureBeatResolution(song); // keep ms edits that are finer than one UltraStar beat
+      writeUltraStar(out); // validates the chart serialises before touching disk
       const saved: SongEntry = {
         ...entry,
-        song,
+        song: out,
         status: "ready",
         analysis: entry.analysis ? trustWords(entry.analysis, song) : undefined,
         meta: { ...entry.meta, edited: true },
