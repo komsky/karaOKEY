@@ -10,7 +10,7 @@ uv run karaokey-analyzer import --audio song.mp3 --lyrics lyrics.txt --out "%USE
 uv run karaokey-analyzer import --suno-url URL --audio "Song title.mp3" --out ...   # Suno metadata + your downloaded MP3, no token
 uv run karaokey-analyzer suno-info URL [URL...]                                   # title/artist/duration per link
 uv run karaokey-analyzer ping | models | download-models | repitch <songDir> --lines 0 3
-uv run karaokey-analyzer bench [--variant en-female-96] [--mode stem|mix|suno|suno-mix]   # timing/pitch benchmark
+uv run karaokey-analyzer bench [--variant en-female-96] [--mode stem|mix|suno|suno-mix|ctc|ctc-mix] [--robust]   # benchmark
 uv run --group dev pytest
 ```
 
@@ -20,8 +20,21 @@ Pipeline: Suno clip JSON / CDN download (+ unofficial aligned-lyrics endpoint wh
 fallback: one global DP places every lyric syllable on an onset candidate (spectral flux on the vocal stem, pitch-step
 novelty, voicing starts), with silence-inside-a-line, ad-lib/breath ("junk") loudness-weighted, held-line-end and
 tempo costs (`align.align_onsets`)
+-> `pipeline.refine_alignment` for every aligner's output (Suno, MMS CTC): collapsed / out-of-order words flagged,
+global offset sync, anchored onset DP (snaps to onsets, re-places flagged words, repairs lines, may leave a line unsung)
 -> pyphen syllables (en_US / pl_PL) -> SwiftF0 f0 at 10 ms (RMVPE if its model is installed; numpy YIN last resort)
 -> notes (median pitch per syllable, melisma splits, octave fix, key snap, golden notes), BPM 500 (30 ms beats), GAP = first note.
+
+Lyrics tags: `[Verse 1 - Male]`, `[Female]`, `(Male:)`/`Kitten:` prefixes and named characters (`[Main Kitten solo]`)
+assign singers; with 2+ singers the chart is an UltraStar duet (`P1`/`P2` blocks, `#P1`/`#P2` names; `[Both]`, `[Duet]`,
+`[Chorus - all]` and untagged lines go to both). `spoken` / `rap` / `whisper` tags -> rap notes (R). Instrumental tags
+(`[Intro - solo ukulele]`, `[Instrumental]`, `[Guitar Solo]`, `[Break]`) and `*stage directions*` give no notes. An empty
+repeated `[Chorus]` / `[Chorus x2]` / `[Repeat Chorus]` copies the last chorus text; `line (x3)` and a lone `(x2)` repeat.
+Written lines the singer skipped (the DP's line-skip option, or a line the aligner doubted word by word and squeezed)
+get confidence 0.05 and become freestyle notes, with a warning, instead of pushing the following lines late.
+
+Import `quality`: `"best"` (default: separation + forced aligner when installed) or `"fast"` (no separation: vocal-enhanced
+full mix, Suno words or the onset aligner; ~10 s). The result (and analysis.json) lists `quality` and `steps` that ran.
 
 Suno timings: words with `success=false` / low `p_align` (and non-monotonic outliers) are dropped and interpolated
 from confident neighbours, the whole word list is shifted by the lag that best matches the vocal onset envelope
@@ -36,6 +49,8 @@ Benchmark (`bench.py`, `synthsong.py`): synthetic songs with ground truth: glott
 filters, consonant noise bursts/plosives/nasal murmurs at syllable onsets, vibrato, portamento, breaths, held line ends,
 sung (ad-libs) and echo lines that are not in the ground truth, repeated choruses, reverb; backing = kick/snare/hats,
 bass, chord pads in the vocal range. Variants: English female 96 BPM, English male 128 BPM, Polish female 110 BPM.
+`--robust`: 30 s intro + 20 s outro with a lead synth, two written-but-unsung lines, chorus written once with `(x2)` and
+an empty `[Chorus x2]`. `ctc` modes feed simulated MMS output (+120 ms bias, jitter, late spikes, collapsed words).
 `tests/test_bench.py` asserts the reached numbers (catches regressions). Real-song accuracy is not measured here.
 
 Cache: `<libraryDir>/.cache/<audio sha256>/` (stems, f0, alignment) and `.cache/suno/<id>/`.

@@ -19,7 +19,7 @@ from .audio import load_audio
 from .f0 import F0Track, compute_f0
 from .lyrics import LANGUAGE_NAMES, Lyrics, detect_language, parse_lyrics
 from .notes import build_notes
-from .syllables import syllabify
+from .syllables import syllabify, syllable_count
 from .ultrastar import ChartHeader, write_song_txt
 from .util import Job, read_json, sanitize_filename, sha256_file, sha256_text, write_json
 
@@ -451,6 +451,14 @@ def analyze(f0: F0Track, lyrics: Lyrics, lang: str, duration: float, audio: np.n
     job.progress("notes", 0.88, "building notes")
     notes, key = build_notes(sylls, f0, key_snap=key_snap)
     mark_rap(notes, lyrics)
+    unsung = sorted({w.line for w in words if w.unsung})
+    if unsung:
+        # written but not sung (Suno skipped them): keep the text in the chart as unscored freestyle notes
+        for n in notes:
+            if n.line in unsung:
+                n.kind = "freestyle"
+        warnings.append(f"{len(unsung)} lyric line(s) don't seem to be sung (kept as freestyle notes; check in the editor)")
+        steps.append(f"unsung-lines:{len(unsung)}")
     steps.append("notes" + ("+duet" if lyrics.is_duet else ""))
     return Analysis(lyrics, words, sylls, notes, key, align_src, align_detail)
 
@@ -527,7 +535,25 @@ def refine_alignment(words: list[AlignedWord], lyrics: Lyrics, lang: str, durati
         return words
     for r, w in zip(refined, words):
         # keep the aligner's confidence for words that stayed put; flagged words that moved get a modest one
-        r.confidence = w.confidence if abs(r.start - w.start) < 0.25 else min(0.6, max(w.confidence, 0.4))
+        if r.unsung:
+            r.confidence = 0.05
+        else:
+            r.confidence = w.confidence if abs(r.start - w.start) < 0.25 else min(0.6, max(w.confidence, 0.4))
+    # a line the aligner itself doubted word by word, squeezed into a pause by the DP: not sung either
+    by_line: dict[int, list[int]] = {}
+    for i, w in enumerate(words):
+        by_line.setdefault(w.line, []).append(i)
+    for li, idx in by_line.items():
+        if all(refined[i].unsung for i in idx) or not all(words[i].confidence < 0.35 for i in idx):
+            continue
+        a, b = refined[idx[0]].start, refined[idx[-1]].end
+        nsyl = sum(syllable_count(refined[i].word, lang) for i in idx)
+        sl = f0.frames(a, b)
+        voiced = float(np.mean(f0.voiced[sl])) if b > a and len(f0.voiced[sl]) else 0.0
+        if (b - a) / max(1, nsyl) < 0.1 or voiced < 0.3:
+            for i in idx:
+                refined[i].unsung = True
+                refined[i].confidence = 0.05
     if steps is not None:
         steps.append("refine:onsets")
     return refined

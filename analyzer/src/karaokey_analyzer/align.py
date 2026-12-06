@@ -29,10 +29,13 @@ class AlignedWord:
     line: int
     # optional syllable boundary times (len = syllables + 1) when the aligner already knows them
     syl_bounds: Optional[list[float]] = field(default=None, repr=False, compare=False)
+    # the aligner found no sung audio for this word's line (written in the lyrics but skipped by the singer)
+    unsung: bool = field(default=False, repr=False, compare=False)
 
     def to_json(self) -> dict:
         d = asdict(self)
         d.pop("syl_bounds", None)
+        d.pop("unsung", None)
         d["start"] = round(d["start"], 3)
         d["end"] = round(d["end"], 3)
         d["confidence"] = round(d["confidence"], 3)
@@ -553,6 +556,9 @@ class OnsetAlignParams:
     loud_floor_db: float = -8.0
     skip_w: float = 0.3  # cost per unit of onset strength left inside a syllable (>120 ms after its start)
     max_gap: float = 45.0
+    # a whole lyric line may be left unsung (Suno skips lines): cost w0 + w1 x its syllables, instead of squeezing it
+    skip_line_w0: float = 1.0
+    skip_line_w1: float = 0.25  # + the typical onset reward a placed syllable would earn (negative)
 
 
 def _active_mask(voiced: np.ndarray, energy_db: Optional[np.ndarray], thr_db: float = -22.0) -> np.ndarray:
@@ -796,7 +802,29 @@ def align_onsets(lyrics: Lyrics, lang: str, duration: float, hop: float, voiced:
     node = -P.onset_w * S - P.loud_w * np.clip((loud - P.loud_floor_db) / -P.loud_floor_db, 0, 1)
     D = np.full((N, M), INF)
     BP = np.zeros((N, M), np.int32)
-    D[0] = node - P.line_onset_w * S + P.junk_w * junk(np.zeros(M), C) + anchor_cost(0)
+    SK = np.zeros((N, M), bool)  # D[i, j] reached by leaving the previous lyric line unsung
+    first_of_line = np.r_[True, line_of[1:] != line_of[:-1]]
+    line_start_idx = np.zeros(N, int)  # index of the first syllable of each syllable's line
+    for i in range(1, N):
+        line_start_idx[i] = i if first_of_line[i] else line_start_idx[i - 1]
+
+    # leaving a line unsung forfeits its anchors: a confidently anchored line (Suno/CTC) is never skipped
+    anc_forfeit = np.where(np.isnan(anc_t), 0.0, P.anchor_w * anc_c * P.anchor_cap)
+    cum_forfeit = np.concatenate([[0.0], np.cumsum(anc_forfeit)])
+
+    # a placed syllable earns about the onset/loudness reward of a typical good candidate: skipping forgoes it
+    typical = float(np.mean(np.sort(node)[:min(M, N)])) if M else 0.0
+
+    def skip_pen(first, n_syl):
+        return (P.skip_line_w0 + (P.skip_line_w1 + typical) * n_syl
+                + cum_forfeit[first + n_syl] - cum_forfeit[first])
+
+    def line_transition(prev, wprev):
+        exp = wprev * rate * P.hold_x
+        return (prev[tk] + P.hold_w * np.log(t_hold / exp) ** 2 + t_unv + P.junk_w * t_junk + P.nogap_w * t_nogap)
+
+    D0 = node - P.line_onset_w * S + P.junk_w * junk(np.zeros(M), C)
+    D[0] = D0 + anchor_cost(0)
     for i in range(1, N):
         prev = D[i - 1]
         if line_of[i] == line_of[i - 1]:
@@ -806,38 +834,88 @@ def align_onsets(lyrics: Lyrics, lang: str, duration: float, hop: float, voiced:
             BP[i] = np.where(v < INF, pk[a], 0)
             D[i] = v + node + anchor_cost(i)
         else:
-            exp = w[i - 1] * rate * P.hold_x
-            cost = (prev[tk] + P.hold_w * np.log(t_hold / exp) ** 2 + t_unv + P.junk_w * t_junk
-                    + P.nogap_w * t_nogap)
-            v, a = group_min(cost, tj)
+            v, a = group_min(line_transition(prev, w[i - 1]), tj)
             BP[i] = np.where(v < INF, tk[a], 0)
+            # or: the previous line (syllables ls..i-1) was not sung at all
+            ls = line_start_idx[i - 1]
+            n_prev = i - ls
+            if ls >= 1 and P.skip_line_w0 < INF:
+                v2, a2 = group_min(line_transition(D[ls - 1], w[ls - 1]) + skip_pen(ls, n_prev), tj)
+                better = v2 < v
+                v = np.where(better, v2, v)
+                BP[i] = np.where(better & (v2 < INF), tk[a2], BP[i])
+                SK[i] = better
             D[i] = v + node - P.line_onset_w * S + anchor_cost(i)
         D[i][~np.isfinite(D[i])] = INF
     end_e = np.minimum(off, duration)
     hold_last = np.maximum(end_e - C, 0.03)
-    fin = D[N - 1] + P.hold_w * np.log(hold_last / (w[-1] * rate * P.hold_x)) ** 2 + P.junk_w * junk(end_e, np.full(M, n * hop))
+    end_junk = P.junk_w * junk(end_e, np.full(M, n * hop))
+
+    def final(i):
+        return D[i] + P.hold_w * np.log(hold_last / (w[i] * rate * P.hold_x)) ** 2 + end_junk
+
+    fin = final(N - 1)  # the first and last lines are never left unsung (intro/outro melodies would take them)
     j = int(np.argmin(fin))
+    i = N - 1
     if fin[j] >= INF / 2:
         return []
-    starts_idx = np.zeros(N, int)
-    for i in range(N - 1, -1, -1):
+    starts_idx = np.full(N, -1)
+    while i >= 0:
         starts_idx[i] = j
-        j = int(BP[i, j])
-    st = C[starts_idx]
-    en = np.empty(N)
-    for i in range(N):
-        if i + 1 < N and not last_in_line[i]:
+        if SK[i, j]:
+            ls = line_start_idx[i - 1]
+            j = int(BP[i, j])
+            i = ls - 1
+        else:
+            j = int(BP[i, j])
+            i -= 1
+    sung = starts_idx >= 0
+    st = np.where(sung, C[np.maximum(starts_idx, 0)], np.nan)
+    en = np.full(N, np.nan)
+    nxt_start = duration
+    for i in range(N - 1, -1, -1):
+        if not sung[i]:
+            continue
+        if i + 1 < N and not last_in_line[i] and sung[i + 1]:
             en[i] = st[i + 1]
         else:
-            nx = st[i + 1] if i + 1 < N else duration
-            en[i] = min(off[starts_idx[i]], nx)
+            en[i] = min(off[starts_idx[i]], nxt_start)
+        nxt_start = st[i]
+    _place_unsung(st, en, sung, line_of, w, duration)
     words: list[AlignedWord] = []
     for wi, (wd, li) in enumerate(flat):
         idx = [i for i in range(N) if syl[i][1] == wi]
         b = [float(st[i]) for i in idx] + [float(en[idx[-1]])]
-        words.append(AlignedWord(wd, b[0], b[-1], 0.4, li, syl_bounds=b))
+        if all(sung[i] for i in idx):
+            words.append(AlignedWord(wd, b[0], b[-1], 0.4, li, syl_bounds=b))
+        else:
+            words.append(AlignedWord(wd, b[0], b[-1], 0.05, li, syl_bounds=b, unsung=True))
     fix_monotonic(words)
     return words
+
+
+def _place_unsung(st: np.ndarray, en: np.ndarray, sung: np.ndarray, line_of: np.ndarray, w: np.ndarray,
+                  duration: float) -> None:
+    """Syllables of lines the DP left unsung go into the pause between their placed neighbours (never moving
+    those), proportional to their weights."""
+    N = len(st)
+    i = 0
+    while i < N:
+        if sung[i]:
+            i += 1
+            continue
+        k = i
+        while k < N and not sung[k]:
+            k += 1
+        prev_end = float(np.nanmax(en[:i])) if i > 0 and np.any(sung[:i]) else 0.0
+        next_start = float(st[k]) if k < N else duration
+        t0 = prev_end + min(0.15, 0.25 * max(0.0, next_start - prev_end))
+        t1 = max(t0 + 0.03 * (k - i), next_start - min(0.15, 0.25 * max(0.0, next_start - prev_end)))
+        ww = w[i:k] / w[i:k].sum()
+        edges = t0 + (t1 - t0) * np.concatenate([[0], np.cumsum(ww)])
+        st[i:k] = edges[:-1]
+        en[i:k] = edges[1:]
+        i = k
 
 
 def onset_novelty(onset_env: np.ndarray, hz: Optional[np.ndarray], hop: float, pitch_w: float = 0.8) -> np.ndarray:

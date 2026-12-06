@@ -85,3 +85,51 @@ def test_refine_alignment_improves_ctc_output(monkeypatch):
     assert raw.median_err > 0.09  # the simulated aligner's 120 ms bias
     assert ref.median_err < 0.04 and ref.mean_err < 0.6 * raw.mean_err
     assert ref.within_100 >= raw.within_100 + 30
+
+
+@pytest.fixture(scope="module")
+def robust():
+    from karaokey_analyzer.synthsong import ROBUST
+
+    out = {}
+    for name, v in ROBUST.items():
+        song = make_song(v)
+        cache: dict = {}
+        out[name] = {m: bench.run_one(song, m, cache) for m in ("stem", "mix", "suno", "ctc")}
+    return out
+
+
+def test_long_instrumental_intro_and_outro(robust):
+    """30 s intro + 20 s outro with a lead synth in the vocal range: lines don't drift into them."""
+    r = robust["long-intro"]
+    assert r["stem"].within_200 >= 95 and r["suno"].within_200 >= 95 and r["ctc"].within_200 >= 80
+    assert r["mix"].within_200 >= 40  # the usual model-free full-mix accuracy; line starts are right:
+    for m in ("stem", "mix"):
+        a = r[m].analysis
+        starts = {}
+        for w in a.words:
+            starts.setdefault(w.line, w.start)
+        assert min(starts.values()) > 38.5  # first word at 39.2 s, nothing charted in the intro
+
+
+def test_unsung_lyric_lines(robust):
+    """Two written lines the singer skipped: low confidence + freestyle, not squeezed into their neighbours.
+    (Before: stem 35.3 %, mix 17.6 % within 0.2 s; the unsung lines pushed every later line one line late.)"""
+    r = robust["unsung-line"]
+    assert r["stem"].within_200 >= 75 and r["mix"].within_200 >= 45
+    assert r["suno"].within_200 >= 95 and r["ctc"].within_200 >= 85
+    for m in ("suno", "ctc"):
+        assert r[m].unsung_conf <= 0.1, m
+        a = r[m].analysis
+        unsung = {w.line for w in a.words if w.unsung}
+        assert unsung == {2, 12}, (m, unsung)
+        assert all(n.kind == "freestyle" for n in a.notes if n.line in unsung)
+        assert all(n.kind != "freestyle" for n in a.notes if n.line not in unsung)
+
+
+def test_repeated_chorus_expanded(robust):
+    """Chorus written once with '(x2)' and later as an empty '[Chorus x2]': all 112 sung words are charted
+    (the old parser charted 64 words / 12 of 23 lines)."""
+    r = robust["repeat-chorus"]
+    assert all(x.words == 112 for x in r.values())
+    assert r["stem"].within_200 >= 92 and r["suno"].within_200 >= 97 and r["mix"].within_200 >= 65

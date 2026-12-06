@@ -106,12 +106,51 @@ class Variant:
     vocal_db: float = 0.0  # vocal RMS relative to backing RMS (while singing)
     sections: int = 99  # how many lyric sections to render (fewer = shorter test song)
     reverb: float = 0.18
+    intro_sec: float = 0.0  # extra instrumental intro (with a lead-synth melody in the vocal range)
+    outro_sec: float = 0.0  # extra instrumental outro (same)
+    sung: str | None = None  # lyrics actually sung (default: the built-in song for `lang`, cut to `sections`)
+    written: str | None = None  # lyrics given to the analyzer (default = sung); may skip/condense/add lines
 
 
 VARIANTS = {
     "en-female-96": Variant("en-female-96"),
     "en-male-128": Variant("en-male-128", bpm=128, low=48, high=62, tonic=7, female=False, seed=2, vocal_db=-1.5),
     "pl-female-110": Variant("pl-female-110", lang="pl", bpm=110, low=58, high=72, tonic=9, seed=3, vocal_db=-0.5),
+}
+
+
+_V1 = """[Verse 1]
+City lights are fading slowly
+I can hear the night is calling (oh)
+Every step I take without you
+Feels like walking on the water
+"""
+_V2 = """[Verse 2]
+Morning comes and I remember
+All the words we never said
+Running through the empty station
+With your picture in my head
+"""
+_CH = """[Chorus]
+Hold me close tonight
+Never let me go
+Never let me go
+We are burning brighter
+Like a fire in the snow
+"""
+
+# robustness cases (bench --variant ...; tests/test_bench.py)
+ROBUST = {
+    # 30 s instrumental intro and 20 s outro with a lead synth melody in the vocal range
+    "long-intro": Variant("long-intro", bpm=104, seed=21, sections=2, intro_sec=30.0, outro_sec=20.0),
+    # the lyrics have two lines the singer skipped
+    "unsung-line": Variant("unsung-line", bpm=100, seed=22, sung=_V1 + "\n" + _CH + "\n" + _V2,
+                           written=_V1.replace("Every step", "Shadows dancing on the ceiling\nEvery step") + "\n" + _CH
+                           + "\n" + _V2.replace("Running through", "Counting every falling star tonight\nRunning through")),
+    # chorus written once with "(x2)" on a line, later only as an empty "[Chorus x2]" tag
+    "repeat-chorus": Variant("repeat-chorus", bpm=112, seed=23, sung=_V1 + "\n" + _CH + "\n" + _V2 + "\n" + _CH + "\n" + _CH,
+                             written=_V1 + "\n" + _CH.replace("Never let me go\nNever let me go", "Never let me go (x2)")
+                             + "\n" + _V2 + "\n[Chorus x2]\n"),
 }
 
 
@@ -144,10 +183,36 @@ class SynthSong:
     words: list[TruthWord]
     syllables: list[TruthSyllable]
     adlibs: list[tuple[float, float]] = field(default_factory=list)
+    sung_lyrics: str = ""
 
     @property
     def duration(self) -> float:
         return len(self.mix) / self.sr
+
+    def truth_for_written(self) -> list[TruthWord | None]:
+        """One entry per word of parse_lyrics(self.lyrics) (what the analyzer is given): its ground truth, or
+        None for words of lines that are written but not sung."""
+        import difflib
+
+        from .lyrics import norm_word
+
+        wl = parse_lyrics(self.lyrics).lines
+        sl = parse_lyrics(self.sung_lyrics or self.lyrics).lines
+        key = lambda ln: " ".join(norm_word(w) for w in ln.words)  # noqa: E731
+        by_line: dict[int, list[TruthWord]] = {}
+        for tw in self.words:
+            by_line.setdefault(tw.line, []).append(tw)
+        line_map: dict[int, int] = {}
+        sm = difflib.SequenceMatcher(None, [key(x) for x in wl], [key(x) for x in sl], autojunk=False)
+        for tag, i1, i2, j1, j2 in sm.get_opcodes():
+            if tag == "equal":
+                for k in range(i2 - i1):
+                    line_map[i1 + k] = j1 + k
+        out: list[TruthWord | None] = []
+        for i, ln in enumerate(wl):
+            tws = by_line.get(line_map[i], []) if i in line_map else []
+            out.extend(tws if len(tws) == len(ln.words) else [None] * len(ln.words))
+        return out
 
 
 def _seed(*parts) -> int:
@@ -303,11 +368,11 @@ def _scale(tonic: int, low: int, high: int) -> list[int]:
 
 def _plan(v: Variant):
     """Lay out lines: syllables with 8th-note durations, line-final holds, rests, ad-libs, intro/outro bars."""
-    text = LYRICS_EN if v.lang == "en" else LYRICS_PL
+    text = v.sung or (LYRICS_EN if v.lang == "en" else LYRICS_PL)
     # keep only the first `sections` sections (by [Tag] lines)
     out_lines, sec = [], 0
     for raw in text.strip().splitlines():
-        if raw.strip().startswith("["):
+        if raw.strip().startswith("[") and v.sung is None:
             sec += 1
             if sec > v.sections + (1 if v.lang == "en" else 0):  # [Intro] has no lines
                 break
@@ -317,7 +382,7 @@ def _plan(v: Variant):
     scale = _scale(v.tonic, v.low, v.high)
     rng = np.random.default_rng(v.seed)
     events = []  # (kind, ...) in eighths
-    pos = 16 * 2  # 4 bars intro (16 beats = 32 eighths)
+    pos = 16 * 2 + round(v.intro_sec / eighth)  # 4 bars intro (16 beats = 32 eighths) + any extra intro
     for raw in out_lines:
         s = raw.strip()
         if not s or s.startswith("["):
@@ -346,7 +411,7 @@ def _plan(v: Variant):
             line["adlib_start"] = pos + 1
             pos += 1 + 2 * len(adlib.split()) + 1
         pos += float(rng.choice([1, 2, 2, 3, 4]))  # rest between lines (sometimes only an eighth)
-    total = (pos + 16) * eighth
+    total = (pos + 16 + round(v.outro_sec / eighth)) * eighth
     return lyrics_text, events, eighth, total
 
 
@@ -412,7 +477,8 @@ def make_song(variant: Variant | str = "en-female-96", sr: int = SR) -> SynthSon
     mix = voc + back
     peak = np.max(np.abs(mix)) + 1e-9
     g = 0.89 / peak
-    return SynthSong(v, lyrics_text, (mix * g).astype(np.float32), (voc * g).astype(np.float32), sr, words, sylls, adlibs)
+    return SynthSong(v, v.written or lyrics_text, (mix * g).astype(np.float32), (voc * g).astype(np.float32), sr, words,
+                     sylls, adlibs, sung_lyrics=lyrics_text)
 
 
 def _backing(v: Variant, lines, eighth: float, n: int, sr: int, rng) -> np.ndarray:
@@ -438,7 +504,7 @@ def _backing(v: Variant, lines, eighth: float, n: int, sr: int, rng) -> np.ndarr
     first = lines[0]["start"] * eighth if lines else 0
     for b in range(nbeats):
         t = b * beat
-        drums_on = t >= first - 8 * beat  # drums come in a bar before the vocals
+        drums_on = t >= min(first - 8 * beat, 8 * beat)  # drums come in a bar before the vocals (or after 2 bars)
         if drums_on:
             if b % 4 in (0, 2):
                 put(kick, t, 1.0)
@@ -472,6 +538,25 @@ def _backing(v: Variant, lines, eighth: float, n: int, sr: int, rng) -> np.ndarr
         fb = 440 * 2 ** ((36 + root % 12 - 69) / 12)
         bass = signal.sawtooth(2 * np.pi * fb * tt) * (0.6 + 0.4 * (np.mod(tt, eighth) < eighth * 0.8))
         out[i0:i1] += 0.18 * bass * np.exp(-np.mod(tt, eighth) * 4)
+    if v.intro_sec > 0 or v.outro_sec > 0:
+        # lead synth (square-ish, in the vocal range) playing a melody in the long intro / outro
+        last = max((ln["start"] + ln["durs"].sum()) * eighth for ln in lines) if lines else 0.0
+        spans = [(8 * beat, first - 2 * beat)] if v.intro_sec > 0 else []
+        if v.outro_sec > 0:
+            spans.append((last + 2 * beat, n / sr - 2 * beat))
+        scale = _scale(v.tonic, v.low, v.high)
+        for a, b in spans:
+            t = a
+            k = len(scale) // 2
+            while t + 2 * eighth <= b:
+                d = eighth * float(rng.choice([2, 2, 4]))
+                k = int(np.clip(k + rng.choice([-2, -1, 1, 2]), 0, len(scale) - 1))
+                i0, i1 = int(t * sr), min(n, int((t + 0.9 * d) * sr))
+                tt = np.arange(i1 - i0) / sr
+                f = 440 * 2 ** ((scale[k] - 69) / 12)
+                note = np.sign(np.sin(2 * np.pi * f * tt)) * 0.5 + 0.5 * np.sin(2 * np.pi * 2 * f * tt)
+                out[i0:i1] += 0.06 * note * np.minimum(1, tt / 0.01) * np.exp(-tt * 2.0)
+                t += d
     sos_pad = signal.butter(2, 2500 / (sr / 2), output="sos")
     return signal.sosfilt(sos_pad, out)
 
@@ -485,7 +570,13 @@ def suno_like_words(song: SynthSong, seed: int = 7, offset: float = 0.0, bad_fra
     ly = parse_lyrics(song.lyrics)
     out = []
     flat = ly.flat_words()
-    for (w, li), tw in zip(flat, song.words):
+    for (w, li), tw in zip(flat, song.truth_for_written()):
+        if tw is None:  # written but not sung: the aligner squeezes it somewhere and doubts it
+            t = out[-1].end if out else 0.0
+            sw = SunoWord(w, t, t + 0.05, float(rng.uniform(0.05, 0.3)), newline_before=not out or out[-1]._line != li)
+            sw._line = li  # type: ignore[attr-defined]
+            out.append(sw)
+            continue
         s = tw.start + offset + rng.normal(0, 0.04)
         e = tw.end + offset + rng.normal(0, 0.05)
         conf = float(np.clip(rng.normal(0.85, 0.08), 0.5, 1.0))
@@ -516,7 +607,11 @@ def ctc_like_words(song: SynthSong, seed: int = 11, offset: float = 0.12, collap
     rng = np.random.default_rng(seed)
     ly = parse_lyrics(song.lyrics)
     out: list[AlignedWord] = []
-    for (w, li), tw in zip(ly.flat_words(), song.words):
+    for (w, li), tw in zip(ly.flat_words(), song.truth_for_written()):
+        if tw is None:  # written but not sung
+            t = out[-1].end if out else 0.0
+            out.append(AlignedWord(w, t, t, float(rng.uniform(0.05, 0.3)), li))
+            continue
         s = tw.start + offset + rng.normal(0, 0.05)
         e = tw.end + offset + rng.normal(0, 0.06)
         conf = float(rng.uniform(0.35, 0.9))

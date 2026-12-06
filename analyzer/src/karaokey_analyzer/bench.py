@@ -16,7 +16,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .lyrics import parse_lyrics
-from .synthsong import VARIANTS, SynthSong, ctc_like_words, make_song, suno_like_words
+from .synthsong import ROBUST, VARIANTS, SynthSong, ctc_like_words, make_song, suno_like_words
 
 MODES = ("stem", "mix", "suno", "suno-mix", "ctc", "ctc-mix")
 
@@ -79,7 +79,9 @@ def run_one(song: SynthSong, mode: str, f0_cache: dict | None = None) -> Result:
     res = analyze(f0, lyrics, song.variant.lang, song.duration, audio, sr, suno_words=suno, ctc_words=ctc,
                   separated=separated, allow_ctc=False)
     secs = time.time() - t0
-    errs = np.array([abs(p.start - t.start) for p, t in zip(res.words, song.words)])
+    truth = song.truth_for_written()
+    errs = np.array([abs(p.start - t.start) for p, t in zip(res.words, truth) if t is not None])
+    unsung = [p for p, t in zip(res.words, truth) if t is None]
     hop = f0.hop
     n = int(np.ceil(song.duration / hop))
     tm, sung = _truth_frames(song, hop, n)
@@ -94,9 +96,12 @@ def run_one(song: SynthSong, mode: str, f0_cache: dict | None = None) -> Result:
         fm = np.concatenate([fm, np.full(n - len(fm), np.nan)])
     rpa = np.mean(np.abs(fm[ev] - tm[ev]) <= 0.5) * 100
     fa = np.mean(~np.isnan(fm[~sung])) * 100
-    return Result(song.variant.name, mode, len(errs), float(errs.mean()), float(np.median(errs)),
-                  float(np.mean(errs <= 0.1) * 100), float(np.mean(errs <= 0.2) * 100), float(hit), float(pc),
-                  float(rpa), float(fa), secs)
+    r = Result(song.variant.name, mode, len(errs), float(errs.mean()), float(np.median(errs)),
+               float(np.mean(errs <= 0.1) * 100), float(np.mean(errs <= 0.2) * 100), float(hit), float(pc),
+               float(rpa), float(fa), secs)
+    r.unsung_conf = max((p.confidence for p in unsung), default=None)  # type: ignore[attr-defined]
+    r.analysis = res  # type: ignore[attr-defined]
+    return r
 
 
 def run(variants=None, modes=MODES, out=print) -> list[Result]:
@@ -104,7 +109,7 @@ def run(variants=None, modes=MODES, out=print) -> list[Result]:
     results = []
     out(HEADER)
     for v in variants:
-        song = make_song(v)
+        song = make_song(ROBUST.get(v, v) if isinstance(v, str) else v)
         cache: dict = {}
         for m in modes:
             r = run_one(song, m, cache)
@@ -124,8 +129,9 @@ def main(argv=None) -> int:
     import argparse
 
     p = argparse.ArgumentParser(prog="karaokey-analyzer bench")
-    p.add_argument("--variant", action="append", choices=list(VARIANTS))
+    p.add_argument("--variant", action="append", choices=list(VARIANTS) + list(ROBUST))
+    p.add_argument("--robust", action="store_true", help="the robustness songs (long intro, unsung lines, repeats)")
     p.add_argument("--mode", action="append", choices=list(MODES))
     a = p.parse_args(argv)
-    run(a.variant, tuple(a.mode or MODES))
+    run(a.variant or (list(ROBUST) if a.robust else None), tuple(a.mode or MODES))
     return 0
