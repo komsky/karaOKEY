@@ -86,6 +86,13 @@ interface PRt {
   lastCombo: number;
   dot: HTMLCanvasElement | null;
   goldEmit: number;
+  /** pitch coaching: signed folded error (semitones) of the latest voiced in-note frame, smoothed */
+  coachErr: number;
+  coachEma: number;
+  coachWall: number;
+  coachA: number;
+  coachDir: number;
+  coachTol: number;
 }
 
 interface Particle { x: number; y: number; vx: number; vy: number; life: number; max: number; size: number; img: HTMLCanvasElement; spin: number }
@@ -106,6 +113,21 @@ export function isDemoUrl(): boolean {
     return new URLSearchParams(location.search).has("demo");
   } catch {
     return false;
+  }
+}
+
+/** dev: `?transpose=-0.8&noise=40` (or `transpose2=` for player 2) makes the demo singer flat/sharp */
+function demoSingerOpts(idx: number): { transpose?: number; noiseCents?: number } {
+  try {
+    const q = new URLSearchParams(location.search);
+    const tr = q.get(idx ? "transpose2" : "transpose");
+    const nz = q.get("noise");
+    const o: { transpose?: number; noiseCents?: number } = {};
+    if (tr !== null && Number.isFinite(+tr)) o.transpose = +tr;
+    if (nz !== null && Number.isFinite(+nz)) o.noiseCents = +nz;
+    return o;
+  } catch {
+    return {};
   }
 }
 
@@ -240,6 +262,8 @@ export class StageEngine {
         hits: new Map(), tT: new Float64Array(TRAIL_CAP), tM: new Float32Array(TRAIL_CAP), tC: new Float32Array(TRAIL_CAP),
         tHead: 0, tLen: 0, prevT: NaN, lastWall: 0, lastMidi: NaN, lastCredit: 0, curY: NaN, curA: 0,
         card, scoreEl, comboEl, popup, shown: 0, shownInt: -1, lastCombo: 0, dot: null, goldEmit: 0,
+        coachErr: 0, coachEma: 0, coachWall: 0, coachA: 0, coachDir: 0,
+        coachTol: (DIFFICULTY_TOLERANCE[setup.difficulty] ?? DIFFICULTY_TOLERANCE.normal).full,
       };
       lane.players.push(prt);
       this.prts.push(prt);
@@ -308,7 +332,8 @@ export class StageEngine {
           } else if (h.audio) src.audio = await url(h.audio);
           await player.load(src);
           try {
-            await eng.ctx.resume();
+            // without a user gesture resume() can stay pending forever: don't block the stage on it
+            await Promise.race([eng.ctx.resume(), new Promise((r) => setTimeout(r, 1500))]);
           } catch {}
           this.guide = await platform.getSetting<number>("stage.guideVolume", 0.25).catch(() => 0.25);
           player.setMixer({ guide: this.hasGuide ? this.guide : 0 });
@@ -337,7 +362,7 @@ export class StageEngine {
         try {
           let mic: MicInput;
           if (this.demo) {
-            mic = createDemoMic({ song: this.entry.song, trackIndex: p.lane.trackIndex, songClock, skill: p.idx ? 0.7 : 0.88, seed: 7 + p.idx * 31 });
+            mic = createDemoMic({ song: this.entry.song, trackIndex: p.lane.trackIndex, songClock, skill: p.idx ? 0.7 : 0.88, seed: 7 + p.idx * 31, ...demoSingerOpts(p.idx) });
           } else {
             mic = await getAudioEngine().openMic({ deviceId: p.setup.micDeviceId, channel: p.setup.channel ?? 0, songClock });
           }
@@ -519,8 +544,12 @@ export class StageEngine {
         if (note.kind === "rap" || note.kind === "rapGolden") credit = 1;
         else {
           const tol = DIFFICULTY_TOLERANCE[p.setup.difficulty] ?? DIFFICULTY_TOLERANCE.normal;
-          const d = Math.abs(folded - note.pitch);
+          // folded error, same octave-agnostic wrap as the scorer (pitchError in [-6, 6])
+          const err = folded - note.pitch;
+          const d = Math.abs(err);
           credit = d <= tol.full ? 1 : d >= tol.zero ? 0 : 1 - (d - tol.full) / (tol.zero - tol.full);
+          p.coachErr = err;
+          p.coachWall = performance.now();
         }
         if (credit >= 0.5) {
           const t0 = Math.max(note.start, f.t - dt);
@@ -952,6 +981,7 @@ export class StageEngine {
     ctx.strokeStyle = p.color;
     ctx.stroke();
     ctx.globalAlpha = 1;
+    this.drawCoach(p, phx, dt);
     if (on) {
       const note = this.noteAt(l, now);
       const golden = note && (note.kind === "golden" || note.kind === "rapGolden");
@@ -961,6 +991,57 @@ export class StageEngine {
         this.emit(phx, p.curY, golden ? this.sparkle! : p.dot!, golden ? bh * 0.9 : bh * 0.35, l.pps);
       }
     }
+  }
+
+  /**
+   * Pitch direction coaching: a small chevron beside the cursor pointing toward the note while the
+   * singer is voiced inside a note but outside the full-credit tolerance (octave-folded, like scoring).
+   * Two chevrons when the error is large. Smoothed + hysteresis so it doesn't flicker on vibrato.
+   */
+  private drawCoach(p: PRt, phx: number, dt: number) {
+    const wallNow = performance.now();
+    const live = wallNow - p.coachWall < 160 && wallNow - p.lastWall < 160 && this.phase === "playing";
+    if (live) p.coachEma += (p.coachErr - p.coachEma) * (1 - Math.exp(-dt * 9));
+    const a = Math.abs(p.coachEma);
+    const tol = p.coachTol;
+    // hysteresis: show beyond tol + 0.15, hide below tol - 0.05
+    let dir = p.coachDir;
+    if (!live) dir = 0;
+    else if (a > tol + 0.15) dir = p.coachEma < 0 ? 1 : -1; // flat -> sing higher (up)
+    else if (a < tol - 0.05) dir = 0;
+    if (dir) p.coachDir = dir;
+    const want = dir ? 1 : 0;
+    p.coachA += (want - p.coachA) * (1 - Math.exp(-dt * (want ? 14 : 8)));
+    if (!dir) {
+      if (p.coachA < 0.02) p.coachDir = 0;
+    }
+    if (p.coachA < 0.02 || !p.coachDir || !Number.isFinite(p.curY)) return;
+    const d = p.coachDir;
+    const bh = p.lane.bh;
+    const ctx = this.ctx;
+    const t = wallNow / 1000;
+    const s = Math.max(5, bh * 0.42); // half-width of a chevron
+    const bob = Math.sin(t * 9) * bh * 0.08 * d;
+    const x = phx + bh * 1.25;
+    const y0 = p.curY - d * (bh * 0.55) - bob;
+    const n = a > tol + 1.2 ? 2 : 1;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (let k = 0; k < n; k++) {
+      const yy = y0 - d * k * s * 0.85;
+      const alpha = p.coachA * (k ? 0.55 : 0.95);
+      for (let pass = 0; pass < 2; pass++) {
+        ctx.globalAlpha = alpha * (pass ? 1 : 0.35);
+        ctx.lineWidth = pass ? Math.max(2, bh * 0.13) : Math.max(5, bh * 0.36);
+        ctx.strokeStyle = pass ? "#FFFFFF" : p.color;
+        ctx.beginPath();
+        ctx.moveTo(x - s, yy + d * s * 0.5);
+        ctx.lineTo(x, yy - d * s * 0.5);
+        ctx.lineTo(x + s, yy + d * s * 0.5);
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
   }
 
   private emit(x: number, y: number, img: HTMLCanvasElement, size: number, pps: number) {

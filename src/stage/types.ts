@@ -25,6 +25,8 @@ export interface StageStats {
   goldenHit: number; // golden notes with >= 50% credit
   goldenTotal: number;
   notesHitPct: number; // 0..1 time-weighted note credit
+  /** true when the run used practice mode (looping / slow-down): show, but do not save to highscores */
+  practice?: boolean;
 }
 export type StageResult = ScoreState & { stage?: StageStats };
 
@@ -35,6 +37,13 @@ export interface SingScreenProps {
   onQuit(): void;
   /** use a simulated singer instead of real mics (also enabled by `?demo` in the URL) */
   demo?: boolean;
+  /**
+   * Start in practice mode: guide vocal forced on, L loops the current line, S cycles speed
+   * 100% / 75% / 50%. Scores are shown but every result is marked `stage.practice = true`
+   * (the shell should not save them). Players can also enter practice in-game via the pause menu
+   * ("Practice this line"), which marks the results the same way.
+   */
+  practice?: boolean;
 }
 
 export interface ResultsScreenProps {

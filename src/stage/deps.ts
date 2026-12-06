@@ -8,6 +8,6 @@ import type { Song } from "../chart/types";
 export { getAudioEngine, createScorer, ratingTitle, platform };
 
 /** Simulated singer for demo mode (W3 fake mic following the chart). */
-export function createDemoMic(o: { song: Song; trackIndex: number; songClock: () => number; skill: number; seed: number }): MicInput {
-  return createFakeMic({ song: o.song, trackIndex: o.trackIndex, songClock: o.songClock, skill: o.skill, seed: o.seed });
+export function createDemoMic(o: { song: Song; trackIndex: number; songClock: () => number; skill: number; seed: number; transpose?: number; noiseCents?: number }): MicInput {
+  return createFakeMic({ song: o.song, trackIndex: o.trackIndex, songClock: o.songClock, skill: o.skill, seed: o.seed, transpose: o.transpose, noiseCents: o.noiseCents });
 }
