@@ -22,7 +22,7 @@ def stft16(audio: np.ndarray, sr: int) -> tuple[np.ndarray, np.ndarray]:
     return Z.T[:n], f
 
 
-def vocal_enhance(audio: np.ndarray, sr: int, back_sec: float = 2.5) -> np.ndarray:
+def vocal_enhance(audio: np.ndarray, sr: int, back_sec: float = 4.0, pct: float = 10.0, over: float = 1.5) -> np.ndarray:
     """Suppress drums (percussive part of HPSS) and sustained accompaniment (pads/bass: per-bin running
     median over a few seconds) to get a vocal-dominant 16 kHz signal from a full mix. Cheap and model-free."""
     Z, f = stft16(audio, sr)
@@ -34,9 +34,9 @@ def vocal_enhance(audio: np.ndarray, sr: int, back_sec: float = 2.5) -> np.ndarr
     # stationary background: running median over back_sec (on a 4x decimated time axis for speed)
     dec = 4
     k = max(3, int(back_sec / 0.01 / dec) | 1)
-    B = ndimage.median_filter(Sh[::dec], size=(k, 1), mode="nearest")
+    B = ndimage.percentile_filter(Sh[::dec], pct, size=(k, 1), mode="nearest")
     B = np.repeat(B, dec, axis=0)[: len(S)]
-    V = np.maximum(Sh - 1.3 * B, 0.0)
+    V = np.maximum(Sh - over * B, 0.0)
     mask = V / (S + 1e-9)
     band = (f >= 90) & (f <= 7000)
     mask[:, ~band] = 0.0
@@ -80,3 +80,39 @@ def vocal_features(audio: np.ndarray, sr: int) -> VocalFeatures:
     norm = np.percentile(flux[flux > 0], 98) if np.any(flux > 0) else 1.0
     onset = np.clip(flux / (norm + 1e-9), 0, 1.5)
     return VocalFeatures(HOP / SR, onset, energy_db)
+
+
+def harmonic_flux(audio: np.ndarray, sr: int, hz: np.ndarray, n_harm: int = 12, fmax: float = 5000.0) -> np.ndarray:
+    """Spectral flux measured only on the bins of the current f0's harmonics: re-articulations of the voice
+    (new syllable, same note) light up, broadband drum hits mostly do not. 0..~1 at the 10 ms grid."""
+    Z, f = stft16(audio, sr)
+    S = np.abs(Z)
+    T = min(len(S), len(hz))
+    if T < 3:
+        return np.zeros(len(hz))
+    ref = np.percentile((S ** 2).sum(axis=1), 95) / S.shape[1] + 1e-12
+    L = np.log1p(S[:T] / (np.sqrt(ref) * 0.05))
+    Lref = ndimage.maximum_filter1d(L, 3, axis=1)
+    h = np.asarray(hz[:T], float)
+    # use the f0 of the frame (or of the next voiced frame: the onset frame itself may be unvoiced yet)
+    hv = h.copy()
+    nxt = np.where(h > 0, h, 0)
+    for k in range(1, 4):
+        sh = np.r_[h[k:], np.zeros(k)]
+        hv = np.where(hv > 0, hv, sh)
+    df = f[1] - f[0]
+    ks = np.arange(1, n_harm + 1)
+    bins = np.rint(hv[:, None] * ks[None, :] / df).astype(int)
+    valid = (hv[:, None] > 0) & (hv[:, None] * ks[None, :] < fmax)
+    bins = np.clip(bins, 0, L.shape[1] - 1)
+    rows = np.arange(T)[:, None]
+    cur = L[rows, bins]
+    prev = Lref[np.maximum(rows - 2, 0), bins]
+    d = np.where(valid, np.maximum(cur - prev, 0), 0.0)
+    flux = d.sum(axis=1) / np.maximum(valid.sum(axis=1), 1)
+    out = np.zeros(len(hz))
+    out[:T] = flux
+    pos = out[out > 0]
+    norm = np.percentile(pos, 98) if len(pos) else 1.0
+    del nxt
+    return np.clip(out / (norm + 1e-9), 0, 1.5)

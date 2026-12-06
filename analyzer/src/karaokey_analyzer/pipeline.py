@@ -24,7 +24,7 @@ from .ultrastar import ChartHeader, write_song_txt
 from .util import Job, read_json, sanitize_filename, sha256_file, sha256_text, write_json
 
 log = logging.getLogger(__name__)
-CACHE_VERSION = "1"
+CACHE_VERSION = "2"
 
 
 class ImportError_(RuntimeError):
@@ -198,15 +198,16 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
 
     # ---------------------------------------------------------------- f0 (needed by aligner fallback + syllables)
     job.progress("align", 0.56, "tracking the vocal melody")
+    if vocals_src is not None:
+        voc, vsr = load_audio(vocals_src)
+    else:
+        voc, vsr = mix, sr
+    sig, ssr = vocal_signal(voc, vsr, vocals_src is not None)
     f0_cache = cdir / f"f0-{vocals_key}-v{CACHE_VERSION}.npz"
     if f0_cache.exists():
         f0 = F0Track.load(f0_cache)
     else:
-        if vocals_src is not None:
-            voc, vsr = load_audio(vocals_src)
-        else:
-            voc, vsr = mix, sr
-        f0 = compute_f0(voc, vsr)
+        f0 = vocal_f0(sig, ssr, vocals_src is not None, duration)
         f0.save(f0_cache)
     # pad/trim f0 to the mix duration so indices line up with song time
     n_need = int(np.ceil(duration / f0.hop))
@@ -224,12 +225,8 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
     if not lyrics.lines and not suno_words:
         raise ImportError_("no lyrics: paste the song's lyrics (Suno lyrics with [Verse]/[Chorus] tags are fine)")
     lang = params.get("language") if params.get("language") in ("en", "pl") else detect_language(lyrics_text or " ".join(w.text for w in suno_words or []))
-    if vocals_src is not None:
-        voc, vsr = load_audio(vocals_src)
-    else:
-        voc, vsr = mix, sr
     akey = sha256_text(lyrics.text + "|" + vocals_key)[:16]
-    res = analyze(f0, lyrics, lang, duration, voc, vsr, suno_words=suno_words, ctc_cache=cdir / f"align-ctc-{akey}.json",
+    res = analyze(f0, lyrics, lang, duration, sig, ssr, ctc_audio=(voc, vsr), suno_words=suno_words, ctc_cache=cdir / f"align-ctc-{akey}.json",
                   job=job, warnings=warnings, key_snap=params.get("keySnap", True), separated=vocals_src is not None)
     lyrics, words, notes, key = res.lyrics, res.words, res.notes, res.key
     align_src, align_detail = res.align_src, res.align_detail
@@ -298,9 +295,32 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
     }
 
 
+MIX_GATE_DB = -12.0
+
+
+def vocal_signal(audio: np.ndarray, sr: int, separated: bool) -> tuple[np.ndarray, int]:
+    """What the model-free steps (f0, onsets) listen to: the vocal stem as is, or a vocal-enhanced full mix
+    (drums and sustained accompaniment suppressed) when there is no separation."""
+    if separated:
+        return audio, sr
+    from .onsets import SR as ESR, vocal_enhance
+
+    return vocal_enhance(audio, sr), ESR
+
+
 def vocal_f0(audio: np.ndarray, sr: int, separated: bool, duration: float) -> F0Track:
-    """f0 of the vocal stem (or of the full mix when there is no stem), padded to `duration`."""
+    """f0 of `vocal_signal(...)` padded to `duration`. Without separation, frames whose enhanced vocal-band
+    energy is far below the loud vocals are unvoiced (pads/bass that survived the enhancer)."""
     f0 = compute_f0(audio, sr)
+    if not separated:
+        from .f0 import _drop_short
+        from .onsets import vocal_features
+
+        e = vocal_features(audio, sr).energy_db
+        m = min(len(e), len(f0.hz))
+        hz = f0.hz.copy()
+        hz[:m][e[:m] < MIX_GATE_DB] = 0.0
+        f0 = F0Track(f0.hop, _drop_short(hz, 4), f0.engine)
     n_need = int(np.ceil(duration / f0.hop))
     if len(f0.hz) < n_need:
         f0 = F0Track(f0.hop, np.concatenate([f0.hz, np.zeros(n_need - len(f0.hz))]), f0.engine)
@@ -321,7 +341,7 @@ class Analysis:
 def analyze(f0: F0Track, lyrics: Lyrics, lang: str, duration: float, audio: np.ndarray, sr: int, *,
             suno_words=None, ctc_cache: Optional[Path] = None, job: Optional[Job] = None,
             warnings: Optional[list[str]] = None, key_snap: bool = True, separated: bool = True,
-            allow_ctc: Optional[bool] = None) -> Analysis:
+            allow_ctc: Optional[bool] = None, ctc_audio: Optional[tuple[np.ndarray, int]] = None) -> Analysis:
     """Word timing (Suno > CTC > fallback) -> syllables -> notes. `audio` is the vocal stem (or the mix when
     `separated` is False) at `sr`; f0 must cover `duration`."""
     job = job or Job("analyze")
@@ -346,7 +366,8 @@ def analyze(f0: F0Track, lyrics: Lyrics, lang: str, duration: float, audio: np.n
         elif allow_ctc and ctc_available():
             try:
                 job.progress("align", 0.6, "aligning lyrics to the vocals (MMS forced aligner)")
-                words = align_ctc(audio, sr, lyrics, job)
+                ca, csr = ctc_audio if ctc_audio is not None else (audio, sr)
+                words = align_ctc(ca, csr, lyrics, job)
                 if ctc_cache is not None:
                     write_json(ctc_cache, [w.to_json() for w in words])
                 align_src, align_detail = "ctc", "mms-ctc"
@@ -365,7 +386,12 @@ def analyze(f0: F0Track, lyrics: Lyrics, lang: str, duration: float, audio: np.n
             from .onsets import vocal_features
 
             feats = vocal_features(audio, sr)
-            words = align_onsets(lyrics, lang, duration, f0.hop, f0.voiced, feats.onset, feats.energy_db, f0.hz) or None
+            from .align import OnsetAlignParams
+
+            # on a full mix drums leak into the spectral flux: rely on pitch/voicing onsets there
+            prm = OnsetAlignParams() if separated else OnsetAlignParams(flux_w=0.0)
+            words = align_onsets(lyrics, lang, duration, f0.hop, f0.voiced, feats.onset, feats.energy_db, f0.hz,
+                                 prm) or None
         if words is None:
             words = align_fallback(f0.voiced, f0.hop, lyrics, lang, duration, f0.hz)
         align_src, align_detail = "ctc", "fallback-vocal-activity"

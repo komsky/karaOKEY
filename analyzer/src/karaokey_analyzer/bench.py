@@ -59,21 +59,21 @@ def _truth_frames(song: SynthSong, hop: float, n: int):
 
 
 def run_one(song: SynthSong, mode: str, f0_cache: dict | None = None) -> Result:
-    from .pipeline import analyze, vocal_f0
+    from .pipeline import analyze, vocal_f0, vocal_signal
 
     t0 = time.time()
     separated = mode in ("stem", "suno")
-    audio = song.vocals if separated else song.mix
     key = (song.variant.name, separated)
     if f0_cache is not None and key in f0_cache:
-        f0 = f0_cache[key]
+        f0, audio, sr = f0_cache[key]
     else:
-        f0 = vocal_f0(audio, song.sr, separated, song.duration)
+        audio, sr = vocal_signal(song.vocals if separated else song.mix, song.sr, separated)
+        f0 = vocal_f0(audio, sr, separated, song.duration)
         if f0_cache is not None:
-            f0_cache[key] = f0
+            f0_cache[key] = (f0, audio, sr)
     lyrics = parse_lyrics(song.lyrics)
     suno = suno_like_words(song, offset=0.15) if mode.startswith("suno") else None
-    res = analyze(f0, lyrics, song.variant.lang, song.duration, audio, song.sr, suno_words=suno,
+    res = analyze(f0, lyrics, song.variant.lang, song.duration, audio, sr, suno_words=suno,
                   separated=separated, allow_ctc=False)
     secs = time.time() - t0
     errs = np.array([abs(p.start - t.start) for p, t in zip(res.words, song.words)])

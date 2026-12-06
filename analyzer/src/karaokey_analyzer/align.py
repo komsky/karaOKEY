@@ -528,7 +528,9 @@ class OnsetAlignParams:
     nogap_w: float = 0.6  # cost for a line break without any pause
     grid: float = 0.05  # weak candidate spacing inside active regions (syllables without a clear onset)
     max_syl: float = 3.5
+    active_close: float = 0.0  # close activity gaps up to this long (s); helps on a full mix with patchy f0
     pitch_w: float = 0.8  # pitch-change novelty mixed into the onset envelope
+    flux_w: float = 1.0  # spectral-flux onsets (lower on a full mix: drums leak into the flux)
     uniform: float = 0.5  # 1 = every syllable weighs the same (melody rhythm, not letters, sets durations)
     loud_w: float = 1.0  # reward for syllables starting on loud (lead) vocals rather than quiet ad-libs/echoes
     junk_floor_db: float = -18.0  # unassigned activity this far below the loud vocals costs (almost) nothing
@@ -640,6 +642,11 @@ def align_onsets(lyrics: Lyrics, lang: str, duration: float, hop: float, voiced:
     active = np.zeros(n, bool)
     a0 = _active_mask(voiced, energy_db)
     active[:len(a0)] = a0
+    if P.active_close > 0:
+        from scipy.ndimage import binary_closing
+
+        k = int(round(P.active_close / hop))
+        active = binary_closing(np.r_[np.zeros(k, bool), active, np.zeros(k, bool)], np.ones(k, bool))[k:-k]
     cumA = np.concatenate([[0.0], np.cumsum(active)]) * hop
     edb = np.full(n, -60.0)
     if energy_db is not None:
@@ -647,7 +654,7 @@ def align_onsets(lyrics: Lyrics, lang: str, duration: float, hop: float, voiced:
         edb[:m_] = energy_db[:m_]
     loudw = np.where(active, np.clip((edb - P.junk_floor_db) / -P.junk_floor_db, 0.05, 1.0), 0.0)
     cumJ = np.concatenate([[0.0], np.cumsum(loudw)]) * hop
-    env = np.asarray(onset_env, float).copy()
+    env = P.flux_w * np.asarray(onset_env, float)
     if hz is not None and P.pitch_w > 0:
         pn = pitch_novelty(hz, hop)
         m = min(len(env), len(pn))
