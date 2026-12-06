@@ -152,10 +152,18 @@ def run_one(song: SynthSong, mode: str, f0_cache: dict | None = None) -> Result:
     warnings: list[str] = []
     steps: list[str] = []
     tc = time.time()
+    if real_ctc:
+        from .align import align_ctc
+
+        try:  # run the model here (not inside analyze) so the raw output can be logged next to the refined one
+            ctc = align_ctc(raw, song.sr, lyrics)
+        except Exception as e:
+            raise ModelNotRun(f"MMS CTC aligner failed: {e}") from e
     res = analyze(f0, lyrics, song.variant.lang, song.duration, audio, sr, suno_words=suno, ctc_words=ctc,
-                  separated=separated, allow_ctc=real_ctc, ctc_audio=(raw, song.sr) if real_ctc else None,
-                  warnings=warnings, steps=steps)
+                  separated=separated, allow_ctc=False, warnings=warnings, steps=steps)
     ctc_secs = time.time() - tc if real_ctc else 0.0
+    if real_ctc and DIAG:
+        _diag(song, mode, lyrics, ctc, res, f0, audio, sr, separated, steps)
     if real_ctc and res.align_detail != "mms-ctc":
         raise ModelNotRun(f"MMS CTC aligner did not run ({res.align_detail}): {'; '.join(warnings)}")
     secs = time.time() - t0
@@ -182,6 +190,30 @@ def run_one(song: SynthSong, mode: str, f0_cache: dict | None = None) -> Result:
     r.unsung_conf = max((p.confidence for p in unsung), default=None)  # type: ignore[attr-defined]
     r.analysis = res  # type: ignore[attr-defined]
     return r
+
+
+DIAG = True
+
+
+def _diag(song: SynthSong, mode: str, lyrics, ctc, res, f0, audio, sr, separated, steps) -> None:
+    """One compact JSON line per real-CTC run (stderr -> job log): per word truth start, raw CTC start/end/conf,
+    refined start and the pure onset aligner's start on the same audio. Synthetic songs only."""
+    import json
+    import sys
+
+    from .align import OnsetAlignParams, align_onsets
+    from .pipeline import MIX_ALIGN_PARAMS, _features
+
+    feats = _features(audio, sr, f0, separated)
+    ons = align_onsets(lyrics, song.variant.lang, song.duration, f0.hop, f0.voiced, feats.onset, feats.energy_db,
+                       f0.hz, OnsetAlignParams() if separated else MIX_ALIGN_PARAMS)
+    truth = song.truth_for_written()
+    r3 = lambda x: round(float(x), 3)  # noqa: E731
+    d = {"diag": 1, "variant": song.variant.name, "mode": mode, "steps": steps,
+         "w": [[w.word, w.line, None if t is None else r3(t.start), r3(c.start), r3(c.end), r3(c.confidence),
+                r3(r.start), round(float(r.confidence), 2), r3(o.start) if ons else None]
+               for w, t, c, r, o in zip(res.words, truth, ctc, res.words, ons or res.words)]}
+    print("KDIAG " + json.dumps(d, separators=(",", ":")), file=sys.stderr, flush=True)
 
 
 _AVG = ("mean_err", "median_err", "within_100", "within_200", "pitch_hit", "pc_hit", "f0_rpa", "f0_fa", "seconds")
