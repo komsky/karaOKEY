@@ -168,6 +168,7 @@ export const tauriPlatform: Platform = {
     });
     try {
       const sunoToken = await tauriPlatform.getSetting<string>("sunoToken", "");
+      const quality = await tauriPlatform.getSetting<string>("importQuality", "");
       const params: Record<string, unknown> = {
         jobId,
         libraryDir: await libDir(),
@@ -179,6 +180,7 @@ export const tauriPlatform: Platform = {
         artist: req.artist,
         language: req.language && req.language !== "auto" ? req.language : undefined,
         sunoToken: sunoToken || undefined,
+        quality: quality === "fast" || quality === "best" ? quality : undefined,
       };
       for (const k of Object.keys(params)) if (params[k] === undefined || params[k] === "") delete params[k];
       const res = await invoke<{ songDir: string; songId?: string }>("analyzer_call", { method: "import", params });
