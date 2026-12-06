@@ -1,7 +1,7 @@
 """Timing/pitch regression thresholds on the synthetic benchmark songs (see `karaokey-analyzer bench`).
 
 Numbers reached when these were written (mean of the 3 variants, % of words starting within 0.2 s):
-stem 92.6, mix 42.5, suno 99.7, suno-mix 95.9 (before: 15.3, 0.6, 83.9, 78.8). Thresholds leave some slack."""
+stem 92.6, mix 60.7, suno 99.7, suno-mix 96.0 (before: 15.3, 0.6, 83.9, 78.8). Thresholds leave some slack."""
 import time
 
 import numpy as np
@@ -24,9 +24,9 @@ def _mean(results, mode, field):
 
 @pytest.mark.parametrize("mode,within_200,max_mean,pitch", [
     ("stem", 88.0, 0.10, 97.0),
-    ("mix", 35.0, 1.00, 62.0),
+    ("mix", 52.0, 0.40, 72.0),
     ("suno", 97.0, 0.05, 97.0),
-    ("suno-mix", 92.0, 0.10, 68.0),
+    ("suno-mix", 92.0, 0.10, 74.0),
 ])
 def test_benchmark_thresholds(results, mode, within_200, max_mean, pitch):
     assert _mean(results, mode, "within_200") >= within_200
@@ -58,7 +58,7 @@ def test_held_out_3min_song_fast_and_accurate():
     t0 = time.time()
     r = bench.run_one(song, "mix")
     assert time.time() - t0 < 60
-    assert r.within_200 >= 30.0
+    assert r.within_200 >= 45.0
 
 
 def test_synth_ground_truth_consistent():

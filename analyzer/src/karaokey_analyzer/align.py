@@ -543,7 +543,8 @@ class OnsetAlignParams:
     anchor_min_conf: float = 0.45
     anchor_cap: float = 25.0
     voiced_lead: float = 0.03  # consonant lead before voicing/pitch onsets
-    active_close: float = 0.0  # close activity gaps up to this long (s); helps on a full mix with patchy f0
+    active_close: float = 0.0
+    energy_active_db: Optional[float] = None  # also count loud frames as vocal activity (full mix: f0 is patchy)  # close activity gaps up to this long (s); helps on a full mix with patchy f0
     pitch_w: float = 0.8  # pitch-change novelty mixed into the onset envelope
     flux_w: float = 1.0  # spectral-flux onsets (lower on a full mix: drums leak into the flux)
     uniform: float = 0.5  # 1 = every syllable weighs the same (melody rhythm, not letters, sets durations)
@@ -663,6 +664,12 @@ def align_onsets(lyrics: Lyrics, lang: str, duration: float, hop: float, voiced:
     active = np.zeros(n, bool)
     a0 = _active_mask(voiced, energy_db)
     active[:len(a0)] = a0
+    if P.energy_active_db is not None and energy_db is not None:
+        from scipy.ndimage import median_filter
+
+        es = median_filter(np.asarray(energy_db, float), 7, mode="nearest")
+        m_ = min(n, len(es))
+        active[:m_] |= es[:m_] > P.energy_active_db
     if P.active_close > 0:
         from scipy.ndimage import binary_closing
 

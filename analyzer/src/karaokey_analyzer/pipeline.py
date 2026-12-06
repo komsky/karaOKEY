@@ -298,6 +298,16 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
 MIX_GATE_DB = -12.0
 
 
+def _mix_params():
+    from .align import OnsetAlignParams
+
+    # full mix: patchy f0 -> loud frames count as activity; harmonic flux weighted down; voicing onsets lag more
+    return OnsetAlignParams(flux_w=0.3, energy_active_db=-8.0, voiced_lead=0.05)
+
+
+MIX_ALIGN_PARAMS = _mix_params()
+
+
 def vocal_signal(audio: np.ndarray, sr: int, separated: bool) -> tuple[np.ndarray, int]:
     """What the model-free steps (f0, onsets) listen to: the vocal stem as is, or a vocal-enhanced full mix
     (drums and sustained accompaniment suppressed) when there is no separation."""
@@ -386,11 +396,10 @@ def analyze(f0: F0Track, lyrics: Lyrics, lang: str, duration: float, audio: np.n
             from .align import align_onsets
             from .onsets import vocal_features
 
-            feats = vocal_features(audio, sr)
             from .align import OnsetAlignParams
 
-            # on a full mix drums leak into the spectral flux: rely on pitch/voicing onsets there
-            prm = OnsetAlignParams() if separated else OnsetAlignParams(flux_w=0.0)
+            feats = _features(audio, sr, f0, separated)
+            prm = OnsetAlignParams() if separated else MIX_ALIGN_PARAMS
             words = align_onsets(lyrics, lang, duration, f0.hop, f0.voiced, feats.onset, feats.energy_db, f0.hz,
                                  prm) or None
         if words is None:
@@ -410,10 +419,15 @@ def analyze(f0: F0Track, lyrics: Lyrics, lang: str, duration: float, audio: np.n
     return Analysis(lyrics, words, sylls, notes, key, align_src, align_detail)
 
 
-def _features(audio: np.ndarray, sr: int, f0: F0Track):
-    from .onsets import vocal_features
+def _features(audio: np.ndarray, sr: int, f0: F0Track, separated: bool = True):
+    """Onset/energy features. On a full mix the broadband flux is mostly drums: use the flux on the f0's
+    harmonics instead."""
+    from .onsets import harmonic_flux, vocal_features
 
-    return vocal_features(audio, sr)
+    feats = vocal_features(audio, sr)
+    if not separated:
+        feats.onset = harmonic_flux(audio, sr, f0.hz)
+    return feats
 
 
 def _refine_suno(words: list[AlignedWord], lyrics: Lyrics, lang: str, duration: float, f0: F0Track,
@@ -425,15 +439,14 @@ def _refine_suno(words: list[AlignedWord], lyrics: Lyrics, lang: str, duration: 
     from .align import OnsetAlignParams, align_onsets, estimate_offset, onset_novelty, shift_words
 
     try:
-        feats = _features(audio, sr, f0)
-        flux = feats.onset if separated else np.zeros_like(feats.onset)
-        env = onset_novelty(flux, f0.hz, f0.hop)
+        feats = _features(audio, sr, f0, separated)
+        env = onset_novelty(feats.onset if separated else 0.3 * feats.onset, f0.hz, f0.hop)
         good = [w for w in words if w.confidence >= 0.5]
         lag = estimate_offset(good or words, env, f0.hop)
         if abs(lag) >= 0.03:
             shift_words(words, lag, duration)
             log.info("Suno timings shifted by %+.2f s to match the vocals", lag)
-        prm = OnsetAlignParams() if separated else OnsetAlignParams(flux_w=0.0)
+        prm = OnsetAlignParams() if separated else MIX_ALIGN_PARAMS
         refined = align_onsets(lyrics, lang, duration, f0.hop, f0.voiced, feats.onset, feats.energy_db, f0.hz, prm,
                                anchors=words)
     except Exception as e:  # never lose Suno's timings over a refinement problem
