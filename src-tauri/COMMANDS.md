@@ -36,6 +36,7 @@ Rust snake_case parameters). Errors reject with a plain string. Aligned with `sr
 | `guest_server_status` | – | `{ urls, port, micUrls, httpsPort? } \| null` | |
 | `guest_mic_send` | `{ phoneId, msg }` | `boolean` | relay one JSON object to a phone mic's socket (`{type:"mic-ping", id, t0}`, `{type:"mic-status", player?, slotLabel?, rttMs?}`); false if that phone is not connected |
 | `guest_server_publish` | `{ value: GuestPublicState }` (object or JSON string) | – | snapshot phones see (`src/platform/types.ts`). Songs may carry `coverPath` (absolute): replaced by `cover: "/cover/<n>?k=<hash>"`, only those files are served. Pushed to every WS client |
+| `guest_server_sing` | `{ msg: SingAlongMessage }` | – | sing along on phones (`src/ui/guests/singalong.ts`): `{type:"sing-song", key, songId, title, artist, tracks, players}` (once per song; kept for late subscribers), `{type:"sing-pos", key, pos, playing, rate, phase, scores}` (~2/s + on pause/seek; the server adds `ts` = its clock in ms; dropped if `key` is not the current song), `{type:"sing-end"}`. Sent only to sockets that sent `sing-sub`; no-op when the server is not running |
 | `check_update` | `{ force?: boolean }` | `{ available, version, currentVersion, notes, setupUrl, sizeBytes, publishedAt }` | `src/updates.rs`: GET `https://api.github.com/repos/komsky/karaOKEY/releases/tags/nightly` (User-Agent `KaraOKEY/<version>`, no auth, 20 s timeout). Version from the `KaraOKEY_<version>_<arch>-setup.exe` asset, compared as semver with the app version; `notes` = release body (CRLF -> LF). Cached 1 h (`force` skips). Rejects when offline / rate-limited (the UI stays silent) |
 | `download_update` | `{ url, expectedSize? }` | `string` saved path | only `https://github.com/komsky/karaOKEY/releases/download/<tag>/<file>.exe\|.msi` (owner/repo case-insensitive; no query, `..`, `%`, extra segments). Saves to Downloads (fallback `<app cache>/updates`) via `<file>.part`; emits `update-progress`; size must match Content-Length and `expectedSize` |
 | `run_installer` | `{ path }` | – | only the file the last `download_update` saved; Windows: starts it detached (`.msi` via `msiexec /i`, interactive), then the app exits after 0.4 s. Other OSes reject |
@@ -73,10 +74,13 @@ Rust snake_case parameters). Errors reject with a plain string. Aligned with `sr
   `phone-mic` join (the socket becomes that phone's: host messages via `guest_mic_send`, read poll drops to 4 ms so pings are not
   delayed); `mic-frames {seq, frames}` and `mic-pong {id, t0, t1, t2}` are relayed without a reply. Pitch detection, clock sync and
   interpolation are not done here: see `src/audio/remote-mic.ts`.
+- Sing along on `/ws`: `{type:"sing-sub"}` -> the current `sing-song` + last `sing-pos` (or `sing-end` when nothing plays), then every
+  `guest_server_sing` message; `{type:"time-ping", t0}` -> `{type:"time-pong", t0, ts}` at once (NTP-style clock sync; the phone keeps the
+  lowest round-trip sample and interpolates the position with requestAnimationFrame, see the `SINGALONG` block in `public/guest.html`).
 - Names: control chars dropped, spaces collapsed, max 20 chars. Bodies max 64 KB, 96 sockets max.
 - Windows: the first bind on `0.0.0.0` triggers the Windows Defender Firewall prompt; the lobby tells the host to allow Private networks.
 - Tests: `cargo test guests` (ephemeral port: page, state + covers, POST actions, WS round-trip, stop frees the port; HTTPS `/mic`
-  with the persisted cert + HTTP redirect, WSS phone-mic round trip with a test client that accepts the self-signed cert) and
+  with the persisted cert + HTTP redirect, sing-along messages over WS, WSS phone-mic round trip with a test client that accepts the self-signed cert) and
   `cargo test tls` (cert made once, reused, replaced when corrupt). Manual: `demo_server` (ignored test) also serves https://<ip>:7980/mic.
 
 ## Analyzer runtime

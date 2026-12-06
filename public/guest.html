@@ -92,6 +92,50 @@
   .toast { position: fixed; left: 50%; bottom: calc(6.4rem + env(safe-area-inset-bottom)); translate: -50% 0; background: var(--bg2); border: 1px solid var(--line); padding: 0.7rem 1rem; border-radius: 1rem; font-weight: 600; box-shadow: 0 0.6rem 2rem rgba(0, 0, 0, 0.5); max-width: 90vw; z-index: 10; transition: opacity 0.2s; }
   .toast.err { border-color: rgba(255, 61, 139, 0.6); }
   .closed { text-align: center; padding: 4rem 1rem; color: var(--mute); }
+  .singopen { border: 0; border-radius: 0.8rem; padding: 0.55rem 0.7rem; font-weight: 800; font-size: 0.85rem; background: var(--p2); color: #08202a; white-space: nowrap; }
+
+  /* sing along: full-screen lyrics above the reaction bar */
+  :root { --barh: calc(5.6rem + 1px + env(safe-area-inset-bottom)); }
+  .sing { position: fixed; inset: 0 0 var(--barh) 0; z-index: 4; display: flex; flex-direction: column; gap: 0.6rem; padding: calc(0.7rem + env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) 0.6rem max(1rem, env(safe-area-inset-left));
+    background: radial-gradient(120% 70% at 50% 0%, rgba(255, 61, 139, 0.2), transparent 65%), var(--bg); overflow: hidden; }
+  .sing-head { display: flex; align-items: center; gap: 0.7rem; min-width: 0; }
+  .sing-head .art { width: 3rem; height: 3rem; }
+  .sing-head .info { flex: 1; min-width: 0; }
+  .sing-title { font: 700 1.1rem/1.15 var(--display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sing-artist { color: var(--mute); font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sing-head .langbtn { margin-left: 0; }
+  .sing-min { border: 1px solid var(--line); background: transparent; border-radius: 0.8rem; padding: 0.5rem 0.7rem; font-weight: 700; font-size: 0.8rem; color: var(--text); white-space: nowrap; }
+  .sing-who { display: flex; flex-wrap: wrap; gap: 0.4rem; list-style: none; margin: 0; padding: 0; }
+  .sing-who li { display: flex; align-items: baseline; gap: 0.45rem; padding: 0.3rem 0.7rem; border-radius: 99rem; background: var(--card); border: 1px solid var(--line); font-weight: 700; font-size: 0.9rem; max-width: 100%; }
+  .sing-who .nm { color: var(--c, var(--text)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 9rem; }
+  .sing-who .sc { font: 700 0.95rem var(--display); font-variant-numeric: tabular-nums; color: var(--text); }
+  .sing-lyrics { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: 1.4rem; text-align: center; }
+  .lane { --hl: var(--p2); display: flex; flex-direction: column; gap: 0.6rem; }
+  .lane-who { font-size: 0.75rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--hl); }
+  .cur { font: 700 clamp(1.8rem, 10vw, 3.6rem)/1.18 var(--display); letter-spacing: -0.01em; min-height: 1.2em; overflow-wrap: anywhere; }
+  .two .cur { font-size: clamp(1.4rem, 7.4vw, 2.7rem); }
+  .nxt { font: 600 clamp(1.1rem, 5.6vw, 1.8rem)/1.2 var(--display); color: var(--mute); opacity: 0.8; min-height: 1.2em; overflow-wrap: anywhere; }
+  .syl { --p: 0%; white-space: pre-wrap; background: linear-gradient(90deg, var(--hl) var(--p), rgba(244, 241, 255, 0.42) var(--p)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .syl.gold { --hl: var(--gold); }
+  .syl.free { font-style: italic; }
+  .sing-status { text-align: center; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; font-size: 0.85rem; color: var(--gold); min-height: 1.3em; }
+  .sing-prog { height: 4px; border-radius: 99rem; background: var(--line); overflow: hidden; }
+  .sing-prog i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, var(--p1), var(--p2)); transform-origin: 0 50%; transform: scaleX(0); }
+  @media (orientation: landscape) and (max-height: 560px) {
+    :root { --barh: calc(3.9rem + 1px + env(safe-area-inset-bottom)); }
+    .bar { padding: 0.4rem 1rem calc(0.4rem + env(safe-area-inset-bottom)); }
+    .react { width: 3.1rem; height: 3.1rem; border-radius: 0.9rem; }
+    .react svg { width: 1.8rem; height: 1.8rem; }
+    .sing { gap: 0.35rem; padding-top: calc(0.45rem + env(safe-area-inset-top)); }
+    .sing-head .art { width: 2.2rem; height: 2.2rem; }
+    .sing-head .sing-artist { display: none; }
+    .sing-who li { padding: 0.15rem 0.6rem; font-size: 0.8rem; }
+    .sing-lyrics { gap: 0.6rem; }
+    .lane { gap: 0.3rem; }
+    .cur { font-size: clamp(1.4rem, 4.4vw + 2.6vh, 3.2rem); }
+    .two .cur { font-size: clamp(1.1rem, 3.2vw + 1.8vh, 2.4rem); }
+    .nxt { font-size: clamp(0.95rem, 2.2vw + 1.2vh, 1.5rem); }
+  }
 </style>
 </head>
 <body>
@@ -123,6 +167,7 @@
         <div id="nowTitle" class="t"></div>
         <div id="nowSub" class="s"></div>
       </div>
+      <button id="singOpen" class="singopen hidden" type="button" data-i18n="singAlong">Sing along</button>
       <button id="skip" class="skip" type="button">Vote skip</button>
     </div>
 
@@ -149,9 +194,117 @@
   </section>
 </div>
 
+<section id="sing" class="sing hidden" aria-label="Sing along" data-i18n-attr="aria-label:singAlong">
+  <div class="sing-head">
+    <img id="singArt" class="art" alt="" />
+    <div class="info">
+      <div id="singTitle" class="sing-title"></div>
+      <div id="singArtist" class="sing-artist"></div>
+    </div>
+    <button id="singLang" class="langbtn" type="button" aria-label="Language">PL</button>
+    <button id="singMin" class="sing-min" type="button" data-i18n="backToList">Songs &amp; queue</button>
+  </div>
+  <ul id="singWho" class="sing-who" aria-label="On the mic" data-i18n-attr="aria-label:onTheMic"></ul>
+  <div class="sing-prog" aria-hidden="true"><i id="singProg"></i></div>
+  <div id="singLyrics" class="sing-lyrics" aria-label="Lyrics" data-i18n-attr="aria-label:lyrics"></div>
+  <div id="singStatus" class="sing-status" role="status" aria-live="polite"></div>
+</section>
+
 <nav id="bar" class="bar hidden" aria-label="Reactions" data-i18n-attr="aria-label:reactions"></nav>
 <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
+<script>
+// SINGALONG:BEGIN phone-side sing-along timing (pure; unit-tested by src/ui/guests/singalong-phone.test.ts)
+(function (root) {
+  "use strict";
+  /** a lyric line stays current until this long after its last syllable ends (same as the stage) */
+  var LINE_HOLD = 0.2;
+  /** bigger corrections than this snap instead of slewing */
+  var SNAP_SEC = 0.25;
+
+  /**
+   * NTP-style clock sync against the guest server: ping at local t0, server answers with its clock ts,
+   * pong arrives at local t3. offset = ts - (t0 + t3) / 2; the sample with the smallest round trip wins.
+   */
+  function createClockSync(maxSamples) {
+    var max = maxSamples || 8;
+    var samples = [];
+    function best() {
+      var b = null;
+      for (var i = 0; i < samples.length; i++) if (!b || samples[i].rtt < b.rtt) b = samples[i];
+      return b;
+    }
+    return {
+      add: function (t0, ts, t3) {
+        var rtt = t3 - t0;
+        if (!isFinite(rtt) || rtt < 0 || !isFinite(ts)) return false;
+        samples.push({ rtt: rtt, off: ts - (t0 + t3) / 2 });
+        if (samples.length > max) samples.shift();
+        return true;
+      },
+      synced: function () { return samples.length > 0; },
+      offset: function () { var b = best(); return b ? b.off : 0; },
+      rtt: function () { var b = best(); return b ? b.rtt : NaN; },
+      toServer: function (localMs) { var b = best(); return localMs + (b ? b.off : 0); },
+      reset: function () { samples = []; },
+    };
+  }
+
+  /** Song position (seconds) at server time `serverMs`, from the last `sing-pos` heartbeat. */
+  function songPos(hb, serverMs) {
+    if (!hb || !isFinite(hb.pos)) return NaN;
+    if (!hb.playing || !isFinite(hb.ts)) return hb.pos;
+    return hb.pos + ((serverMs - hb.ts) / 1000) * (hb.rate || 1);
+  }
+
+  /** Display clock: runs at `rate` between heartbeats and eases small corrections in (no jitter); big jumps snap. */
+  function createSmoother(snapSec) {
+    var snap = snapSec || SNAP_SEC;
+    var cur = NaN;
+    var last = NaN;
+    return {
+      step: function (target, localMs, playing, rate) {
+        if (!isFinite(target)) return (cur = NaN);
+        var dt = isFinite(last) ? Math.max(0, Math.min(0.25, (localMs - last) / 1000)) : 0;
+        last = localMs;
+        if (!isFinite(cur) || !playing || Math.abs(target - cur) > snap) return (cur = target);
+        cur += dt * (rate || 1);
+        cur += (target - cur) * Math.min(1, dt * 8);
+        return cur;
+      },
+      reset: function () { cur = NaN; last = NaN; },
+    };
+  }
+
+  /** Index of the line to show at time t (lines: [start, end, syllables]); lines.length after the last. */
+  function lineAt(lines, t) {
+    for (var i = 0; i < lines.length; i++) if (lines[i][1] > t - LINE_HOLD) return i;
+    return lines.length;
+  }
+
+  /** Index of the highlighted syllable (the last one that has started), -1 before the first. */
+  function sylAt(line, t) {
+    var k = -1;
+    if (!line) return k;
+    var syls = line[2];
+    for (var i = 0; i < syls.length; i++) {
+      if (syls[i][0] <= t) k = i;
+      else break;
+    }
+    return k;
+  }
+
+  /** Wipe progress 0..1 of one syllable ([start, duration, text, kind]) at time t. */
+  function sylProgress(syl, t) {
+    if (t <= syl[0]) return 0;
+    if (!(syl[1] > 0)) return 1;
+    return Math.min(1, (t - syl[0]) / syl[1]);
+  }
+
+  root.KaraokeySing = { LINE_HOLD: LINE_HOLD, SNAP_SEC: SNAP_SEC, createClockSync: createClockSync, songPos: songPos, createSmoother: createSmoother, lineAt: lineAt, sylAt: sylAt, sylProgress: sylProgress };
+})(typeof window !== "undefined" ? window : globalThis);
+// SINGALONG:END
+</script>
 <script>
 (() => {
   "use strict";
@@ -177,6 +330,8 @@
       alreadyQueued: "Already in the queue", waitingHost: "Waiting for the host", duet: "Duet", requestedBy: " · requested by {name}",
       asked: "{name} asked · waiting for the host", queueEmpty: "The queue is empty. Add a song!",
       clap: "Applause", heart: "Love it", fire: "On fire", laugh: "Ha ha",
+      singAlong: "Sing along", backToList: "Songs & queue", onTheMic: "On the mic", lyrics: "Lyrics", paused: "Paused",
+      getReady: "Get ready", startsIn: "Get ready · {n}", songOver: "That's a wrap!", scoreAria: "{name}: {score} points",
     },
     pl: {
       title: "KaraOKEY · Dołącz do imprezy", langAria: "Język", connecting: "Łączę", connected: "Połączono", closed: "Zamknięte",
@@ -192,6 +347,8 @@
       alreadyQueued: "Już jest w kolejce", waitingHost: "Czeka na gospodarza", duet: "Duet", requestedBy: " · życzenie od: {name}",
       asked: "{name} prosi · czeka na gospodarza", queueEmpty: "Kolejka jest pusta. Dodaj piosenkę!",
       clap: "Brawa", heart: "Kocham to", fire: "Ogień", laugh: "Haha",
+      singAlong: "Śpiewaj razem", backToList: "Piosenki i kolejka", onTheMic: "Przy mikrofonie", lyrics: "Tekst", paused: "Pauza",
+      getReady: "Przygotuj się", startsIn: "Przygotuj się · {n}", songOver: "Koniec piosenki!", scoreAria: "{name}: {score} pkt",
     },
   };
   let LANG = (() => {
@@ -216,9 +373,10 @@
         const [a, k] = pair.split(":");
         el.setAttribute(a, T(k));
       }
-    const lb = $("lang");
-    lb.textContent = LANG === "pl" ? "EN" : "PL";
-    lb.setAttribute("aria-label", T("langAria") + ": " + (LANG === "pl" ? "English" : "Polski"));
+    for (const lb of [$("lang"), $("singLang")]) {
+      lb.textContent = LANG === "pl" ? "EN" : "PL";
+      lb.setAttribute("aria-label", T("langAria") + ": " + (LANG === "pl" ? "English" : "Polski"));
+    }
     for (const b of document.querySelectorAll(".react[data-kind]")) b.setAttribute("aria-label", T(b.dataset.kind));
     $("status").textContent = T(statusKey);
   }
@@ -290,7 +448,10 @@
       if (!SERVER) setStatus("connected", "ok");
       render();
     } else if (m.type === "ack") onAck(m);
+    else if (m.type === "time-pong") onPong(m);
+    else if (m.type === "sing-song" || m.type === "sing-pos" || m.type === "sing-end") onSing(m);
     else if (m.type === "closed") {
+      singEnd();
       $("app").classList.add("hidden");
       $("bar").classList.add("hidden");
       $("join").classList.add("hidden");
@@ -316,6 +477,15 @@
       .catch(() => toast(T("noConn"), true));
   }
 
+  /** lean message without the guest envelope (clock sync, sing-along subscription) */
+  function sendRaw(msg) {
+    if (!SERVER) {
+      if (bc) bc.postMessage(Object.assign({ dir: "g2h", guestId }, msg));
+      return;
+    }
+    if (wsOpen) ws.send(JSON.stringify(msg));
+  }
+
   function connectWs() {
     const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws";
     try {
@@ -329,6 +499,7 @@
       setStatus("connected", "ok");
       stopPoll();
       if (name) send({ type: "join" });
+      singSubscribe();
     };
     ws.onmessage = (e) => {
       try {
@@ -370,12 +541,13 @@
     bc.onmessage = (e) => {
       const m = e.data;
       if (!m || m.dir !== "h2g") return;
-      if (m.type === "ack" && m.to !== guestId) return;
+      if (m.to !== undefined && m.to !== guestId) return;
       onMessage(m);
     };
     setStatus("waitingTv", "bad");
     bc.postMessage({ dir: "g2h", type: "hello", guestId });
     if (name) send({ type: "join" });
+    singSubscribe();
     addEventListener("pagehide", () => bc.postMessage({ dir: "g2h", type: "leave", guestId, name }));
   }
 
@@ -469,7 +641,20 @@
   function render() {
     if (!joined) return;
     const now = state && state.now;
-    $("now").classList.toggle("hidden", !now);
+    // quick sing (no party queue): the card shows the sing-along song, without skip votes
+    const solo = !now && sing.song ? sing.song : null;
+    $("now").classList.toggle("hidden", !now && !solo);
+    $("skip").classList.toggle("hidden", !now);
+    if (solo) {
+      const s = songById(solo.songId);
+      const img = $("nowArt");
+      if (s && s.cover) {
+        img.src = s.cover;
+        img.classList.remove("hidden");
+      } else img.classList.add("hidden");
+      $("nowTitle").textContent = solo.title;
+      $("nowSub").textContent = [solo.players.length ? T("onMic", { names: solo.players.map((p) => p.name).join(" & ") }) : "", solo.artist].filter(Boolean).join(" · ");
+    }
     if (now) {
       const s = songById(now.songId);
       const img = $("nowArt");
@@ -484,6 +669,8 @@
       $("skip").disabled = mine;
       $("skip").textContent = (mine ? T("voted") : T("voteSkip")) + (votes ? " · " + votes : "");
     }
+    $("singOpen").classList.toggle("hidden", !(sing.song && sing.minimized));
+    showSing();
     const qn = (state && state.queue ? state.queue.length : 0) + (state && state.pending ? state.pending.length : 0);
     $("tabQueue").textContent = T("queue") + (qn ? " (" + qn + ")" : "");
     $("tabSongs").setAttribute("aria-selected", String(tab === "songs"));
@@ -568,15 +755,248 @@
     list.replaceChildren(...items);
   }
 
+  /* ---------------- sing along (host streams lyrics + position; see the SINGALONG block above) */
+  const KS = window.KaraokeySing;
+  const clock = KS.createClockSync(8);
+  const smooth = KS.createSmoother();
+  const sing = { song: null, hb: null, minimized: false, raf: 0, lanes: [], wake: null, lastKey: "" };
+  let syncTimer = 0;
+  let syncLeft = 0;
+
+  function ping() {
+    sendRaw({ type: "time-ping", t0: performance.now() });
+  }
+  function onPong(m) {
+    if (typeof m.t0 === "number" && typeof m.ts === "number") clock.add(m.t0, m.ts, performance.now());
+  }
+  /** burst of pings (best round trip wins), then one every 10 s while a song is on */
+  function syncBurst() {
+    syncLeft = 6;
+    clearTimeout(syncTimer);
+    const tick = () => {
+      if (syncLeft > 0) syncLeft--;
+      ping();
+      syncTimer = setTimeout(tick, syncLeft > 0 ? 120 : 10000);
+    };
+    tick();
+  }
+  function singSubscribe() {
+    clock.reset();
+    sendRaw({ type: "sing-sub" });
+    syncBurst();
+  }
+
+  function onSing(m) {
+    if (m.type === "sing-end") return singEnd();
+    if (m.type === "sing-song") {
+      if (!Array.isArray(m.tracks)) return;
+      const fresh = m.key !== sing.lastKey;
+      sing.song = m;
+      sing.hb = null;
+      sing.lastKey = m.key;
+      if (fresh) sing.minimized = false;
+      smooth.reset();
+      buildSing();
+      render();
+      return;
+    }
+    if (!sing.song || m.key !== sing.song.key) return;
+    sing.hb = m;
+    renderWho();
+  }
+  function singEnd() {
+    sing.song = null;
+    sing.hb = null;
+    showSing();
+    render();
+  }
+
+  function laneOfTrack(ti) {
+    const ps = sing.song.players.filter((p) => p.track === ti);
+    return { names: ps.map((p) => p.name), color: (ps[0] && ps[0].color) || "" };
+  }
+  function buildSing() {
+    const s = sing.song;
+    const st = state && state.songs ? state.songs.find((x) => x.id === s.songId) : null;
+    const img = $("singArt");
+    if (st && st.cover) {
+      img.src = st.cover;
+      img.classList.remove("hidden");
+    } else img.classList.add("hidden");
+    $("singTitle").textContent = s.title || "";
+    $("singArtist").textContent = s.artist || "";
+    const box = $("singLyrics");
+    const tracks = s.tracks.slice(0, 2);
+    box.classList.toggle("two", tracks.length > 1);
+    sing.lanes = tracks.map((lines, ti) => {
+      const who = laneOfTrack(ti);
+      const cur = h("div", { class: "cur", "data-testid": "sing-line", "data-line": "-1" });
+      const nxt = h("div", { class: "nxt", "data-testid": "sing-next" });
+      const el = h("div", { class: "lane", "data-lane": String(ti) }, tracks.length > 1 && who.names.length ? h("div", { class: "lane-who" }, who.names.join(" & ")) : null, cur, nxt);
+      if (who.color) el.style.setProperty("--hl", who.color);
+      return { lines, el, cur, nxt, line: -2, spans: [], ps: [], on: -2 };
+    });
+    box.replaceChildren(...sing.lanes.map((l) => l.el));
+    renderWho();
+  }
+  const fmtScore = (n) => Math.round(n || 0).toLocaleString(LANG === "pl" ? "pl-PL" : "en-US");
+  function renderWho() {
+    const s = sing.song;
+    if (!s) return;
+    const scores = (sing.hb && sing.hb.scores) || [];
+    $("singWho").replaceChildren(
+      ...s.players.map((p, i) => {
+        const li = h("li", { "aria-label": T("scoreAria", { name: p.name, score: fmtScore(scores[i]) }) }, h("span", { class: "nm" }, p.name), h("span", { class: "sc" }, fmtScore(scores[i])));
+        if (p.color) li.style.setProperty("--c", p.color);
+        return li;
+      }),
+    );
+  }
+
+  function buildLine(lane, i) {
+    lane.line = i;
+    lane.on = -2;
+    lane.cur.dataset.line = String(i);
+    const line = lane.lines[i];
+    lane.spans = [];
+    lane.ps = [];
+    if (line) {
+      for (const sy of line[2]) {
+        const sp = h("span", { class: "syl" + (sy[3] === 1 ? " gold" : sy[3] === 2 ? " free" : "") }, sy[2]);
+        lane.spans.push(sp);
+        lane.ps.push(-1);
+      }
+    }
+    lane.cur.replaceChildren(...lane.spans);
+    const nx = lane.lines[i + 1];
+    lane.nxt.textContent = nx ? nx[2].map((sy) => sy[2]).join("") : "";
+  }
+
+  /** where the song is now (seconds), from the synced clock + last heartbeat */
+  function songNow() {
+    const hb = sing.hb;
+    if (!hb) return NaN;
+    const local = performance.now();
+    return smooth.step(KS.songPos(hb, clock.toServer(local)), local, hb.playing, hb.rate);
+  }
+
+  function frame() {
+    sing.raf = requestAnimationFrame(frame);
+    const s = sing.song;
+    if (!s) return;
+    const hb = sing.hb;
+    const t = songNow();
+    const tt = isFinite(t) ? t : -1e9;
+    let firstStart = Infinity;
+    for (const lane of sing.lanes) {
+      const li = KS.lineAt(lane.lines, tt);
+      if (li !== lane.line) buildLine(lane, li);
+      const line = lane.lines[li];
+      if (line && line[2].length) firstStart = Math.min(firstStart, line[2][0][0]);
+      if (!line) continue;
+      const on = KS.sylAt(line, tt);
+      for (let k = 0; k < lane.spans.length; k++) {
+        const p = KS.sylProgress(line[2][k], tt);
+        if (Math.abs(p - lane.ps[k]) > 0.004 || (p === 1 && lane.ps[k] !== 1)) {
+          lane.ps[k] = p;
+          lane.spans[k].style.setProperty("--p", (p * 100).toFixed(1) + "%");
+        }
+      }
+      if (on !== lane.on) {
+        if (lane.on >= 0 && lane.spans[lane.on]) lane.spans[lane.on].removeAttribute("aria-current");
+        if (on >= 0 && lane.spans[on]) lane.spans[on].setAttribute("aria-current", "true");
+        lane.on = on;
+      }
+    }
+    // status: paused / get ready (long gap before the next line) / song over
+    let st = "";
+    if (hb && (hb.phase === "outro" || hb.phase === "done")) st = T("songOver");
+    else if (hb && hb.phase === "paused") st = T("paused");
+    else if (!hb) st = T("getReady");
+    else if (firstStart - tt > 2.5 && firstStart < Infinity) st = T("startsIn", { n: Math.ceil(firstStart - tt) });
+    if (st !== sing.status) {
+      sing.status = st;
+      $("singStatus").textContent = st;
+    }
+    // song progress bar: up to the end of the last line
+    let end = 0;
+    for (const lane of sing.lanes) if (lane.lines.length) end = Math.max(end, lane.lines[lane.lines.length - 1][1]);
+    const pr = end > 0 && isFinite(t) ? Math.max(0, Math.min(1, t / end)) : 0;
+    if (Math.abs(pr - (sing.pr || 0)) > 0.001) {
+      sing.pr = pr;
+      $("singProg").style.transform = "scaleX(" + pr.toFixed(4) + ")";
+    }
+    sing.t = t;
+  }
+
+  async function wakeOn() {
+    try {
+      if (!sing.wake && navigator.wakeLock && document.visibilityState === "visible") {
+        sing.wake = await navigator.wakeLock.request("screen");
+        sing.wake.addEventListener("release", () => (sing.wake = null));
+      }
+    } catch (e) {
+      sing.wake = null;
+    }
+  }
+  function wakeOff() {
+    const w = sing.wake;
+    sing.wake = null;
+    if (w) w.release().catch(() => {});
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && sing.raf) wakeOn();
+  });
+
+  /** show the sing-along view when a song is on, the guest joined and did not minimise it */
+  function showSing() {
+    const on = !!(joined && sing.song && !sing.minimized);
+    $("sing").classList.toggle("hidden", !on);
+    $("app").classList.toggle("hidden", on || !joined);
+    if (on && !sing.raf) {
+      sing.raf = requestAnimationFrame(frame);
+      wakeOn();
+    } else if (!on && sing.raf) {
+      cancelAnimationFrame(sing.raf);
+      sing.raf = 0;
+      wakeOff();
+    }
+  }
+  $("singMin").addEventListener("click", () => {
+    sing.minimized = true;
+    render();
+  });
+  $("singOpen").addEventListener("click", () => {
+    sing.minimized = false;
+    render();
+  });
+  // diagnostics (e2e): what the phone shows right now
+  window.__karaokeySing = () => ({
+    key: sing.song ? sing.song.key : null,
+    t: sing.t,
+    /** unsmoothed position right now (synced clock + last heartbeat) */
+    now: sing.hb ? KS.songPos(sing.hb, clock.toServer(performance.now())) : null,
+    synced: clock.synced(),
+    rtt: clock.rtt(),
+    playing: !!(sing.hb && sing.hb.playing),
+    phase: sing.hb ? sing.hb.phase : null,
+    lanes: sing.lanes.map((l) => ({ line: l.line, syl: l.on, text: l.on >= 0 && l.lines[l.line] ? l.lines[l.line][2][l.on][2] : null })),
+    lines: sing.song ? sing.song.tracks : [],
+  });
+
   /* ---------------- go */
-  $("lang").addEventListener("click", () => {
+  const toggleLang = () => {
     LANG = LANG === "pl" ? "en" : "pl";
     try {
       localStorage.setItem("karaokey.phoneLang", LANG);
     } catch (e) {}
     applyStatic();
     render();
-  });
+    renderWho();
+    sing.status = null;
+  };
+  $("lang").addEventListener("click", toggleLang);
+  $("singLang").addEventListener("click", toggleLang);
   applyStatic();
   connect();
   if (name) {

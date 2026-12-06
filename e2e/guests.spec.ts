@@ -58,6 +58,8 @@ test.describe("guests", () => {
     await main.getByRole("button", { name: "Start the show" }).click();
     await page.getByRole("button", { name: "Let's sing" }).click();
     await waitPhase(page, "playing", 20_000);
+    // the phone opens the sing-along lyrics (e2e/singalong.spec.ts); back to the party view
+    await phone.getByRole("region", { name: "Sing along" }).getByRole("button", { name: "Songs & queue" }).click();
     await expect(phone.getByLabel("Now singing")).toContainText(SHORT_SONG);
     await phone.getByRole("button", { name: "On fire" }).click();
     const layer = page.getByTestId("guest-reactions");

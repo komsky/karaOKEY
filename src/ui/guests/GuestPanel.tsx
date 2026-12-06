@@ -132,6 +132,7 @@ export function GuestPanel() {
             </ul>
           )}
           <Toggle label={t("gp.approve")} hint={g.approvals ? t("gp.approveOn") : t("gp.approveOff")} checked={g.approvals} onChange={g.setApprovals} />
+          <Toggle label={t("gp.lyrics")} hint={g.lyricsOnPhones ? t("gp.lyricsOn") : t("gp.lyricsOff")} checked={g.lyricsOnPhones} onChange={g.setLyricsOnPhones} />
           <Button variant="ghost" size="sm" onClick={() => g.stop()}>
             {t("gp.stop")}
           </Button>

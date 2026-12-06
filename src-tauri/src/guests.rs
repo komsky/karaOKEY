@@ -9,9 +9,14 @@
 //! secure context) serves `public/mic.html` at `/mic` and the same `/ws` over WSS. The phone detects
 //! pitch itself and streams `mic-frames` batches; the server relays them (and clock-sync pongs) to the
 //! host as `phone-mic` events, and `guest_mic_send` relays host messages (pings) back to one phone.
+//!
+//! "Sing along on phones": the host streams the song being sung (`guest_server_sing`): `sing-song` (title,
+//! lines with syllable timing; sent once per song), `sing-pos` (song position ~2/s, stamped here with the
+//! server clock `ts`) and `sing-end`. Phones opt in with `{type:"sing-sub"}` (they get the current song +
+//! position right away) and sync their clock with `{type:"time-ping", t0}` -> `{type:"time-pong", t0, ts}`.
 //! See COMMANDS.md ("Guest server").
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
@@ -54,6 +59,14 @@ struct Published {
     song_ids: Vec<String>,
 }
 
+/// The song phones sing along to (pre-serialised frames, replayed to new subscribers).
+#[derive(Default)]
+struct Sing {
+    song: Option<String>,
+    pos: Option<String>,
+    key: Option<String>,
+}
+
 struct Guest {
     name: String,
     last_reaction: Option<Instant>,
@@ -67,6 +80,11 @@ struct Shared {
     phones: Mutex<HashMap<String, (u64, mpsc::Sender<String>)>>,
     /// the HTTPS port (`/mic` redirects there), when TLS is on
     https_port: Option<u16>,
+    /// sing-along: current song + last position, and the sockets that asked for them (`sing-sub`)
+    sing: RwLock<Sing>,
+    sing_subs: Mutex<HashSet<u64>>,
+    /// zero of the server clock (`ts` in `sing-pos` / `time-pong`, milliseconds)
+    epoch: Instant,
     stop: AtomicBool,
     next_id: AtomicU64,
     emit: Emit,
@@ -128,6 +146,9 @@ impl GuestServer {
             guests: Mutex::new(HashMap::new()),
             phones: Mutex::new(HashMap::new()),
             https_port,
+            sing: RwLock::new(Sing::default()),
+            sing_subs: Mutex::new(HashSet::new()),
+            epoch: Instant::now(),
             stop: AtomicBool::new(false),
             next_id: AtomicU64::new(1),
             emit,
@@ -172,6 +193,11 @@ impl GuestServer {
     /// Replace the snapshot phones see and push it to every connected phone.
     pub fn publish(&self, state: Value) {
         self.shared.publish(state);
+    }
+
+    /// Sing along: relay a host message (`sing-song` | `sing-pos` | `sing-end`) to subscribed phones.
+    pub fn sing(&self, msg: Value) -> Result<(), String> {
+        self.shared.sing(msg)
     }
 
     pub fn stop(mut self) {
@@ -318,6 +344,76 @@ impl Shared {
 
     fn emit(&self, name: &str, payload: Value) {
         (self.emit)(name, payload);
+    }
+
+    /// Server clock in milliseconds (monotonic, since the server started).
+    fn now_ms(&self) -> f64 {
+        (self.epoch.elapsed().as_secs_f64() * 1_000_000.0).round() / 1000.0
+    }
+
+    /// Host -> phones sing-along message. `sing-song` replaces the song (and forgets the position),
+    /// `sing-pos` is stamped with the server clock (`ts`), `sing-end` clears both.
+    fn sing(&self, mut msg: Value) -> Result<(), String> {
+        let kind = msg.get("type").and_then(Value::as_str).unwrap_or("").to_string();
+        let key = msg.get("key").and_then(Value::as_str).map(str::to_string);
+        let frame = {
+            let Ok(mut s) = self.sing.write() else { return Err("lock".into()) };
+            match kind.as_str() {
+                "sing-song" => {
+                    let key = key.ok_or("sing-song needs a key")?;
+                    if !msg.get("lines").is_some_and(Value::is_array) && !msg.get("tracks").is_some_and(Value::is_array) {
+                        return Err("sing-song needs tracks".into());
+                    }
+                    let f = msg.to_string();
+                    *s = Sing { song: Some(f.clone()), pos: None, key: Some(key) };
+                    f
+                }
+                "sing-pos" => {
+                    if key.is_none() || key != s.key {
+                        return Ok(()); // a position for a song phones do not have: drop it
+                    }
+                    let pos = msg.get("pos").and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or("sing-pos needs pos")?;
+                    msg["pos"] = json!(pos);
+                    msg["ts"] = json!(self.now_ms());
+                    let f = msg.to_string();
+                    s.pos = Some(f.clone());
+                    f
+                }
+                "sing-end" => {
+                    *s = Sing::default();
+                    json!({ "type": "sing-end", "key": key }).to_string()
+                }
+                _ => return Err("unknown sing message".into()),
+            }
+        };
+        self.broadcast_sing(&frame);
+        Ok(())
+    }
+
+    fn broadcast_sing(&self, frame: &str) {
+        let subs: HashSet<u64> = self.sing_subs.lock().map(|s| s.clone()).unwrap_or_default();
+        if subs.is_empty() {
+            return;
+        }
+        if let Ok(c) = self.clients.lock() {
+            for (id, (_, tx)) in c.iter() {
+                if subs.contains(id) {
+                    let _ = tx.send(frame.to_string());
+                }
+            }
+        }
+    }
+
+    /// A phone subscribed to the sing-along: the current song and position, if any.
+    fn sing_subscribe(&self, conn: u64) -> Vec<String> {
+        if let Ok(mut s) = self.sing_subs.lock() {
+            s.insert(conn);
+        }
+        let Ok(s) = self.sing.read() else { return Vec::new() };
+        match &s.song {
+            Some(song) => std::iter::once(song.clone()).chain(s.pos.clone()).collect(),
+            None => vec![json!({ "type": "sing-end" }).to_string()],
+        }
     }
 
     fn mic_send(&self, phone_id: &str, msg: &Value) -> bool {
@@ -722,6 +818,25 @@ fn ws_session<S: NetStream>(mut stream: &mut S, req: &Req, shared: Arc<Shared>) 
             Ok(Message::Text(t)) => {
                 let msg: Value = serde_json::from_str(t.as_str()).unwrap_or(Value::Null);
                 let kind = msg.get("type").and_then(Value::as_str).unwrap_or("").to_string();
+                if kind == "time-ping" {
+                    // clock sync for the sing-along: answer at once with the server clock
+                    let t0 = msg.get("t0").and_then(Value::as_f64).filter(|v| v.is_finite());
+                    if let Some(t0) = t0 {
+                        let pong = json!({ "type": "time-pong", "t0": t0, "ts": shared.now_ms() });
+                        if ws.send(Message::text(pong.to_string())).is_err() {
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                if kind == "sing-sub" {
+                    for f in shared.sing_subscribe(conn) {
+                        if ws.send(Message::text(f)).is_err() {
+                            break 'outer;
+                        }
+                    }
+                    continue;
+                }
                 if kind.starts_with("mic-") {
                     let was_phone = phone.is_some();
                     let reply = shared.mic_message(conn, &tx, &mut phone, &kind, &msg);
@@ -782,6 +897,9 @@ fn ws_session<S: NetStream>(mut stream: &mut S, req: &Req, shared: Arc<Shared>) 
         }
     }
     shared.mic_closed(conn, phone);
+    if let Ok(mut s) = shared.sing_subs.lock() {
+        s.remove(&conn);
+    }
     let remaining = shared.clients.lock().map(|mut c| {
         c.remove(&conn);
         guest.as_ref().map(|g| c.values().filter(|(x, _)| x.as_ref() == Some(g)).count()).unwrap_or(1)
@@ -861,6 +979,20 @@ pub fn guest_server_publish(state: tauri::State<GuestState>, value: Value) -> Re
         srv.publish(v);
     }
     Ok(())
+}
+
+/// Sing along on phones: `{type: "sing-song", key, songId, title, artist, tracks, players}` (once per
+/// song), `{type: "sing-pos", key, pos, playing, rate, scores}` (~2/s; the server adds `ts`) or
+/// `{type: "sing-end"}`. No-op when the server is not running.
+#[tauri::command]
+pub fn guest_server_sing(state: tauri::State<GuestState>, msg: Value) -> Result<(), String> {
+    if !msg.is_object() {
+        return Err("msg must be a JSON object".into());
+    }
+    match state.0.lock().map_err(|e| e.to_string())?.as_ref() {
+        Some(srv) => srv.sing(msg),
+        None => Ok(()),
+    }
 }
 
 /// Relay one JSON message (`{type: "mic-ping", id, t0}` / `{type: "mic-status", ...}`) to a phone mic.
@@ -1045,6 +1177,87 @@ mod tests {
         ws.close(None).unwrap();
         let _ = ws.flush();
         assert_eq!(next_event(&rx, "guest-leave")["name"], "Ada");
+        srv.stop();
+    }
+
+    #[test]
+    fn websocket_sing_along_messages() {
+        let (srv, _rx) = server();
+        let port = srv.port();
+        srv.publish(sample_state(""));
+        type Ws = WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>;
+        let read_json = |ws: &mut Ws| -> Value {
+            loop {
+                match ws.read().expect("ws read") {
+                    Message::Text(t) => return serde_json::from_str(t.as_str()).unwrap(),
+                    _ => continue,
+                }
+            }
+        };
+        let connect = || -> Ws {
+            let (mut ws, _) = tungstenite::connect(format!("ws://127.0.0.1:{port}/ws")).expect("ws connect");
+            assert_eq!(read_json(&mut ws)["type"], "state");
+            ws
+        };
+        let mut a = connect();
+        let mut other = connect(); // never subscribes: gets no sing-along traffic
+
+        // clock sync: the pong carries the phone's t0 and the server clock
+        a.send(Message::text(json!({ "type": "time-ping", "t0": 1234.5 }).to_string())).unwrap();
+        let pong = read_json(&mut a);
+        assert_eq!(pong["type"], "time-pong");
+        assert_eq!(pong["t0"], 1234.5);
+        let ts0 = pong["ts"].as_f64().unwrap();
+        assert!(ts0 >= 0.0);
+
+        // nothing playing: subscribing says so
+        a.send(Message::text(json!({ "type": "sing-sub" }).to_string())).unwrap();
+        assert_eq!(read_json(&mut a)["type"], "sing-end");
+
+        // bad host messages are rejected
+        assert!(srv.sing(json!({ "type": "sing-song", "key": "k1" })).is_err());
+        assert!(srv.sing(json!({ "type": "nope" })).is_err());
+        // a position before its song is dropped silently
+        assert!(srv.sing(json!({ "type": "sing-pos", "key": "k1", "pos": 1.0, "playing": true })).is_ok());
+
+        let song = json!({
+            "type": "sing-song", "key": "k1", "songId": "Ada - Song", "title": "Song", "artist": "Ada",
+            "tracks": [[[1.0, 2.0, [[1.0, 0.5, "Hel", 0], [1.5, 0.5, "lo ", 0]]]]],
+            "players": [{ "name": "Ada", "color": "#f00", "track": 0 }]
+        });
+        srv.sing(song.clone()).unwrap();
+        let got = read_json(&mut a);
+        assert_eq!(got, song, "the song (lines) is relayed as-is, once");
+        std::thread::sleep(Duration::from_millis(20));
+        srv.sing(json!({ "type": "sing-pos", "key": "k1", "pos": 1.25, "playing": true, "rate": 1, "scores": [120] })).unwrap();
+        let pos = read_json(&mut a);
+        assert_eq!(pos["type"], "sing-pos");
+        assert_eq!(pos["pos"], 1.25);
+        assert_eq!(pos["scores"][0], 120);
+        let ts = pos["ts"].as_f64().expect("server stamps ts");
+        assert!(ts >= ts0 + 15.0, "ts {ts} after ts0 {ts0}");
+        assert!(pos.get("tracks").is_none(), "positions never repeat the lines");
+        // stale position (other song key) is dropped
+        srv.sing(json!({ "type": "sing-pos", "key": "old", "pos": 9.0, "playing": true })).unwrap();
+
+        // a phone that (re)connects and subscribes gets the song + the last position at once
+        let mut b = connect();
+        b.send(Message::text(json!({ "type": "sing-sub" }).to_string())).unwrap();
+        assert_eq!(read_json(&mut b)["key"], "k1");
+        let pb = read_json(&mut b);
+        assert_eq!((pb["type"].as_str(), pb["pos"].as_f64(), pb["ts"].as_f64()), (Some("sing-pos"), Some(1.25), Some(ts)));
+
+        // pause, then end: both subscribers hear it
+        srv.sing(json!({ "type": "sing-pos", "key": "k1", "pos": 2.0, "playing": false })).unwrap();
+        assert_eq!(read_json(&mut a)["playing"], false);
+        assert_eq!(read_json(&mut b)["playing"], false);
+        srv.sing(json!({ "type": "sing-end", "key": "k1" })).unwrap();
+        assert_eq!(read_json(&mut a)["type"], "sing-end");
+        assert_eq!(read_json(&mut b)["type"], "sing-end");
+
+        // the non-subscriber only ever saw state frames
+        srv.publish(sample_state(""));
+        assert_eq!(read_json(&mut other)["type"], "state");
         srv.stop();
     }
 

@@ -166,7 +166,30 @@ export interface GuestServerApi {
   publish(state: GuestPublicState): Promise<void>;
   /** subscribe to phone events; returns unsubscribe */
   onEvent(handler: (e: GuestEvent) => void): () => void;
+  /** Optional: sing along on phones (desktop `guest_server_sing`; web: BroadcastChannel). Subscribed phones only. */
+  sing?(msg: SingAlongMessage): Promise<void>;
 }
+
+/** One lyric line for phones: `[start, end, syllables]`, syllable = `[start, duration, text, kind]` (seconds; kind 0 normal, 1 golden, 2 freestyle/rap). */
+export type SingLine = [number, number, [number, number, string, number][]];
+
+/**
+ * Host -> phones "sing along" stream (see src/ui/guests/singalong.ts). `sing-song` goes once per song (the
+ * lines), `sing-pos` ~2/s and on every pause / seek / rate change; the server stamps it with its clock (`ts`, ms).
+ */
+export type SingAlongMessage =
+  | {
+      type: "sing-song";
+      key: string;
+      songId: string;
+      title: string;
+      artist: string;
+      /** lines per chart track used (solo: one track) */
+      tracks: SingLine[][];
+      players: { name: string; color: string; track: number }[];
+    }
+  | { type: "sing-pos"; key: string; pos: number; playing: boolean; rate: number; phase: string; scores: number[]; ts?: number }
+  | { type: "sing-end"; key?: string };
 
 /* ------------------------------------------------------------------ performance recordings */
 

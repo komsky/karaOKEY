@@ -8,6 +8,8 @@
  *   `GuestReactions` (./GuestReactions.tsx) renders them as floating icons over the sing screen.
  * - Phone mics (src/audio/remote-mic.ts): installed into the audio engine at startup; a phone that joins as a
  *   singer takes the party slot it picked (or becomes a new singer) with mic `phone:<id>`. `useGuests().phones`.
+ * - Sing along (./singalong.ts): while the server runs and "Lyrics on phones" is on, every live sing screen
+ *   (party or quick sing) streams its lyrics + position to phones.
  */
 import { create } from "zustand";
 import { platform } from "../../platform";
@@ -20,6 +22,8 @@ import { toast } from "../../state/toasts";
 import { getAudioEngine } from "../../audio";
 import { installPhoneMics, isPhoneMic, phoneMicId, type PhoneInfo, type PhoneMics } from "../../audio/remote-mic";
 import { t } from "../../i18n";
+import { observeStage } from "../../stage/observer";
+import { createSingCaster } from "./singalong";
 
 export interface GuestInfo {
   guestId: string;
@@ -53,6 +57,8 @@ interface GuestsState {
   guests: Record<string, GuestInfo>;
   /** host approves each request (else requests go straight into the queue) */
   approvals: boolean;
+  /** sing along: stream the lyrics of the song being sung to phones */
+  lyricsOnPhones: boolean;
   pending: PendingRequest[];
   reactions: GuestReaction[];
   /** skip votes for the song being sung now */
@@ -64,16 +70,26 @@ interface GuestsState {
   stop(): Promise<void>;
   setUrl(url: string): void;
   setApprovals(on: boolean): void;
+  setLyricsOnPhones(on: boolean): void;
   approve(requestId: string): void;
   decline(requestId: string): void;
 }
 
 const APPROVALS_KEY = "karaokey:guestApprovals";
+const LYRICS_KEY = "karaokey:guestLyrics";
 const REACTION_TTL_MS = 4200;
 const MAX_REACTIONS = 40;
 
 let rseq = 1;
 let unbridge: (() => void) | null = null;
+
+function loadLyrics(): boolean {
+  try {
+    return localStorage.getItem(LYRICS_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
 
 function loadApprovals(): boolean {
   try {
@@ -88,6 +104,7 @@ export const useGuests = create<GuestsState>((set, get) => ({
   starting: false,
   guests: {},
   approvals: loadApprovals(),
+  lyricsOnPhones: loadLyrics(),
   pending: [],
   reactions: [],
   skip: { voters: [] },
@@ -122,6 +139,14 @@ export const useGuests = create<GuestsState>((set, get) => ({
       /* ignore */
     }
     set({ approvals: on });
+  },
+  setLyricsOnPhones(on) {
+    try {
+      localStorage.setItem(LYRICS_KEY, String(on));
+    } catch {
+      /* ignore */
+    }
+    set({ lyricsOnPhones: on });
   },
   approve(requestId) {
     const r = get().pending.find((p) => p.requestId === requestId);
@@ -279,6 +304,9 @@ function bridge() {
   const schedule = () => {
     if (!timer) timer = setTimeout(publish, 120);
   };
+  // sing along on phones: the live sing screen -> sing-song / sing-pos / sing-end
+  const caster = createSingCaster({ send: (m) => void api.sing?.(m).catch(console.error), enabled: useGuests.getState().lyricsOnPhones });
+  const offStage = api.sing ? observeStage(caster) : () => {};
   const offEvents = api.onEvent((e) => {
     handleGuestEvent(e);
     // a new phone needs the snapshot even if nothing changed
@@ -289,11 +317,14 @@ function bridge() {
     useParty.subscribe(schedule),
     useLibraryStore.subscribe(schedule),
     useGuests.subscribe((s, prev) => {
+      if (s.lyricsOnPhones !== prev.lyricsOnPhones) caster.setEnabled(s.lyricsOnPhones);
       if (s.pending !== prev.pending || s.approvals !== prev.approvals || s.skip !== prev.skip || s.guests !== prev.guests) schedule();
     }),
   ];
   publish();
   unbridge = () => {
+    caster.setEnabled(false);
+    offStage();
     offEvents();
     unsubs.forEach((u) => u());
     if (timer) clearTimeout(timer);

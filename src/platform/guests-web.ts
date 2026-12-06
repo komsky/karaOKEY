@@ -7,6 +7,8 @@
  * - phone -> host `{ dir: "g2h", type: "hello"|"join"|"request"|"reaction"|"skip"|"leave", guestId, name?, songId?, kind?, rid? }`
  * - host -> phones `{ dir: "h2g", type: "state", state }`, `{ dir: "h2g", type: "ack", to, for, ok, error?, requestId?, rid? }`,
  *   `{ dir: "h2g", type: "closed" }`
+ * - sing along: phone `{ type: "sing-sub" }` -> current `sing-song` + `sing-pos` (to that phone); host `sing-*` messages
+ *   are broadcast (positions stamped `ts` = this tab's clock); phone `{ type: "time-ping", t0 }` -> `{ type: "time-pong", to, t0, ts }`.
  */
 import {
   GUEST_REACTIONS,
@@ -17,6 +19,7 @@ import {
   type PhoneMicEvent,
   type PhoneMicFrame,
   type PhoneMicHub,
+  type SingAlongMessage,
 } from "./types";
 
 export const GUEST_CHANNEL = "karaokey-guests";
@@ -43,7 +46,11 @@ interface Msg {
   songId?: unknown;
   kind?: unknown;
   rid?: unknown;
+  t0?: unknown;
 }
+
+/** the mock server's clock (ms): `ts` of `sing-pos` / `time-pong` */
+const serverNow = () => Math.round(performance.now() * 1000) / 1000;
 
 export function createWebGuests(): GuestServerApi {
   let ch: BroadcastChannel | null = null;
@@ -51,6 +58,8 @@ export function createWebGuests(): GuestServerApi {
   const guests = new Map<string, { name: string; last?: number }>();
   const handlers = new Set<(e: GuestEvent) => void>();
   let seq = 1;
+  let singSong: SingAlongMessage | null = null;
+  let singPos: SingAlongMessage | null = null;
 
   const emit = (e: GuestEvent) => handlers.forEach((h) => h(e));
   const send = (m: object) => ch?.postMessage({ dir: "h2g", ...m });
@@ -60,6 +69,16 @@ export function createWebGuests(): GuestServerApi {
     const m = ev.data;
     if (!m || m.dir !== "g2h" || typeof m.type !== "string") return;
     const reply = (r: object) => send({ type: "ack", to: m.guestId, for: m.type, rid: m.rid, ...r });
+    if (m.type === "time-ping") {
+      if (typeof m.t0 === "number" && Number.isFinite(m.t0)) send({ type: "time-pong", to: m.guestId, t0: m.t0, ts: serverNow() });
+      return;
+    }
+    if (m.type === "sing-sub") {
+      if (!singSong) return send({ type: "sing-end", to: m.guestId });
+      send({ ...singSong, to: m.guestId });
+      if (singPos) send({ ...singPos, to: m.guestId });
+      return;
+    }
     if (m.type === "hello") {
       if (state) send({ type: "state", state: withGuests(state) });
       return;
@@ -129,6 +148,7 @@ export function createWebGuests(): GuestServerApi {
       ch?.close();
       ch = null;
       guests.clear();
+      singSong = singPos = null;
     },
     async publish(s) {
       state = s;
@@ -137,6 +157,19 @@ export function createWebGuests(): GuestServerApi {
     onEvent(h) {
       handlers.add(h);
       return () => handlers.delete(h);
+    },
+    async sing(msg) {
+      if (msg.type === "sing-song") {
+        singSong = msg;
+        singPos = null;
+      } else if (msg.type === "sing-pos") {
+        if (!singSong || singSong.type !== "sing-song" || msg.key !== singSong.key || !Number.isFinite(msg.pos)) return;
+        msg = singPos = { ...msg, ts: serverNow() };
+      } else {
+        singSong = singPos = null;
+        msg = { type: "sing-end", key: msg.key };
+      }
+      send(msg);
     },
   };
 }

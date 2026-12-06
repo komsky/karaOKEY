@@ -9,6 +9,7 @@ export const tauriGuests: GuestServerApi = {
   start: (port) => invoke<GuestServerInfo>("guest_server_start", port ? { port } : {}),
   stop: () => invoke<void>("guest_server_stop"),
   publish: (state) => invoke<void>("guest_server_publish", { value: state }),
+  sing: (msg) => invoke<void>("guest_server_sing", { msg }),
   onEvent(handler) {
     const uns: (() => void)[] = [];
     let cancelled = false;

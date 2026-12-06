@@ -84,6 +84,7 @@ pub fn run() {
             guests::guest_server_status,
             guests::guest_server_publish,
             guests::guest_mic_send,
+            guests::guest_server_sing,
             updates::check_update,
             updates::download_update,
             updates::run_installer,

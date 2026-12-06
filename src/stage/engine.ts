@@ -16,6 +16,7 @@ import { VideoBackground, videoGap } from "./videoBg";
 import { clearPerformance, setLastPerformance, voiceBuffer, voiceOf, type Performance } from "./replay";
 import { t as tx, fmtNumber, type MsgKey } from "../i18n";
 import { StageAudioAssist } from "./audioAssist";
+import { hasStageObservers, stageEnded, stageStarted, stageUpdate } from "./observer";
 import { getAudioPrefs, fxActive, fxConfigOf } from "../audio";
 
 /** Replay mode: re-render a recorded performance (no mics, no scores saved). */
@@ -279,6 +280,8 @@ export class StageEngine {
   /** party blind rounds: hide note bars (see SingScreenProps.hideNotes) */
   hideNotes: boolean | NoteWindow[] = false;
   private lastProgressWall = 0;
+  /** session id for app-wide stage observers (./observer.ts); 0 = not reported (replays) */
+  private obsSession = 0;
   // theme + beat-reactive background
   private theme: Theme;
   private themeBg: ThemeBackground;
@@ -307,6 +310,8 @@ export class StageEngine {
   ) {
     root.classList.add("kst-root");
     this.replay = opts.replay ?? null;
+    // app-wide observers (sing along on phones); replays are not live
+    if (!this.replay) this.obsSession = stageStarted(entry, setups);
     if (this.replay) root.classList.add("kst-replay");
     // a new live song replaces the previous in-memory recording
     else clearPerformance();
@@ -690,6 +695,7 @@ export class StageEngine {
     for (const r of this.prts) if (r.rec) r.rec.active = p === "playing" && !this.practiceUsed;
     this.root.dataset.phase = p;
     this.cb.onPhase(p);
+    if (this.obsSession && hasStageObservers()) stageUpdate(this.obsSession, { time: this.songTime(), phase: p, rate: this.appliedRate });
   }
 
   private beginCountdown() {
@@ -970,9 +976,12 @@ export class StageEngine {
   }
 
   private emitProgress(now: number) {
-    if (!this.cb.onProgress) return;
+    const obs = this.obsSession && hasStageObservers();
+    if (!this.cb.onProgress && !obs) return;
     this.lastProgressWall = performance.now();
-    this.cb.onProgress({ time: now, results: this.prts.map((p) => ({ ...p.scorer.state, lines: p.scorer.state.lines.slice() })) });
+    const results = this.prts.map((p) => ({ ...p.scorer.state, lines: p.scorer.state.lines.slice() }));
+    this.cb.onProgress?.({ time: now, results });
+    if (obs) stageUpdate(this.obsSession, { time: now, phase: this.phase, rate: this.appliedRate, results });
   }
 
   private finish() {
@@ -1131,6 +1140,8 @@ export class StageEngine {
 
   dispose() {
     this.disposed = true;
+    stageEnded(this.obsSession);
+    this.obsSession = 0;
     cancelAnimationFrame(this.raf);
     clearTimeout(this.outroTimer);
     this.ro.disconnect();
