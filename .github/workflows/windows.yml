@@ -136,6 +136,21 @@ jobs:
       - name: Unit tests (vitest)
         run: pnpm test
 
+      - name: Install Chromium for e2e
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: End-to-end tests (Playwright, web build + demo mic)
+        run: pnpm e2e
+
+      - name: Upload e2e screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts
+          path: e2e/artifacts
+          if-no-files-found: ignore
+          retention-days: 7
+
       - uses: astral-sh/setup-uv@v6
 
       - name: Analyzer tests (pytest)
