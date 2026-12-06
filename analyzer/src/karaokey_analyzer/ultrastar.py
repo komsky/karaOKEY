@@ -30,11 +30,16 @@ def _clean(s: str) -> str:
     return re.sub(r"[\r\n]+", " ", s or "").strip()
 
 
-def write_song_txt(header: ChartHeader, notes, bpm: float = BPM) -> tuple[str, float]:
-    """notes: NoteOut list (start/end/midi/text/line/kind/word_end). Returns (text, gap_ms)."""
+def write_song_txt(header: ChartHeader, notes, bpm: float = BPM, tracks: Optional[list[tuple[int, ...]]] = None,
+                   track_names: Optional[list[str]] = None) -> tuple[str, float]:
+    """notes: NoteOut list (start/end/midi/text/line/kind/word_end). Returns (text, gap_ms).
+
+    `tracks` (one tuple per lyric line, e.g. from `Lyrics.line_tracks()`) makes a duet when any line goes to
+    track 1: P1/P2 blocks with `#P1`/`#P2` singer names; lines sung by both appear in both blocks."""
     beat_sec = 60.0 / (bpm * 4)
     gap_ms = round(notes[0].start * 1000.0) if notes else 0
     h = header
+    duet = bool(tracks) and any(1 in t for t in tracks)
     lines = ["#VERSION:1.2.0", f"#TITLE:{_clean(h.title)}", f"#ARTIST:{_clean(h.artist)}"]
     if h.language:
         lines.append(f"#LANGUAGE:{_clean(h.language)}")
@@ -56,8 +61,25 @@ def write_song_txt(header: ChartHeader, notes, bpm: float = BPM) -> tuple[str, f
         lines.append(f"#PREVIEWSTART:{h.preview_start:.3f}")
     for k, v in h.extra.items():
         lines.append(f"#{k.upper()}:{_clean(str(v))}")
+    if duet:
+        names = list(track_names or []) + ["P1", "P2"][len(track_names or []):]
+        lines.append(f"#P1:{_clean(names[0]) or 'P1'}")
+        lines.append(f"#P2:{_clean(names[1]) or 'P2'}")
     lines.append(f"#BPM:{bpm:g}")
     lines.append(f"#GAP:{gap_ms}")
+    if not duet:
+        lines += _body(notes, gap_ms, beat_sec)
+    else:
+        for t in (0, 1):
+            sel = [n for n in notes if n.line < len(tracks) and t in tracks[n.line]]
+            lines.append(f"P{t + 1}")
+            lines += _body(sel, gap_ms, beat_sec)
+    lines.append("E")
+    return "\n".join(lines) + "\n", float(gap_ms)
+
+
+def _body(notes, gap_ms: float, beat_sec: float) -> list[str]:
+    lines: list[str] = []
     prev_end = 0
     prev_line = None
     for i, n in enumerate(notes):
@@ -76,8 +98,7 @@ def write_song_txt(header: ChartHeader, notes, bpm: float = BPM) -> tuple[str, f
         lines.append(f"{_KIND.get(n.kind, ':')} {beat} {length} {n.pitch - 60} {text}")
         prev_end = beat + length
         prev_line = n.line
-    lines.append("E")
-    return "\n".join(lines) + "\n", float(gap_ms)
+    return lines
 
 
 _NOTE_RE = re.compile(r"^([:*FRG])\s+(-?\d+)\s+(\d+)\s+(-?\d+)(?: (.*))?$")

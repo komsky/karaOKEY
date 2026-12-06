@@ -252,7 +252,7 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
         vocals=vocals_name, instrumental=inst_name, cover=cover_name,
         preview_start=preview,
     )
-    text, gap = write_song_txt(header, notes)
+    text, gap = write_song_txt(header, notes, tracks=lyrics.line_tracks(), track_names=lyrics.track_names())
     meta_path = song_dir / "meta.json"
     if (song_dir / "song.txt").exists() and meta_path.exists():
         try:
@@ -278,6 +278,9 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
     }
     if key:
         analysis["key"] = key
+    if lyrics.is_duet:
+        names = lyrics.track_names()
+        analysis["duet"] = {"P1": names[0], "P2": names[1], "lineTracks": [list(t) for t in lyrics.line_tracks()]}
     write_json(song_dir / "analysis.json", analysis)
     meta = {"source": source, "importedAt": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"), "edited": False}
     if suno_id:
@@ -416,7 +419,15 @@ def analyze(f0: F0Track, lyrics: Lyrics, lang: str, duration: float, audio: np.n
     job.progress("pitch", 0.84, f"pitch: {f0.engine}")
     job.progress("notes", 0.88, "building notes")
     notes, key = build_notes(sylls, f0, key_snap=key_snap)
+    mark_rap(notes, lyrics)
     return Analysis(lyrics, words, sylls, notes, key, align_src, align_detail)
+
+
+def mark_rap(notes: list, lyrics: Lyrics) -> None:
+    """Lines tagged spoken / rap / whisper become UltraStar rap notes (R, golden -> G)."""
+    for n in notes:
+        if 0 <= n.line < len(lyrics.lines) and lyrics.lines[n.line].rap:
+            n.kind = "rapGolden" if n.kind == "golden" else "rap"
 
 
 def _features(audio: np.ndarray, sr: int, f0: F0Track, separated: bool = True):
