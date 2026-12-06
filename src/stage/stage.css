@@ -150,3 +150,10 @@
 .kst-practice-item.kst-prep { color: #FFE7A3; position: relative; padding-bottom: 0.5vmin; }
 .kst-practice-item.kst-prep::after { content: ""; position: absolute; left: 0.4vmin; right: 0.4vmin; bottom: -0.2vmin; height: 0.35vmin; border-radius: 1vmin;
   background: linear-gradient(90deg, #7CF0A9 calc(var(--p, 0) * 100%), rgba(255,255,255,0.12) 0); }
+
+/* ---------- per-song themes (theme.ts / themeBg.ts) ---------- */
+.kst-themebg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: none; }
+.kst-themed .kst-themebg { display: block; }
+.kst-themed .kst-blob, .kst-themed .kst-cover { display: none; }
+.kst-themed .kst-bg { background: var(--kst-base, #0E0B1F); }
+.kst-themed .kst-bg-glow { background: radial-gradient(closest-side, color-mix(in srgb, var(--kst-a2) 18%, transparent), color-mix(in srgb, var(--kst-a0) 5%, transparent) 60%, rgba(0,0,0,0)); }

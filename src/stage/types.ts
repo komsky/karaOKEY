@@ -57,6 +57,12 @@ export interface SingScreenProps {
    * party target score is reached. Ignored before the song starts playing.
    */
   finishNow?: boolean;
+  /**
+   * Stage look. "auto" (default): per-song theme from the song's style tags (meta.json styleTags,
+   * #GENRE) and cover colours, with a subtle beat-reactive background (and the song's background
+   * video when it has one). "classic": the standard KaraOKEY look for every song.
+   */
+  theme?: "auto" | "classic";
 }
 
 /** A time window in song seconds (see `SingScreenProps.hideNotes`). */

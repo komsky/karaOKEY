@@ -2,7 +2,9 @@
  * DEV harness: open http://127.0.0.1:5180/src/stage/dev/harness.html?demo
  * Params: demo (fake singer), duet (2 tracks), duel (2 players one track), screen=results,
  * practice (start in practice mode), transpose=<semitones> & noise=<cents> (flat/sharp demo singer),
- * song=<part of fixture id/title> (bundled fixtures via platform), code (song built in code), silent (no audio).
+ * song=<part of fixture id/title> (bundled fixtures via platform), code (song built in code), silent (no audio),
+ * theme=classic (force the classic look), tags=<style tags> (override meta.styleTags, e.g. tags=surf-pop,doo-wop),
+ * seek=<sec> (jump there once playing).
  */
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -24,12 +26,19 @@ async function loadEntry(): Promise<SongEntry> {
     const e = songs.find((s) => (s.id + s.song.header.title).toLowerCase().includes(want)) ?? songs[0];
     if (e) {
       if (q.has("silent")) e.song.header.audio = e.song.header.instrumental = e.song.header.vocals = undefined;
-      return e;
+      return tweak(e);
     }
   } catch (err) {
     console.warn("platform.listSongs failed", err);
   }
-  return buildDemoEntry(duet);
+  return tweak(buildDemoEntry(duet));
+}
+
+/** dev overrides applied to whichever entry was loaded */
+function tweak(e: SongEntry): SongEntry {
+  const tags = q.get("tags");
+  if (tags !== null) e = { ...e, meta: { ...e.meta, styleTags: tags } };
+  return e;
 }
 
 const PLAYERS: PlayerSetup[] = duet
@@ -66,6 +75,18 @@ function App() {
   useEffect(() => {
     loadEntry().then(setEntry);
   }, []);
+  useEffect(() => {
+    const s = Number(q.get("seek"));
+    if (!entry || !(s > 0)) return;
+    const iv = setInterval(() => {
+      const eng = (window as any).__kstEngine;
+      if (eng?.phase === "playing") {
+        eng.devSeek(s);
+        clearInterval(iv);
+      }
+    }, 100);
+    return () => clearInterval(iv);
+  }, [entry, run]);
   if (!entry) return null;
   if (results)
     return (
@@ -86,6 +107,7 @@ function App() {
       players={PLAYERS}
       demo={q.has("demo")}
       practice={q.has("practice")}
+      theme={q.get("theme") === "classic" ? "classic" : "auto"}
       onFinish={(r) => {
         (window as any).__lastResults = r;
         setResults(r);

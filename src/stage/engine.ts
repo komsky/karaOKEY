@@ -10,6 +10,8 @@ import type { NoteWindow, PlayerSetup, StageProgress, StageResult } from "./type
 import { CapsuleSprite, makeDot, makeSparkle, rgba, mix } from "./gfx";
 import { createDemoMic, createScorer, getAudioEngine, noteWeight, platform } from "./deps";
 import { createClockPlayer } from "./clockPlayer";
+import { BeatTracker, coverColors, deriveTheme, type Theme } from "./theme";
+import { ThemeBackground } from "./themeBg";
 
 export type Phase = "loading" | "countdown" | "playing" | "paused" | "outro" | "done";
 
@@ -227,6 +229,12 @@ export class StageEngine {
   /** party blind rounds: hide note bars (see SingScreenProps.hideNotes) */
   hideNotes: boolean | NoteWindow[] = false;
   private lastProgressWall = 0;
+  // theme + beat-reactive background
+  private theme: Theme;
+  private themeBg: ThemeBackground;
+  private analyserNode: AnalyserNode | null = null;
+  private fftBuf: Uint8Array<ArrayBuffer> | null = null;
+  private beat = new BeatTracker();
 
   constructor(
     private root: HTMLElement,
@@ -234,7 +242,7 @@ export class StageEngine {
     private setups: PlayerSetup[],
     private demo: boolean,
     private cb: EngineCallbacks,
-    opts: { practice?: boolean } = {},
+    opts: { practice?: boolean; theme?: "auto" | "classic" } = {},
   ) {
     root.classList.add("kst-root");
     // background layers
@@ -247,6 +255,17 @@ export class StageEngine {
     el("div", "kst-blob kst-blob-a", bg);
     el("div", "kst-blob kst-blob-b", bg);
     this.bgGlow = el("div", "kst-bg-glow", bg);
+    // per-song theme: style from tags now, cover colours when the image is decoded
+    const classic = opts.theme === "classic";
+    const tags = [entry.meta?.styleTags, entry.song.header.genre].filter(Boolean).join(", ");
+    this.theme = deriveTheme(tags, [], classic);
+    this.themeBg = new ThemeBackground(this.theme, bg, this.bgGlow);
+    this.applyTheme(this.theme);
+    if (!classic && entry.coverUrl) {
+      void coverColors(entry.coverUrl).then((sw) => {
+        if (!this.disposed && sw.length) this.applyTheme(deriveTheme(tags, sw));
+      });
+    }
     el("div", "kst-vignette", bg);
     this.canvas = el("canvas", "kst-canvas", root);
     this.ctx = this.canvas.getContext("2d", { alpha: true })!;
@@ -274,6 +293,39 @@ export class StageEngine {
     this.layout();
     this.raf = requestAnimationFrame(this.frame);
     if (demo) (window as any).__kstEngine = this;
+  }
+
+  private applyTheme(t: Theme) {
+    this.theme = t;
+    this.themeBg.setTheme(t);
+    const r = this.root;
+    for (const c of [...r.classList]) if (c.startsWith("kst-theme-")) r.classList.remove(c);
+    r.classList.add(`kst-theme-${t.style}`);
+    r.classList.toggle("kst-themed", t.style !== "classic");
+    r.classList.toggle("kst-hc", t.bright);
+    r.style.setProperty("--kst-a0", t.accents[0]);
+    r.style.setProperty("--kst-a1", t.accents[1]);
+    r.style.setProperty("--kst-a2", t.accents[2]);
+    r.style.setProperty("--kst-base", t.base);
+    r.dataset.theme = t.style;
+    if (this.W) this.makeAmbient();
+  }
+
+  private makeAmbient() {
+    const a = this.theme.accents;
+    this.ambientImgs = [a[0], a[1], a[2], "#FFC53D"].map((c) => makeDot(c, this.vmin * 1.4, this.dpr, 0.05));
+  }
+
+  /** backing-track energy -> level (0..1, smoothed) and beat pulse (0..1, decaying) */
+  private updateBeat(dt: number) {
+    const an = this.phase === "playing" ? this.analyserNode : null;
+    if (!an) return this.beat.idle(dt);
+    if (!this.fftBuf || this.fftBuf.length !== an.frequencyBinCount) this.fftBuf = new Uint8Array(an.frequencyBinCount);
+    an.getByteFrequencyData(this.fftBuf);
+    // bass band: bins 1..5 (~90-560 Hz at 48 kHz / 512)
+    let s = 0;
+    for (let i = 1; i <= 5; i++) s += this.fftBuf[i];
+    this.beat.push(s / (5 * 255), dt, performance.now());
   }
 
   /** dev/demo: jump to a song time */
@@ -404,6 +456,7 @@ export class StageEngine {
           } else if (h.audio) src.audio = await url(h.audio);
           await player.load(src);
           this.realAudio = true;
+          this.analyserNode = player.analyser?.() ?? null;
           try {
             // without a user gesture resume() can stay pending forever: don't block the stage on it
             await Promise.race([eng.ctx.resume(), new Promise((r) => setTimeout(r, 1500))]);
@@ -933,7 +986,8 @@ export class StageEngine {
     }
     this.sparkle = makeSparkle(GOLD, v * 1.6, dpr);
     this.goldDot = makeDot(GOLD, v * 1.2, dpr);
-    this.ambientImgs = ["#FF3D8B", "#3DE0FF", "#B48CFF", "#FFC53D"].map((c) => makeDot(c, v * 1.4, dpr, 0.05));
+    this.makeAmbient();
+    this.themeBg.resize(W, H);
     if (!this.ambient.length) {
       for (let i = 0; i < 70; i++) {
         this.ambient.push({ x: Math.random(), y: Math.random(), s: 0.25 + Math.random() * 0.9, v: 0.004 + Math.random() * 0.012, a: 0.08 + Math.random() * 0.25, ph: Math.random() * 6.28, img: i % 4 });
@@ -992,8 +1046,10 @@ export class StageEngine {
     const target = this.prts.length ? on / this.prts.length : 0;
     this.energy += (target - this.energy) * (1 - Math.exp(-dt * (target > this.energy ? 6 : 1.5)));
     this.updateCrowd(now, dt);
+    this.updateBeat(dt);
 
     const j0 = performance.now();
+    this.themeBg.draw(wall / 1000, this.beat.pulse, this.beat.level);
     this.draw(now, dt);
     this.updateDom(now, dt);
     const js = performance.now() - j0;
@@ -1142,8 +1198,8 @@ export class StageEngine {
 
     // panel
     const g = ctx.createLinearGradient(0, hw.y, 0, hw.y + hw.h);
-    g.addColorStop(0, "rgba(40,30,80,0.42)");
-    g.addColorStop(1, "rgba(18,12,40,0.55)");
+    g.addColorStop(0, this.theme.panel[0]);
+    g.addColorStop(1, this.theme.panel[1]);
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.roundRect(hw.x, hw.y, hw.w, hw.h, R);
@@ -1681,7 +1737,7 @@ export class StageEngine {
       }
     }
     this.skipHint.classList.toggle("kst-show", this.phase === "playing" && now > this.lastNoteEnd + 1 && this.endTime - now > 4);
-    this.bgGlow.style.opacity = (0.15 + this.energy * 0.85).toFixed(3);
+    this.bgGlow.style.opacity = Math.min(1, 0.15 + this.energy * 0.85 + this.beat.pulse * 0.12).toFixed(3);
     this.updatePractice();
   }
 }
