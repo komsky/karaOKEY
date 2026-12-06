@@ -178,3 +178,16 @@
 .kst-hc .kst-gold .kst-lo, .kst-hasvideo .kst-gold .kst-lo { color: #FFE08F; }
 .kst-hc .kst-next, .kst-hasvideo .kst-next { color: rgba(236,230,255,0.82); -webkit-text-stroke: 0.06em rgba(10,5,20,0.85); paint-order: stroke fill; }
 .kst-lyrics > .kst-dots, .kst-lyrics > .kst-next { flex-shrink: 0; }
+
+/* ---------- instant replay (ReplayView) ---------- */
+.krp-wrap { z-index: 100; }
+.kst-replay .kst-card-score, .kst-replay .kst-combo, .kst-replay .kst-skip, .kst-replay .kst-popup { visibility: hidden; }
+.krp-badge { position: absolute; left: 50%; top: 9vmin; transform: translateX(-50%); display: flex; align-items: center; gap: 1.2vmin; padding: 0.9vmin 2.4vmin; border-radius: 99vmin; background: rgba(14,11,31,0.78); border: 1px solid rgba(255,61,139,0.5); color: #fff; font: 700 2vmin "Space Grotesk", Inter, sans-serif; letter-spacing: 0.08em; pointer-events: none; white-space: nowrap; }
+.krp-dot { width: 1.4vmin; height: 1.4vmin; border-radius: 50%; background: #FF3D8B; box-shadow: 0 0 1.6vmin #FF3D8B; animation: krpBlink 1.2s ease-in-out infinite; }
+@keyframes krpBlink { 50% { opacity: 0.25; } }
+.krp-close { position: absolute; right: 2.4vmin; top: 2.4vmin; display: flex; align-items: center; gap: 1vmin; padding: 1vmin 2.2vmin; border-radius: 1.4vmin; border: 1px solid #3A3266; background: rgba(28,21,64,0.85); color: #fff; font: 600 2vmin Inter, sans-serif; cursor: pointer; }
+.krp-close:hover, .krp-close:focus-visible { border-color: #FF3D8B; outline: none; }
+.krp-end { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 2.4vmin; background: rgba(14,11,31,0.35); animation: kstFade 400ms ease-out; }
+.krp-btn { display: flex; align-items: center; gap: 1.4vmin; padding: 1.6vmin 4vmin; border-radius: 1.8vmin; border: 1px solid #3A3266; background: rgba(28,21,64,0.92); color: #fff; font: 700 2.8vmin Inter, sans-serif; cursor: pointer; }
+.krp-btn.krp-primary { background: #FF3D8B; color: #1A0612; border-color: transparent; box-shadow: 0 0 4vmin rgba(255,61,139,0.45); }
+.krp-btn:focus-visible, .krp-btn:hover { outline: none; box-shadow: 0 0 5vmin rgba(255,61,139,0.6); }

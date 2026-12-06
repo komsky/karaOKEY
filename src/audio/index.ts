@@ -5,3 +5,6 @@ export { hzToMidi, midiToHz, rmsDb, PitchDetectorCore } from "./pitch";
 export type { PitchDetectorOptions, PitchReading } from "./pitch";
 export { createFakeMic, fakeFrames, fakeSinger } from "./fakeMic";
 export type { FakeMicInput, FakeMicOptions, FakeSingerOptions } from "./fakeMic";
+export { TakeBuffer, ctxToSongTime, overlayStart, takeToFloat, takePeak, voiceGain, mixLevels, bestMomentWindow, synthTake, encodeWav } from "./recorder";
+export { encodeAudio, canEncodeOpus, muxWebmOpus } from "./webm";
+export type { EncodedAudio } from "./webm";

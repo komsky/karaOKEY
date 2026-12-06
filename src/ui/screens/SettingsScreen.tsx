@@ -5,7 +5,8 @@ import { useRouter } from "../../state/router";
 import { useLibraryStore } from "../../state/library";
 import { toast } from "../../state/toasts";
 import { Button, Card, Field, Select, Slider, Tabs, Toggle, Badge, Avatar } from "../components";
-import { IconFolder, IconMic, IconWave, IconExpand, IconLink, IconLibrary, IconSparkle, IconUsers, IconTrash } from "../Icons";
+import { IconFolder, IconMic, IconWave, IconExpand, IconLink, IconLibrary, IconSparkle, IconUsers, IconTrash, IconPlay, IconPause } from "../Icons";
+import type { RecordingFile } from "../../platform/types";
 import { useScores, useScoresLoaded, sortedSingers } from "../../state/scores";
 import { PLAYER_COLORS } from "../../state/party";
 import { fmtScore } from "../Scores";
@@ -239,6 +240,7 @@ export function SettingsScreen() {
         </Card>
 
         <SingersCard />
+        <RecordingsCard />
       </div>
     </div>
   );
@@ -272,6 +274,136 @@ function SingersCard() {
                 {sg.songs} {sg.songs === 1 ? "song" : "songs"}
               </span>
               <Button size="sm" variant="ghost" icon={<IconTrash />} aria-label={`Forget ${sg.name}`} onClick={() => forget(sg.name)} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+/** setting read by the results screen (stage/replay.ts RECORD_SETTING); off by default for privacy */
+const RECORD_KEY = "recordPerformances";
+
+/** "Record performances" toggle + saved recordings (play / delete / open folder / download). */
+function RecordingsCard() {
+  const api = platform.recordings;
+  const [on, setOn] = useState(false);
+  const [list, setList] = useState<RecordingFile[] | null>(null);
+  const [playing, setPlaying] = useState<string | null>(null);
+  const [audio] = useState(() => (typeof Audio !== "undefined" ? new Audio() : null));
+  const [links, setLinks] = useState<Record<string, string>>({});
+
+  const reload = () => {
+    if (!api) return setList([]);
+    api.list().then(setList, () => setList([]));
+  };
+  useEffect(() => {
+    void platform.getSetting<boolean>(RECORD_KEY, false).then(setOn, () => undefined);
+    reload();
+    if (!audio) return;
+    const end = () => setPlaying(null);
+    audio.addEventListener("ended", end);
+    return () => {
+      audio.pause();
+      audio.removeEventListener("ended", end);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    // web: blob URLs for download links
+    if (!api?.canDownload || !list) return;
+    let live = true;
+    void Promise.all(list.map(async (r) => [r.id, await api.url(r).catch(() => "")] as const)).then((kv) => live && setLinks(Object.fromEntries(kv)));
+    return () => {
+      live = false;
+    };
+  }, [api, list]);
+
+  const play = async (r: RecordingFile) => {
+    if (!audio || !api) return;
+    if (playing === r.id) {
+      audio.pause();
+      setPlaying(null);
+      return;
+    }
+    try {
+      audio.src = await api.url(r);
+      await audio.play();
+      setPlaying(r.id);
+    } catch (e) {
+      toast("Couldn't play the recording", "error");
+      console.warn(e);
+    }
+  };
+  const remove = async (r: RecordingFile) => {
+    if (!api) return;
+    if (playing === r.id) audio?.pause();
+    try {
+      await api.remove(r);
+      toast("Recording deleted", "ok");
+    } catch (e) {
+      toast("Couldn't delete the recording", "error");
+      console.warn(e);
+    }
+    reload();
+  };
+  const fmtSize = (b: number) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
+
+  return (
+    <Card className="settings__card" data-testid="recordings-card">
+      <h2 className="section-title">
+        <IconWave /> Recordings
+      </h2>
+      <Toggle
+        label="Record performances"
+        hint={
+          platform.kind === "tauri"
+            ? "Save each singer's voice and a mix with the music to the song's recordings folder. Replays on the results screen work either way and are never saved unless this is on."
+            : "Keep each singer's voice and a mix with the music in this browser. Replays on the results screen work either way and are never saved unless this is on."
+        }
+        checked={on}
+        onChange={(v) => {
+          setOn(v);
+          void platform.setSetting(RECORD_KEY, v).catch(() => undefined);
+        }}
+      />
+      {!api ? (
+        <div className="muted">Saving recordings isn't available here; replays still work on the results screen.</div>
+      ) : list === null ? (
+        <div className="muted">Loading…</div>
+      ) : list.length === 0 ? (
+        <div className="muted">No recordings yet.</div>
+      ) : (
+        <ul className="singers-list" data-testid="recordings-list">
+          {list.map((r) => (
+            <li key={r.id} className="singers-list__row">
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={playing === r.id ? <IconPause /> : <IconPlay />}
+                aria-label={`${playing === r.id ? "Stop" : "Play"} ${r.name}`}
+                onClick={() => void play(r)}
+              />
+              <div>
+                <b>
+                  {r.songTitle} · {r.singer}
+                </b>
+                <div className="singers-list__best">
+                  {r.kind === "mix" ? "Mix with music" : "Voice only"} · {new Date(r.createdAt).toLocaleString()} · {fmtSize(r.size)}
+                </div>
+              </div>
+              <span className="row">
+                {api.openFolder && (
+                  <Button size="sm" variant="ghost" icon={<IconFolder />} aria-label={`Open folder of ${r.name}`} onClick={() => void api.openFolder!(r).catch(() => undefined)} />
+                )}
+                {links[r.id] && (
+                  <a className="k-btn k-btn--ghost k-btn--sm" style={{ textDecoration: "none" }} href={links[r.id]} download={r.name}>
+                    Download
+                  </a>
+                )}
+              </span>
+              <Button size="sm" variant="ghost" icon={<IconTrash />} aria-label={`Delete ${r.name}`} onClick={() => void remove(r)} />
             </li>
           ))}
         </ul>

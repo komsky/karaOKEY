@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ResultsScreenProps, StageResult } from "./types";
 import type { LineRating } from "../score/types";
-import { ratingTitle as scoreRatingTitle } from "./deps";
+import { ratingTitle as scoreRatingTitle, platform } from "./deps";
+import { ReplayView } from "./ReplayView";
+import { RECORD_SETTING, bestMoment, getPerformance, savePerformance } from "./replay";
 import "./results.css";
 
 const RATING_COLOR: Record<LineRating, string> = {
@@ -66,10 +69,56 @@ export function ResultsScreen({ entry, players, results, onContinue }: ResultsSc
   const cont = useRef(onContinue);
   cont.current = onContinue;
   const [ready, setReady] = useState(false);
+  // instant replay of the run that produced these results (in memory, see stage/replay.ts)
+  const perf = useMemo(() => getPerformance(results.map((r) => (r as StageResult)?.stage?.perfId).find(Boolean)), [results]);
+  const best = useMemo(() => (perf ? bestMoment(entry, players, results, perf.endTime) : null), [perf, entry, players, results]);
+  const full = useMemo(() => {
+    if (!perf) return null;
+    const ts = perf.takes.flatMap((t) => (t.frames.length ? [t.frames[0].t, t.frames[t.frames.length - 1].t] : []));
+    const lines = entry.song.tracks.flatMap((t) => t.lines);
+    const first = Math.min(...ts, ...lines.map((l) => l.start));
+    const lastLine = Math.max(...lines.map((l) => l.end), 0);
+    return { from: Math.max(0, first - 2), to: Math.min(perf.endTime, Math.max(lastLine, ...ts) + 2) };
+  }, [perf, entry]);
+  const [replay, setReplay] = useState<null | { from: number; to: number; label: string }>(null);
+  const replayRef = useRef(replay);
+  replayRef.current = replay;
+  const openBest = useRef<() => void>(() => {});
+  openBest.current = () => best && setReplay({ from: best.from, to: best.to, label: "Best moment" });
+  const [saved, setSaved] = useState<string | null>(null);
+
+  // save to disk / browser storage only when "Record performances" is on (privacy: off by default)
+  useEffect(() => {
+    if (!perf || !platform.recordings) return;
+    let live = true;
+    void (async () => {
+      const on = await platform.getSetting<boolean>(RECORD_SETTING, false).catch(() => false);
+      if (!on || !live || !perf.takes.some((t) => t.voice)) return;
+      setSaved("Saving recording…");
+      try {
+        const n = await savePerformance(entry, perf);
+        if (live) setSaved(n ? `Saved ${n} recording${n === 1 ? "" : "s"} · Settings › Recordings` : null);
+      } catch (e) {
+        console.warn("[results] saving the recording failed", e);
+        if (live) setSaved("Couldn't save the recording");
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [perf, entry]);
 
   useEffect(() => {
     const t = setTimeout(() => setReady(true), 600);
     const onKey = (e: KeyboardEvent) => {
+      if (replayRef.current) return; // the replay overlay owns the keyboard
+      if ((e.key === "r" || e.key === "R") && !e.repeat) {
+        e.preventDefault();
+        openBest.current();
+        return;
+      }
+      // Enter / Space on a focused replay button activates it instead of continuing
+      if ((e.key === "Enter" || e.key === " ") && (document.activeElement as HTMLElement | null)?.dataset?.replayBtn) return;
       if (e.key === "Enter" || e.key === " " || e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
@@ -115,6 +164,7 @@ export function ResultsScreen({ entry, players, results, onContinue }: ResultsSc
           {results.some((r) => (r as StageResult)?.stage?.practice) ? "PRACTICE (NOT SAVED)" : "RESULTS"} · {h.title} — {h.artist}
         </div>
         <h1 className="krs-title">{headline}</h1>
+        {saved && <div className={"krs-saved" + (saved.startsWith("Saved") ? " krs-saved-ok" : "")}>{saved}</div>}
       </header>
       <main className={"krs-podium" + (multi ? " krs-multi" : "")}>
         {rows.order.map(({ p, i, res }) => {
@@ -185,10 +235,21 @@ export function ResultsScreen({ entry, players, results, onContinue }: ResultsSc
         })}
       </main>
       <footer className="krs-foot">
+        {best && (
+          <button className={"krs-replay" + (ready ? " krs-ready" : "")} data-replay-btn="best" onClick={() => openBest.current()}>
+            <i className="krs-replay-ico" aria-hidden="true" /> Replay best moment <span className="krs-key">R</span>
+          </button>
+        )}
         <button className={"krs-continue" + (ready ? " krs-ready" : "")} onClick={() => onContinue()} autoFocus>
           Continue <span className="krs-key">Enter</span>
         </button>
+        {full && (
+          <button className={"krs-replay" + (ready ? " krs-ready" : "")} data-replay-btn="full" onClick={() => setReplay({ ...full, label: "Full performance" })}>
+            <i className="krs-replay-ico" aria-hidden="true" /> Play full performance
+          </button>
+        )}
       </footer>
+      {replay && perf && createPortal(<ReplayView entry={entry} players={players} perf={perf} from={replay.from} to={replay.to} label={replay.label} onClose={() => setReplay(null)} />, document.body)}
     </div>
   );
 }

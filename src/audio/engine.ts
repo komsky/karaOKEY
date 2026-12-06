@@ -1,8 +1,9 @@
 /**
  * Web Audio implementation of CONTRACT 3 (AudioEngine, Player, MicInput).
  */
-import type { AudioEngine, MicDevice, MicInput, Mixer, PitchFrame, Player } from "./types";
+import type { AudioEngine, MicDevice, MicInput, Mixer, OverlayTrack, PitchFrame, Player, VoiceRecorder } from "./types";
 import { PitchDetectorCore, type PitchDetectorOptions } from "./pitch";
+import { TakeBuffer, ctxToSongTime, overlayStart } from "./recorder";
 import { stretchAudioBuffer } from "./stretchRunner";
 // plain JS worklet, emitted as a static asset (no imports, so no bundling problems in worklet scope)
 import workletUrl from "./mic-worklet.js?url&no-inline";
@@ -171,14 +172,14 @@ class Engine implements KaraokeAudioEngine {
     return this.workletReady;
   }
 
-  private captureNode(): AudioWorkletNode {
+  private captureNode(hop = HOP): AudioWorkletNode {
     return new AudioWorkletNode(this.ctx, "karaokey-mic-capture", {
       numberOfInputs: 1,
       numberOfOutputs: 1,
       outputChannelCount: [1],
       channelCount: 1,
       channelCountMode: "explicit",
-      processorOptions: { hop: HOP },
+      processorOptions: { hop },
     });
   }
 
@@ -239,12 +240,60 @@ class Engine implements KaraokeAudioEngine {
       // songClock() is the heard song time (output latency already subtracted, see Player.now()).
       // Song time at ctx time X = songClock() + outLat - (ctx.currentTime - X). Mic latency is the
       // full round trip measured by calibrateLatency (scheduled output -> captured input).
-      const t = opts.songClock() + engine.outputLatency() - (ctx.currentTime - centerCtx) - latencyMs / 1000;
+      const t = ctxToSongTime(centerCtx, ctx.currentTime, opts.songClock(), engine.outputLatency(), latencyMs);
       const f: PitchFrame = { t, hz: r.hz, midi: r.midi, clarity: r.clarity, db: r.db };
       for (const cb of listeners) cb(f);
     };
 
     let stopped = false;
+    const recorders = new Set<VoiceRecorder>();
+    /** raw (pre-filter, pre-gain) tap of the chosen channel into a song-timeline take buffer */
+    const record = (ro?: { maxSec?: number }): VoiceRecorder => {
+      const buf = new TakeBuffer(ctx.sampleRate, ro?.maxSec ?? 15 * 60);
+      const cap = this.captureNode(2048); // ~23 messages/s
+      const capSink = this.sink();
+      splitter.connect(cap, channel);
+      cap.connect(capSink);
+      let active = false;
+      let done = false;
+      cap.port.onmessage = (e: MessageEvent<{ samples: Float32Array; endTime: number }>) => {
+        if (!active) return;
+        const { samples, endTime } = e.data;
+        const startCtx = endTime - samples.length / ctx.sampleRate;
+        buf.write(ctxToSongTime(startCtx, ctx.currentTime, opts.songClock(), engine.outputLatency(), latencyMs), samples);
+      };
+      const rec: VoiceRecorder = {
+        get active() {
+          return active;
+        },
+        set active(v: boolean) {
+          if (v && !active) buf.breakChain();
+          active = v && !done;
+        },
+        get seconds() {
+          return buf.seconds;
+        },
+        take: () => buf.take(),
+        reset: () => buf.reset(),
+        stop() {
+          if (done) return;
+          done = true;
+          active = false;
+          cap.port.postMessage("stop");
+          cap.port.onmessage = null;
+          try {
+            splitter.disconnect(cap);
+          } catch {
+            /* already gone */
+          }
+          cap.disconnect();
+          capSink.disconnect();
+          recorders.delete(rec);
+        },
+      };
+      recorders.add(rec);
+      return rec;
+    };
     const mic: MicInput = {
       deviceId,
       channel,
@@ -259,10 +308,12 @@ class Engine implements KaraokeAudioEngine {
         listeners.add(cb);
         return () => listeners.delete(cb);
       },
+      record,
       stop() {
         if (stopped) return;
         stopped = true;
         listeners.clear();
+        for (const r of [...recorders]) r.stop();
         node.port.postMessage("stop");
         node.port.onmessage = null;
         for (const n of [source, splitter, hp, lp, node, sink, monitor]) n.disconnect();
@@ -401,6 +452,10 @@ class WebPlayer implements Player {
   private pending = new Map<number, { p: Promise<boolean>; progress: Set<(p: number) => void>; signal: { cancelled: boolean } }>();
   private endedCbs = new Set<() => void>();
   private mixer: Mixer = { backing: 1, guide: 0, monitor: 0 };
+  private overlay: OverlayTrack[] = [];
+  private overlayGains: GainNode[] = [];
+  /** overlay sources started by the last play() (replays: the recorded voice) */
+  overlaySources: AudioBufferSourceNode[] = [];
   duration = 0;
 
   constructor(private engine: Engine) {
@@ -465,6 +520,27 @@ class WebPlayer implements Player {
       s.disconnect();
     }
     this.sources = [];
+    for (const s of this.overlaySources) {
+      try {
+        s.stop();
+      } catch {
+        /* not started */
+      }
+      s.disconnect();
+    }
+    this.overlaySources = [];
+  }
+
+  setOverlay(tracks: OverlayTrack[]): void {
+    for (const g of this.overlayGains) g.disconnect();
+    this.overlay = tracks.slice();
+    this.overlayGains = this.overlay.map((t) => {
+      const g = this.engine.ctx.createGain();
+      g.gain.value = t.gain ?? 1;
+      g.connect(this.engine.ctx.destination);
+      return g;
+    });
+    if (this._playing) this.play(this.position());
   }
 
   /** song position (not latency compensated) at ctx time */
@@ -586,6 +662,17 @@ class WebPlayer implements Player {
       else if (buf === longest) s.start(0, Math.max(0, buf.duration - 0.001));
       this.sources.push(s);
     }
+    // overlays (recorded voice) follow the song clock; at 1x only (replays never slow down)
+    this.overlay.forEach((o, i) => {
+      if (this.rate !== 1) return;
+      const { when, offset } = overlayStart(o.at, from);
+      if (offset >= o.buffer.duration) return;
+      const s = ctx.createBufferSource();
+      s.buffer = o.buffer;
+      s.connect(this.overlayGains[i]);
+      s.start(ctx.currentTime + when, offset);
+      this.overlaySources.push(s);
+    });
     this.startedCtx = ctx.currentTime;
     this._playing = this.sources.length > 0;
   }
@@ -677,6 +764,9 @@ class WebPlayer implements Player {
     this.backingIn.disconnect();
     this.backingGain.disconnect();
     this.guideGain.disconnect();
+    for (const g of this.overlayGains) g.disconnect();
+    this.overlayGains = [];
+    this.overlay = [];
     this.tap?.disconnect();
     this.tap = null;
     this.backing = this.guide = undefined;

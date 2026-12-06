@@ -129,6 +129,45 @@ export interface GuestServerApi {
   onEvent(handler: (e: GuestEvent) => void): () => void;
 }
 
+/* ------------------------------------------------------------------ performance recordings */
+
+/** One saved recording file (a singer's voice, or a mix with the backing track). */
+export interface RecordingFile {
+  /** stable id: desktop = absolute path, web = IndexedDB key */
+  id: string;
+  songId: string;
+  songTitle: string;
+  songArtist: string;
+  singer: string;
+  kind: "voice" | "mix";
+  /** file name, e.g. `2026-12-06_2130-Ania.webm` */
+  name: string;
+  /** ms epoch */
+  createdAt: number;
+  size: number;
+  mime: string;
+  /** desktop: absolute path */
+  path?: string;
+}
+
+/**
+ * Optional recordings store (added for replays, backward compatible).
+ * Desktop: `<songDir>/recordings/<date>-<name>.webm` (voice) and `<date>-<name>-mix.webm` (mix), written
+ * with the `write_bytes` command. Web: IndexedDB (`karaokey-recordings`), playable via blob URLs.
+ */
+export interface RecordingsApi {
+  save(entry: SongEntry, file: { name: string; kind: "voice" | "mix"; singer: string; blob: Blob; createdAt: number }): Promise<RecordingFile>;
+  /** newest first */
+  list(): Promise<RecordingFile[]>;
+  /** URL an <audio> element can play */
+  url(rec: RecordingFile): Promise<string>;
+  remove(rec: RecordingFile): Promise<void>;
+  /** desktop: open the song's recordings folder */
+  openFolder?(rec: RecordingFile): Promise<void>;
+  /** web: true when a download link (`<a download>` on a blob URL) can be offered */
+  canDownload?: boolean;
+}
+
 export interface Platform {
   kind: "tauri" | "web";
   /** list songs in library folder(s) */
@@ -163,4 +202,6 @@ export interface Platform {
   openLibraryDir(): Promise<void>;
   /** Optional: LAN server so guests can join from their phones (desktop: real server; web: BroadcastChannel mock). */
   guests?: GuestServerApi;
+  /** Optional: saved performance recordings (see RecordingsApi). */
+  recordings?: RecordingsApi;
 }

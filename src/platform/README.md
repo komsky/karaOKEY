@@ -49,3 +49,10 @@ both `sunoUrl` and `audioPath`: metadata from Suno, audio from the user's downlo
   (`public/guest.html`, the same file the desktop server embeds) opened in another tab of the same origin.
 - App side: `src/ui/guests` (`useGuests` store + publishing bridge, lobby `GuestPanel`, `GuestReactions` overlay).
   The stage may subscribe to reactions with `onGuestReaction(fn)` or read `useGuests.getState().reactions`.
+
+## Recordings (`platform.recordings?: RecordingsApi`, optional)
+`save(entry, {name, kind, singer, blob, createdAt})`, `list()` (newest first), `url(rec)`, `remove(rec)`,
+`openFolder?(rec)` (desktop), `canDownload?` (web). Desktop (`recordings-tauri.ts`): files in
+`<songDir>/recordings/` via `write_bytes` (raw body, JSON fallback), listed with `list_dir`, deleted with plugin-fs
+`remove`, played through `convertFileSrc`. Web (`recordings-web.ts`): IndexedDB `karaokey-recordings`, blob URLs.
+Names: `recordingFileName` / `parseRecordingName` (`recordings-common.ts`). See docs/recordings.md.

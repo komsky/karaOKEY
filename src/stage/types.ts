@@ -27,6 +27,11 @@ export interface StageStats {
   notesHitPct: number; // 0..1 time-weighted note credit
   /** true when the run used practice mode (looping / slow-down): show, but do not save to highscores */
   practice?: boolean;
+  /**
+   * id of the in-memory recording of this run (replays on the results screen; see stage/replay.ts).
+   * Absent for practice runs and when nothing was recorded.
+   */
+  perfId?: string;
 }
 export type StageResult = ScoreState & { stage?: StageStats };
 

@@ -4,7 +4,7 @@
  * lyrics + HUD (crisp text at any resolution). React only mounts the root and the pause menu.
  */
 import type { Line, Note, SongEntry, Track } from "../chart/types";
-import type { MicInput, PitchFrame, Player } from "../audio/types";
+import type { MicInput, OverlayTrack, PitchFrame, Player, VoiceRecorder } from "../audio/types";
 import { DIFFICULTY_TOLERANCE, type LineResult, type Scorer } from "../score/types";
 import type { NoteWindow, PlayerSetup, StageProgress, StageResult } from "./types";
 import { CapsuleSprite, makeDot, makeSparkle, rgba, mix } from "./gfx";
@@ -13,6 +13,17 @@ import { createClockPlayer } from "./clockPlayer";
 import { BeatTracker, coverColors, deriveTheme, type Theme } from "./theme";
 import { ThemeBackground } from "./themeBg";
 import { VideoBackground, videoGap } from "./videoBg";
+import { clearPerformance, setLastPerformance, voiceBuffer, voiceOf, type Performance } from "./replay";
+
+/** Replay mode: re-render a recorded performance (no mics, no scores saved). */
+export interface ReplaySpec {
+  perf: Performance;
+  /** song-time window */
+  from: number;
+  to: number;
+  /** the window finished (or the song ended) */
+  onEnd?(): void;
+}
 
 export type Phase = "loading" | "countdown" | "playing" | "paused" | "outro" | "done";
 
@@ -115,6 +126,11 @@ interface PRt {
   coachA: number;
   coachDir: number;
   coachTol: number;
+  /** performance recording: raw voice + every pitch frame of this run (replays) */
+  rec?: VoiceRecorder;
+  frames: PitchFrame[];
+  /** replay mode: next recorded frame to feed */
+  replayIdx: number;
   /** recent in-note credit (EMA, ~1.5 s) for the crowd meter */
   credEma: number;
   /** golden notes of the lane, by end time, and the next one to check for a celebration */
@@ -241,6 +257,10 @@ export class StageEngine {
   /** song background video (only while it actually plays frames) */
   private video: VideoBackground | null = null;
   private videoOn = false;
+  /** replay mode (see ReplaySpec) */
+  private replay: ReplaySpec | null = null;
+  /** replay diagnostics (e2e): frames fed to the stage, voice overlays scheduled */
+  replayStats = { fed: 0, voices: 0, overlaySources: 0, voicePeak: 0 };
 
   constructor(
     private root: HTMLElement,
@@ -248,9 +268,13 @@ export class StageEngine {
     private setups: PlayerSetup[],
     private demo: boolean,
     private cb: EngineCallbacks,
-    opts: { practice?: boolean; theme?: "auto" | "classic" } = {},
+    opts: { practice?: boolean; theme?: "auto" | "classic"; replay?: ReplaySpec } = {},
   ) {
     root.classList.add("kst-root");
+    this.replay = opts.replay ?? null;
+    if (this.replay) root.classList.add("kst-replay");
+    // a new live song replaces the previous in-memory recording
+    else clearPerformance();
     // background layers
     const bg = (this.bgEl = el("div", "kst-bg", root));
     this.themeMode = opts.theme === "classic" ? "classic" : "auto";
@@ -299,7 +323,8 @@ export class StageEngine {
     this.ro.observe(root);
     this.layout();
     this.raf = requestAnimationFrame(this.frame);
-    if (demo) (window as any).__kstEngine = this;
+    if (this.replay) (window as any).__kstReplay = this;
+    else if (demo) (window as any).__kstEngine = this;
   }
 
   private applyTheme(t: Theme) {
@@ -393,6 +418,7 @@ export class StageEngine {
         card, scoreEl, comboEl, popup, shown: 0, shownInt: -1, lastCombo: 0, dot: null, goldEmit: 0,
         credEma: 0, golds: [], goldIdx: 0, coachErr: 0, coachEma: 0, coachWall: 0, coachA: 0, coachDir: 0,
         coachTol: (DIFFICULTY_TOLERANCE[setup.difficulty] ?? DIFFICULTY_TOLERANCE.normal).full,
+        frames: [], replayIdx: 0,
       };
       prt.golds = lane.notes.filter((n) => n.kind === "golden" || n.kind === "rapGolden").sort((a, b) => a.start + a.duration - (b.start + b.duration));
       lane.players.push(prt);
@@ -494,6 +520,10 @@ export class StageEngine {
       this.endTime = h.end && h.end > 0 ? Math.min(dur, h.end / 1000) : dur;
       if (this.endTime < this.lastNoteEnd + 0.5) this.endTime = Math.max(dur, this.lastNoteEnd + 1);
       player.onEnded(() => this.finish());
+      if (this.replay) {
+        this.startReplay();
+        return;
+      }
 
       // mics
       const songClock = () => this.player?.now() ?? 0;
@@ -510,6 +540,14 @@ export class StageEngine {
             return;
           }
           p.mic = mic;
+          // record the raw voice for replays (in memory; saved to disk only with the setting on)
+          if (!this.practiceUsed && mic.record) {
+            try {
+              p.rec = mic.record({ maxSec: this.endTime + 10 });
+            } catch (e) {
+              console.warn("[stage] recorder unavailable", e);
+            }
+          }
           // demo singer "hears" the slowed (pitch-shifted) music and follows it
           p.unsub = mic.onFrame((f) => this.handleFrame(p, this.demo && this.pitchShift ? shiftFrame(f, this.pitchShift) : f));
         } catch (e) {
@@ -559,6 +597,7 @@ export class StageEngine {
 
   private setPhase(p: Phase) {
     this.phase = p;
+    for (const r of this.prts) if (r.rec) r.rec.active = p === "playing" && !this.practiceUsed;
     this.root.dataset.phase = p;
     this.cb.onPhase(p);
   }
@@ -607,6 +646,9 @@ export class StageEngine {
       p.lastCombo = 0;
       p.popup.className = "kst-popup";
       this.resetGold(p, 0);
+      p.frames = [];
+      p.rec?.reset();
+      p.replayIdx = 0;
     }
     for (const l of this.lanes) l.curLine = -2;
     this.particles.length = 0;
@@ -667,6 +709,12 @@ export class StageEngine {
   enterPractice(loopLine = true) {
     const was = this.practice;
     this.practice = this.practiceUsed = true;
+    // practice runs are not replayable (loops / slow-down): free the recording now
+    for (const p of this.prts) {
+      p.rec?.stop();
+      p.rec = undefined;
+      p.frames = [];
+    }
     this.forceGuide();
     if (loopLine) {
       this.setLoop(this.loopLineNow());
@@ -831,12 +879,15 @@ export class StageEngine {
   }
 
   private finish() {
+    if (this.replay) return this.endReplay();
     if (this.phase === "outro" || this.phase === "done" || this.disposed) return;
     this.player?.pause();
     this.setPhase("outro");
+    const perf = this.capturePerformance();
     const results: StageResult[] = this.prts.map((p) => {
       const s = p.scorer.finish() as StageResult;
-      return { ...s, stage: this.practiceUsed ? { ...this.stats(p), practice: true } : this.stats(p) };
+      const st = this.practiceUsed ? { ...this.stats(p), practice: true } : this.stats(p);
+      return { ...s, stage: perf ? { ...st, perfId: perf.id } : st };
     });
     this.showEndCard(results);
     this.outroTimer = window.setTimeout(() => {
@@ -844,6 +895,99 @@ export class StageEngine {
       this.setPhase("done");
       this.cb.onFinish(results);
     }, END_CARD_MS);
+  }
+
+  /** hand the recorded run to the replay store (not for practice runs: loops / slow-down break the timeline) */
+  private capturePerformance(): Performance | null {
+    for (const p of this.prts) p.rec && (p.rec.active = false);
+    if (this.practiceUsed || !this.prts.some((p) => p.frames.length)) return null;
+    const perf: Performance = {
+      id: `perf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+      entryId: this.entry.id,
+      createdAt: Date.now(),
+      endTime: this.endTime,
+      takes: this.prts.map((p) => {
+        const voice = p.rec?.take() ?? null;
+        p.rec?.stop();
+        return { name: p.setup.name, color: p.setup.color, trackIndex: p.lane.trackIndex, frames: p.frames.slice().sort((a, b) => a.t - b.t), voice };
+      }),
+    };
+    setLastPerformance(perf);
+    return perf;
+  }
+
+  // ---------------------------------------------------------------- replay mode
+  private startReplay() {
+    const r = this.replay!;
+    const player = this.player!;
+    player.setMixer({ guide: 0 });
+    // recorded voices (or demo hums) on the song clock, a second of margin each side
+    const overlays: OverlayTrack[] = [];
+    if (this.realAudio && player.setOverlay) {
+      const ctx = getAudioEngine().ctx;
+      for (const t of r.perf.takes) {
+        const v = voiceOf(t, ctx.sampleRate);
+        const vb = v && voiceBuffer(ctx, v, r.from - 1, r.to + 1);
+        if (vb) {
+          overlays.push({ buffer: vb.buffer, at: vb.at, gain: Math.min(4, vb.gain) * (t.voice ? 1 : 0.6) });
+          const d = vb.buffer.getChannelData(0);
+          for (let i = 0; i < d.length; i += 8) this.replayStats.voicePeak = Math.max(this.replayStats.voicePeak, Math.abs(d[i]));
+        }
+      }
+      player.setOverlay(overlays);
+    }
+    this.replayStats.voices = overlays.length;
+    this.playReplay();
+  }
+
+  private playReplay() {
+    const r = this.replay!;
+    for (const p of this.prts) {
+      p.scorer = createScorer(this.entry.song, p.lane.trackIndex, p.setup.difficulty);
+      const fr = r.perf.takes[p.idx]?.frames ?? [];
+      let i = 0;
+      while (i < fr.length && fr[i].t < r.from - 1.5) i++;
+      p.replayIdx = i;
+      p.hits.clear();
+      p.tLen = 0;
+      p.prevT = NaN;
+      p.shown = 0;
+      p.shownInt = -1;
+      this.resetGold(p, r.from);
+    }
+    for (const l of this.lanes) l.curLine = -2;
+    this.particles.length = 0;
+    this.floaters.length = 0;
+    this.replayStats.fed = 0;
+    this.player!.play(r.from);
+    this.replayStats.overlaySources = ((this.player as { overlaySources?: unknown[] }).overlaySources ?? []).length;
+    this.setPhase("playing");
+  }
+
+  /** replay: watch the same window again */
+  replayAgain() {
+    if (!this.replay || !this.player) return;
+    this.playReplay();
+  }
+
+  /** replay: feed recorded frames up to the current song time */
+  private feedReplay(now: number) {
+    const r = this.replay!;
+    for (const p of this.prts) {
+      const fr = r.perf.takes[p.idx]?.frames;
+      if (!fr) continue;
+      while (p.replayIdx < fr.length && fr[p.replayIdx].t <= now) {
+        this.handleFrame(p, fr[p.replayIdx++]);
+        this.replayStats.fed++;
+      }
+    }
+  }
+
+  private endReplay() {
+    if (this.phase === "done" || this.disposed) return;
+    this.player?.pause();
+    this.setPhase("done");
+    this.replay?.onEnd?.();
   }
 
   /** "Song complete" card shown for END_CARD_MS before the results screen */
@@ -917,6 +1061,8 @@ export class StageEngine {
 
   private handleFrame(p: PRt, f: PitchFrame) {
     if (this.phase !== "playing") return;
+    // keep the run for replays (capped: ~40 min of frames)
+    if (!this.replay && !this.practiceUsed && p.frames.length < 200_000) p.frames.push({ t: f.t, hz: f.hz, midi: f.midi, clarity: f.clarity, db: f.db });
     // slowed-down practice: the music is transposed by the rate change, so is the singer; map back
     if (this.pitchShift) f = shiftFrame(f, -this.pitchShift);
     try {
@@ -1063,7 +1209,20 @@ export class StageEngine {
     }
     if (this.appliedRate !== 1) this.updatePitchShift();
     const now = this.songTime();
-    if (this.phase === "playing") {
+    if (this.phase === "playing" && this.replay) {
+      this.feedReplay(now);
+      for (const p of this.prts) {
+        let r: LineResult | null = null;
+        try {
+          r = p.scorer?.tick(now) ?? null;
+        } catch (e) {
+          console.warn(e);
+        }
+        if (r) this.popup(p, r);
+        this.checkGolden(p, now);
+      }
+      if (now >= this.replay.to || (!this.player?.playing && now > this.replay.from + 0.5)) this.endReplay();
+    } else if (this.phase === "playing") {
       let lineDone = false;
       for (const p of this.prts) {
         if (!p.scorer) continue;

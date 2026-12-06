@@ -54,6 +54,45 @@ export interface Player {
   preservesPitch?(rate: number): boolean;
   /** OPTIONAL: analyser on the backing track (pre-volume) for visuals; null when unavailable. */
   analyser?(): AnalyserNode | null;
+  /**
+   * OPTIONAL (added for replays, backward compatible). Extra mono/stereo buffers played on the song
+   * clock next to the backing, e.g. a recorded voice: sample 0 of `buffer` sounds at song time `at`.
+   * Takes effect on the next play()/seek(); pass [] to clear.
+   */
+  setOverlay?(tracks: OverlayTrack[]): void;
+}
+
+/** See `Player.setOverlay`. */
+export interface OverlayTrack {
+  buffer: AudioBuffer;
+  /** song time (s) of the buffer's first sample */
+  at: number;
+  /** linear gain, default 1 */
+  gain?: number;
+}
+
+/**
+ * A recorded take: raw mic samples (pre-gain, mono, 16-bit) on the SONG timeline:
+ * `samples[i]` was sung at song time `t0 + i / sampleRate` (mic latency compensated like PitchFrame.t).
+ */
+export interface VoiceTake {
+  sampleRate: number;
+  t0: number;
+  samples: Int16Array;
+}
+
+/** Live recorder of one mic (see `MicInput.record`). */
+export interface VoiceRecorder {
+  /** only chunks arriving while active are kept (the stage turns it off while paused) */
+  active: boolean;
+  /** seconds of song timeline covered so far */
+  readonly seconds: number;
+  /** contiguous copy of what was recorded, or null */
+  take(): VoiceTake | null;
+  /** drop everything (restart) */
+  reset(): void;
+  /** stop capturing and free the audio nodes (take() still works afterwards) */
+  stop(): void;
 }
 
 /** A live mic input for one singer. */
@@ -66,6 +105,11 @@ export interface MicInput {
   /** latency in ms subtracted from frame time; persisted per device by the engine */
   latencyMs: number;
   stop(): void;
+  /**
+   * OPTIONAL (added for replays, backward compatible): record this mic's raw signal (pre-gain, mono)
+   * aligned to song time, in memory (16-bit, at most `maxSec`, default 15 min). Stops with the mic.
+   */
+  record?(opts?: { maxSec?: number }): VoiceRecorder;
 }
 
 export interface AudioEngine {
