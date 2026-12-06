@@ -4,8 +4,12 @@ import { useSettings, DEFAULT_LATENCY_MS, UI_SCALES, type UiScale } from "../../
 import { useRouter } from "../../state/router";
 import { useLibraryStore } from "../../state/library";
 import { toast } from "../../state/toasts";
-import { Button, Card, Field, Select, Slider, Tabs, Toggle, Badge } from "../components";
-import { IconFolder, IconMic, IconWave, IconExpand, IconLink, IconLibrary, IconSparkle } from "../Icons";
+import { Button, Card, Field, Select, Slider, Tabs, Toggle, Badge, Avatar } from "../components";
+import { IconFolder, IconMic, IconWave, IconExpand, IconLink, IconLibrary, IconSparkle, IconUsers, IconTrash } from "../Icons";
+import { useScores, useScoresLoaded, sortedSingers } from "../../state/scores";
+import { PLAYER_COLORS } from "../../state/party";
+import { fmtScore } from "../Scores";
+import "../scores.css";
 import { useMics, micOptions, DIFFICULTY_OPTIONS, CHANNEL_OPTIONS } from "../hooks";
 import "./settings.css";
 
@@ -233,7 +237,45 @@ export function SettingsScreen() {
             computer.
           </div>
         </Card>
+
+        <SingersCard />
       </div>
     </div>
+  );
+}
+
+/** Everyone who sang here before: songs sung, best titles. Used for quick picks in the song sheet. */
+function SingersCard() {
+  useScoresLoaded();
+  const singers = useScores((s) => s.singers);
+  const forget = useScores((s) => s.forgetSinger);
+  const list = sortedSingers(singers);
+  return (
+    <Card className="settings__card">
+      <h2 className="section-title">
+        <IconUsers /> Singers
+      </h2>
+      {list.length === 0 ? (
+        <div className="muted">Nobody has sung yet. Names you sing under show up here and as quick picks on every song.</div>
+      ) : (
+        <ul className="singers-list" data-testid="singers-list">
+          {list.map((sg, i) => (
+            <li key={sg.name} className="singers-list__row">
+              <Avatar name={sg.name} color={PLAYER_COLORS[i % PLAYER_COLORS.length]} size="sm" />
+              <div>
+                <b>{sg.name}</b>
+                <div className="singers-list__best">
+                  {sg.best.length ? sg.best.map((b) => `${b.title} ${fmtScore(b.score)}`).join(" · ") : "—"}
+                </div>
+              </div>
+              <span className="muted">
+                {sg.songs} {sg.songs === 1 ? "song" : "songs"}
+              </span>
+              <Button size="sm" variant="ghost" icon={<IconTrash />} aria-label={`Forget ${sg.name}`} onClick={() => forget(sg.name)} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
   );
 }

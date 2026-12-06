@@ -16,6 +16,7 @@ import {
   cloneSong,
   deleteNotes,
   ensureBeatResolution,
+  snapToSaved,
   findRepeats,
   getNote,
   isUncertain,
@@ -693,7 +694,8 @@ export function EditorScreen(props: EditorScreenProps) {
     const song = H.present.song;
     try {
       setBusy("Saving…");
-      const out = ensureBeatResolution(song); // keep ms edits that are finer than one UltraStar beat
+      // keep ms edits that are finer than one UltraStar beat, and show exactly the times the file holds
+      const out = snapToSaved(ensureBeatResolution(song));
       writeUltraStar(out); // validates the chart serialises before touching disk
       const saved: SongEntry = {
         ...entry,
@@ -703,7 +705,11 @@ export function EditorScreen(props: EditorScreenProps) {
         meta: { ...entry.meta, edited: true },
       };
       await pf.saveSong(saved);
-      savedSong.current = song;
+      if (H.present.song === song) {
+        // what you see after saving == what a reload shows (no undo step: same edit, on the grid)
+        if (out !== song) H.replace({ ...H.present, song: out });
+        savedSong.current = out;
+      } else savedSong.current = song;
       lastSaved.current = saved;
       bump();
       flash("Saved", "ok");
@@ -1172,7 +1178,9 @@ export function EditorScreen(props: EditorScreenProps) {
                       {one.text.replace(/ /g, "·") || "∅"}
                     </button>
                   </Field>
-                  <Field label="Start">{one.start.toFixed(3)} s</Field>
+                  <Field label="Start" testId="editor-selection-start">
+                    {one.start.toFixed(3)} s
+                  </Field>
                   <Field label="Length">{Math.round(one.duration * 1000)} ms</Field>
                   <Field label="Pitch">{noteName(one.pitch)}</Field>
                   <Field label="Type">
@@ -1393,11 +1401,11 @@ export function EditorScreen(props: EditorScreenProps) {
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({ label, children, testId }: { label: string; children: React.ReactNode; testId?: string }) {
   return (
     <div className="ke-field">
       <label>{label}</label>
-      <div>{children}</div>
+      <div data-testid={testId}>{children}</div>
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { installNav, focusFirst } from "./ui/nav";
 import { ToastHost } from "./ui/components";
 import { TopBar } from "./ui/TopBar";
 import { StageBackdrop } from "./ui/StageBackdrop";
+import { HighScoreBanner } from "./ui/HighScoreBanner";
 import { LibraryScreen } from "./ui/screens/LibraryScreen";
 import { ImportScreen } from "./ui/screens/ImportScreen";
 import { SettingsScreen } from "./ui/screens/SettingsScreen";
@@ -171,14 +172,18 @@ function Immersive({ route }: { route: Route }) {
           key={route.entry.id + route.players.map((p) => p.name).join()}
           entry={route.entry}
           players={route.players}
-          onFinish={(results) => singFinished(route.entry, route.players, results, route.origin)}
+          practice={route.practice}
+          onFinish={(results) => singFinished(route.entry, route.players, results, route.origin, { practice: route.practice })}
           onQuit={() => singQuit(route.origin)}
         />
       );
     }
     case "results":
       return (
-        <ResultsScreen entry={route.entry} players={route.players} results={route.results} onContinue={() => resultsContinue(route.origin)} />
+        <>
+          <ResultsScreen entry={route.entry} players={route.players} results={route.results} onContinue={() => resultsContinue(route.origin)} />
+          <HighScoreBanner entry={route.entry} players={route.players} results={route.results} />
+        </>
       );
     case "editor":
       return <EditorScreen entry={route.entry} onClose={(saved) => editorClosed(saved)} />;

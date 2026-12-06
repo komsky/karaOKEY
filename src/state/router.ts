@@ -15,7 +15,7 @@ export type Route =
   | { name: "party" }
   | { name: "nextUp" }
   | { name: "leaderboard"; final?: boolean }
-  | { name: "sing"; entry: SongEntry; players: PlayerSetup[]; origin: SingOrigin }
+  | { name: "sing"; entry: SongEntry; players: PlayerSetup[]; origin: SingOrigin; practice?: boolean }
   | { name: "results"; entry: SongEntry; players: PlayerSetup[]; results: ScoreState[]; origin: SingOrigin }
   | { name: "editor"; entry: SongEntry };
 

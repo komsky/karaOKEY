@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SongEntry } from "../../chart/types";
-import { useLibraryStore, songDuration, fmtDuration, isDuet, filterSongs } from "../../state/library";
+import { useLibraryStore, useSongDuration, fmtDuration, isDuet, filterSongs, libraryFocus } from "../../state/library";
+import { useScoresLoaded } from "../../state/scores";
 import { useRouter } from "../../state/router";
 import { useParty } from "../../state/party";
 import { Button, Tabs, Kbd, Badge } from "../components";
@@ -9,6 +10,7 @@ import { SongSheet } from "./SongSheet";
 import { Cover, useCoverUrl } from "../Cover";
 import { IconImport, IconLink, IconSearch, IconPlay, IconParty, IconClose } from "../Icons";
 import { usePreview } from "../preview";
+import { focusEl } from "../nav";
 import "./library.css";
 
 type SortKey = "recent" | "title" | "artist" | "ready";
@@ -42,6 +44,7 @@ export function LibraryScreen() {
   const [open, setOpen] = useState<SongEntry | null>(null);
   const [focused, setFocused] = useState<SongEntry | null>(null);
   const previewId = usePreview((s) => s.id);
+  useScoresLoaded();
 
   const shown = useMemo(() => {
     return sortSongs(filterSongs(songs, q), sort);
@@ -50,12 +53,15 @@ export function LibraryScreen() {
   const spot = focused ?? shown[0];
   const gridRef = useRef<HTMLDivElement>(null);
   const hasSongs = shown.length > 0;
-  // land on the first song as soon as the library has loaded (remote-friendly)
+  // the card to land on: the song just sung / edited / browsed, else the first one (remote-friendly)
+  const homeId = shown.some((e) => e.id === libraryFocus.songId) ? libraryFocus.songId : shown[0]?.id;
   useEffect(() => {
     if (!hasSongs) return;
     const a = document.activeElement;
-    if (!a || a === document.body || (a as HTMLElement).classList?.contains("search__input") && !q) {
-      gridRef.current?.querySelector<HTMLElement>(".song-card")?.focus({ preventScroll: true });
+    if (!a || a === document.body || ((a as HTMLElement).classList?.contains("search__input") && !q) || a.closest(".topbar")) {
+      const grid = gridRef.current;
+      const card = (homeId && grid?.querySelector<HTMLElement>(`.song-card[data-song-id="${CSS.escape(homeId)}"]`)) || grid?.querySelector<HTMLElement>(".song-card");
+      if (card) focusEl(card);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasSongs]);
@@ -145,8 +151,16 @@ export function LibraryScreen() {
         {loading && songs.length === 0
           ? Array.from({ length: 8 }, (_, i) => <div key={i} className="song-skel" />)
           : shown.map((e, i) => (
-              <div role="listitem" key={e.id} onFocus={() => setFocused(e)} onMouseEnter={() => setFocused(e)}>
-                <SongCard entry={e} autoFocusNav={i === 0} onOpen={setOpen} />
+              <div
+                role="listitem"
+                key={e.id}
+                onFocus={() => {
+                  setFocused(e);
+                  libraryFocus.songId = e.id;
+                }}
+                onMouseEnter={() => setFocused(e)}
+              >
+                <SongCard entry={e} autoFocusNav={homeId ? e.id === homeId : i === 0} onOpen={setOpen} />
               </div>
             ))}
       </div>
@@ -175,6 +189,7 @@ function Spotlight({ entry, playing, count, ready }: { entry: SongEntry; playing
   const url = useCoverUrl(entry);
   const h = entry.song.header;
   const lines = entry.song.tracks[0]?.lines.length ?? 0;
+  const dur = useSongDuration(entry);
   const lyric = (entry.song.tracks[0]?.lines ?? [])
     .slice(0, 3)
     .map((l) => l.notes.map((n) => n.text.replace(/~/g, "")).join("").trim())
@@ -196,7 +211,7 @@ function Spotlight({ entry, playing, count, ready }: { entry: SongEntry; playing
           {isDuet(entry) && <Badge tone="p2">Duet</Badge>}
           {h.language && <Badge>{h.language}</Badge>}
           <span className="muted">
-            {fmtDuration(songDuration(entry))} · {lines} lines
+            {fmtDuration(dur)} · {lines} lines
             {entry.meta?.styleTags ? ` · ${entry.meta.styleTags}` : ""}
           </span>
         </div>

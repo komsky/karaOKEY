@@ -5,6 +5,7 @@
  * Times are seconds (song time), pitches MIDI, exactly like src/chart/types.ts.
  */
 import type { AlignedWord, Analysis, Line, Note, NoteKind, Song } from "../chart/types";
+import { parseUltraStar, writeUltraStar, refreshLine } from "../chart";
 
 export interface NoteRef {
   line: number;
@@ -535,23 +536,38 @@ export function trustWords(analysis: Analysis, song: Song): Analysis {
 
 /**
  * UltraStar stores beats, so edits finer than one beat would be rounded away on save.
- * If any note does not sit on the beat grid (±2 ms), multiply BPM by the smallest integer k that makes
- * one beat <= maxBeatSec (old beats map exactly to k*beat, so untouched notes stay put) and re-derive beats.
+ * If any note does not sit on the beat grid (within 1 µs), multiply BPM by an integer k
+ * (old beats map exactly to k*beat, so untouched notes stay put) and re-derive beats.
+ * k is the smallest value that makes one beat <= maxBeatSec AND puts every note exactly on the grid
+ * (e.g. 10 ms nudges on a 480 BPM chart need k = 16); when no k up to a beat of finestBeatSec does,
+ * the finest grid is used, so a saved time is never more than finestBeatSec / 2 from what was edited.
+ * Use `snapToSaved` afterwards to show exactly the times that the file will hold.
  */
-export function ensureBeatResolution(song: Song, maxBeatSec = 0.01): Song {
+export function ensureBeatResolution(song: Song, maxBeatSec = 0.01, finestBeatSec = 0.001): Song {
   const h = song.header;
   const bs = 60 / (h.bpm * 4);
-  const onGrid = (t: number) => {
-    const b = (t - h.gap / 1000) / bs;
-    return Math.abs(b - Math.round(b)) * bs < 0.002;
-  };
+  const gapS = h.gap / 1000;
   const all = song.tracks.flatMap((t) => t.lines.flatMap((l) => l.notes));
-  if (all.every((n) => onGrid(n.start) && onGrid(n.start + n.duration))) return song;
-  const k = Math.max(1, Math.ceil(bs / maxBeatSec - 1e-9));
+  const fits = (k: number) => {
+    const nbs = bs / k;
+    const on = (t: number) => {
+      const b = (t - gapS) / nbs;
+      return Math.abs(b - Math.round(b)) * nbs < 1e-6;
+    };
+    return all.every((n) => on(n.start) && on(n.start + n.duration));
+  };
+  if (fits(1)) return song;
+  const kMin = Math.max(1, Math.ceil(bs / maxBeatSec - 1e-9));
+  const kMax = Math.max(kMin, Math.ceil(bs / finestBeatSec - 1e-9));
+  let k = kMax;
+  for (let c = kMin; c <= kMax; c++)
+    if (fits(c)) {
+      k = c;
+      break;
+    }
   const s = cloneSong(song);
   s.header.bpm = h.bpm * k;
   const nbs = bs / k;
-  const gapS = s.header.gap / 1000;
   for (const t of s.tracks)
     for (const l of t.lines)
       for (const n of l.notes) {
@@ -560,5 +576,45 @@ export function ensureBeatResolution(song: Song, maxBeatSec = 0.01): Song {
         n.beat = b0;
         n.beats = Math.max(n.kind === "freestyle" ? 0 : 1, b1 - b0);
       }
+  return s;
+}
+
+/**
+ * The song exactly as it will read back from disk: note times re-derived from the written beats
+ * (write -> parse round trip), everything else (selection-relevant structure, confidences) kept.
+ * Returns the input unchanged when nothing moved, or when the round trip changes the structure.
+ */
+export function snapToSaved(song: Song): Song {
+  let back: Song;
+  try {
+    back = parseUltraStar(writeUltraStar(song));
+  } catch {
+    return song;
+  }
+  const s = cloneSong(song);
+  let moved = false;
+  for (let ti = 0; ti < s.tracks.length; ti++) {
+    const mine = s.tracks[ti].lines.filter((l) => l.notes.length);
+    const theirs = back.tracks[ti]?.lines ?? [];
+    if (mine.length !== theirs.length) return song;
+    for (let li = 0; li < mine.length; li++) {
+      const a = mine[li].notes;
+      const b = theirs[li].notes;
+      if (a.length !== b.length) return song;
+      for (let ni = 0; ni < a.length; ni++) {
+        const n = a[ni];
+        const m = b[ni];
+        if (Math.abs(n.start - m.start) > 1e-9 || Math.abs(n.duration - m.duration) > 1e-9) moved = true;
+        n.start = m.start;
+        n.duration = m.duration;
+        n.beat = m.beat;
+        n.beats = m.beats;
+      }
+      refreshLine(mine[li]);
+    }
+  }
+  if (!moved) return song;
+  s.header.bpm = back.header.bpm;
+  s.header.gap = back.header.gap;
   return s;
 }

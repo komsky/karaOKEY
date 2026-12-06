@@ -276,3 +276,26 @@ describe("save resolution", () => {
     expect(n1.beat).toBe(150); // untouched note maps exactly (old beat 30 * 5)
   });
 });
+
+describe("save shows what reloads", () => {
+  it("finds an exact finer grid for 10 ms nudges and snapToSaved matches a reload", async () => {
+    const { ensureBeatResolution, snapToSaved } = await import("./model");
+    const { parseUltraStar, writeUltraStar } = await import("../chart");
+    const s = song();
+    s.header.bpm = 480; // 31.25 ms beats
+    s.header.gap = 0;
+    for (const l of s.tracks[0].lines)
+      for (const n of l.notes) {
+        n.start = Math.round(n.start / 0.03125) * 0.03125;
+        n.duration = Math.max(1, Math.round(n.duration / 0.03125)) * 0.03125;
+        n.beat = undefined;
+        n.beats = undefined;
+      }
+    const moved = moveNotes({ song: s, track: 0, sel: [] }, [{ line: 0, note: 0 }], 0.02).song;
+    const want = moved.tracks[0].lines[0].notes[0].start;
+    const out = snapToSaved(ensureBeatResolution(moved));
+    const back = parseUltraStar(writeUltraStar(out));
+    expect(out.tracks[0].lines[0].notes[0].start).toBeCloseTo(want, 6);
+    expect(back.tracks[0].lines[0].notes[0].start).toBeCloseTo(out.tracks[0].lines[0].notes[0].start, 9);
+  });
+});

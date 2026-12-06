@@ -4,10 +4,12 @@ import type { Difficulty } from "../../score/types";
 import { Modal, Button, Tabs, Badge, Select, Avatar } from "../components";
 import { Cover } from "../Cover";
 import { StatusBadge } from "../SongCard";
-import { IconDuet, IconEdit, IconMic, IconQueue, IconSwords, IconPlay, IconPause, IconWave } from "../Icons";
+import { IconDuet, IconEdit, IconMic, IconQueue, IconSwords, IconPlay, IconPause, IconWave, IconTrophy, IconSparkle } from "../Icons";
 import { useSettings } from "../../state/settings";
 import { useParty, type SingMode, PLAYER_COLORS } from "../../state/party";
-import { fmtDuration, isDuet, songDuration } from "../../state/library";
+import { fmtDuration, isDuet, useSongDuration } from "../../state/library";
+import { useScores, useSongScores, sortedSingers, nameKey } from "../../state/scores";
+import { HighScoreTable, fmtScore } from "../Scores";
 import { startQuickSing, openEditor } from "../../state/flow";
 import { useRouter } from "../../state/router";
 import { toast } from "../../state/toasts";
@@ -54,27 +56,68 @@ function SheetBody({ entry, onClose }: { entry: SongEntry; onClose: () => void }
     },
   ]);
   useEffect(() => () => stopPreview(), []);
+  const dur = useSongDuration(entry);
+  const top = useSongScores(entry.id);
+  const singerMap = useScores((s) => s.singers);
 
   const count = mode === "solo" ? 1 : 2;
   const h = entry.song.header;
   const update = (i: number, patch: Partial<Draft>) => setDrafts((d) => d.map((x, j) => (j === i ? { ...x, ...patch } : x)));
 
-  const sing = () => {
-    const players: PlayerSetup[] = drafts.slice(0, count).map((d, i) => ({
-      name: d.name.trim() || `Singer ${i + 1}`,
-      color: PLAYER_COLORS[i],
-      difficulty: d.difficulty,
-      micDeviceId: d.micDeviceId === "default" ? undefined : d.micDeviceId,
-      channel: d.channel,
-      trackIndex: mode === "duet" ? i : 0,
-    }));
+  const remember = () => {
     // remember singer 1 for next time
     if (drafts[0].name.trim()) settings.set("playerName", drafts[0].name.trim());
     if (drafts[0].micDeviceId !== (settings.micDeviceId ?? "default"))
       settings.set("micDeviceId", drafts[0].micDeviceId === "default" ? undefined : drafts[0].micDeviceId);
     if (drafts[0].channel !== settings.micChannel) settings.set("micChannel", drafts[0].channel);
+  };
+  const setupFor = (d: Draft, i: number, trackIndex: number): PlayerSetup => ({
+    name: d.name.trim() || `Singer ${i + 1}`,
+    color: PLAYER_COLORS[i],
+    difficulty: d.difficulty,
+    micDeviceId: d.micDeviceId === "default" ? undefined : d.micDeviceId,
+    channel: d.channel,
+    trackIndex,
+  });
+
+  const sing = () => {
+    const players: PlayerSetup[] = drafts.slice(0, count).map((d, i) => setupFor(d, i, mode === "duet" ? i : 0));
+    remember();
     onClose();
     startQuickSing(entry, players);
+  };
+
+  /** practice: one singer, guide vocal on, loop/slow-down; the score is shown but never saved */
+  const practice = () => {
+    remember();
+    onClose();
+    startQuickSing(entry, [setupFor(drafts[0], 0, 0)], { practice: true });
+  };
+
+  // quick picks: party singers first, then everyone who sang before (most recent first)
+  const picks = (() => {
+    const seen = new Set<string>();
+    const out: { key: string; name: string; color: string; songs?: number; best?: string; party?: (typeof partyPlayers)[number] }[] = [];
+    partyPlayers.forEach((p) => {
+      seen.add(nameKey(p.name));
+      const st = singerMap[nameKey(p.name)];
+      out.push({ key: "p" + p.id, name: p.name, color: p.color, songs: st?.songs, best: st?.best[0]?.title, party: p });
+    });
+    sortedSingers(singerMap).forEach((sg, i) => {
+      if (seen.has(nameKey(sg.name))) return;
+      seen.add(nameKey(sg.name));
+      out.push({ key: "s" + nameKey(sg.name), name: sg.name, color: PLAYER_COLORS[(partyPlayers.length + i) % PLAYER_COLORS.length], songs: sg.songs, best: sg.best[0]?.title });
+    });
+    return out.slice(0, 10);
+  })();
+  const pick = (pk: (typeof picks)[number]) => {
+    const active = drafts.slice(0, count);
+    if (active.some((d) => d.name === pk.name)) return;
+    // solo: replace singer 1; duel/duet: fill a placeholder "Singer N" slot first, else singer 2
+    const placeholder = active.findIndex((d) => /^Singer \d+$/.test(d.name.trim()));
+    const slot = count === 1 ? 0 : placeholder >= 0 ? placeholder : 1;
+    const p = pk.party;
+    update(slot, p ? { name: p.name, difficulty: p.difficulty, micDeviceId: p.micDeviceId ?? "default", channel: p.channel } : { name: pk.name });
   };
 
   const modes = [
@@ -99,7 +142,7 @@ function SheetBody({ entry, onClose }: { entry: SongEntry; onClose: () => void }
           </h2>
           <div className="sheet__artist">{h.artist}</div>
           <div className="muted">
-            {fmtDuration(songDuration(entry))} · {entry.song.tracks[0]?.lines.length ?? 0} lines
+            <span data-testid="sheet-duration">{fmtDuration(dur)}</span> · {entry.song.tracks[0]?.lines.length ?? 0} lines
             {h.language ? ` · ${h.language}` : ""}
           </div>
           <div className="row">
@@ -169,30 +212,42 @@ function SheetBody({ entry, onClose }: { entry: SongEntry; onClose: () => void }
               </div>
             </div>
           ))}
-          {partyPlayers.length > 0 && (
-            <div className="row sheet__quickpick">
-              <span className="muted">Party singers:</span>
-              {partyPlayers.map((p) => (
+          {picks.length > 0 && (
+            <div className="row sheet__quickpick" data-testid="sheet-singers" role="group" aria-label="Singers">
+              <span className="muted">Singers:</span>
+              {picks.map((p) => (
                 <Button
-                  key={p.id}
+                  key={p.key}
                   size="sm"
                   variant="ghost"
-                  onClick={() => {
-                    const slot = drafts.slice(0, count).findIndex((d) => d.name === p.name) >= 0 ? -1 : count === 1 ? 0 : drafts[0].name === p.name ? 1 : 0;
-                    if (slot >= 0) update(slot, { name: p.name, difficulty: p.difficulty, micDeviceId: p.micDeviceId ?? "default", channel: p.channel });
-                  }}
+                  onClick={() => pick(p)}
+                  title={p.songs ? `${p.songs} ${p.songs === 1 ? "song" : "songs"} sung${p.best ? ` · best: ${p.best}` : ""}` : undefined}
                 >
-                  <Avatar name={p.name} color={p.color} size="sm" /> {p.name}
+                  <span className="singer-chip">
+                    <Avatar name={p.name} color={p.color} size="sm" /> {p.name}
+                    {p.songs ? <span className="singer-chip__n">· {p.songs} {p.songs === 1 ? "song" : "songs"}</span> : null}
+                  </span>
                 </Button>
               ))}
             </div>
           )}
         </div>
+
+        <section className="hs-section" aria-labelledby="sheet-hs-title">
+          <div className="hs-section__head" id="sheet-hs-title">
+            <IconTrophy /> High scores
+            {top[0] && <span className="muted hs-section__best">· best {fmtScore(top[0].score)}</span>}
+          </div>
+          <HighScoreTable scores={top} />
+        </section>
       </div>
 
       <div className="sheet__actions">
         <Button variant="primary" size="xl" icon={<IconMic />} onClick={sing} autoFocusNav>
           Sing
+        </Button>
+        <Button size="lg" variant="cyan" icon={<IconSparkle />} onClick={practice} data-testid="sheet-practice" title="Guide vocal on, L loops a line, S slows down. Scores are not saved.">
+          Practice
         </Button>
         <Button
           size="lg"

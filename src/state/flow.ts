@@ -4,17 +4,20 @@ import type { ScoreState } from "../score/types";
 import type { PlayerSetup } from "../ui/deps";
 import { useRouter } from "./router";
 import { useParty, playerSetupsFor } from "./party";
-import { useLibraryStore } from "./library";
+import { useLibraryStore, libraryFocus } from "./library";
 import { toast } from "./toasts";
+import { recordRun, isPracticeResult } from "./scores";
 import { stopPreview } from "../ui/preview";
 
-export function startQuickSing(entry: SongEntry, players: PlayerSetup[]) {
+export function startQuickSing(entry: SongEntry, players: PlayerSetup[], opts: { practice?: boolean } = {}) {
   stopPreview();
-  useRouter.getState().go({ name: "sing", entry, players, origin: "quick" });
+  libraryFocus.songId = entry.id;
+  useRouter.getState().go({ name: "sing", entry, players, origin: "quick", ...(opts.practice ? { practice: true } : {}) });
 }
 
 export function openEditor(entry: SongEntry) {
   stopPreview();
+  libraryFocus.songId = entry.id;
   useRouter.getState().go({ name: "editor", entry });
 }
 
@@ -60,8 +63,17 @@ export function partyStartHead() {
   useRouter.getState().replace({ name: "sing", entry, players, origin: "party" });
 }
 
-export function singFinished(entry: SongEntry, players: PlayerSetup[], results: ScoreState[], origin: "quick" | "party") {
-  if (origin === "party") useParty.getState().record(entry, players, results);
+export function singFinished(
+  entry: SongEntry,
+  players: PlayerSetup[],
+  results: ScoreState[],
+  origin: "quick" | "party",
+  opts: { practice?: boolean } = {},
+) {
+  // practice runs are shown but never saved: no high scores, no singer stats, no party leaderboard
+  const practice = !!opts.practice || isPracticeResult(results);
+  if (origin === "party" && !practice) useParty.getState().record(entry, players, results);
+  void recordRun(entry, players, results, practice);
   useRouter.getState().replace({ name: "results", entry, players, results, origin });
 }
 

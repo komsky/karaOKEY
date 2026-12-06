@@ -1,4 +1,6 @@
+import { useEffect } from "react";
 import { useRouter, type RouteName } from "../state/router";
+import { focusFirst } from "./nav";
 import { useParty } from "../state/party";
 import { useSettings } from "../state/settings";
 import { platform } from "./deps";
@@ -35,8 +37,32 @@ export function Logo() {
   );
 }
 
+/** set while a top-bar tab click changes the route (focus may stay on the tab then) */
+let viaTab = false;
+
+/**
+ * Esc / back from Settings, Add songs or Party lands focus in the content (the library card you
+ * were on), not on the top-bar tab that opened the screen.
+ */
+function useFocusContentOnBack(route: RouteName) {
+  useEffect(() => {
+    if (viaTab) {
+      viaTab = false;
+      return;
+    }
+    const t = setTimeout(() => {
+      const a = document.activeElement;
+      if (a && a !== document.body && !a.closest(".topbar") && document.contains(a)) return;
+      const main = document.querySelector<HTMLElement>("main[data-screen]");
+      if (main && !document.querySelector("[data-nav-scope]")) focusFirst(main);
+    }, 80);
+    return () => clearTimeout(t);
+  }, [route]);
+}
+
 export function TopBar() {
   const route = useRouter((s) => s.route.name);
+  useFocusContentOnBack(route);
   const tab = useRouter((s) => s.tab);
   const players = useParty((s) => s.players.length);
   const queued = useParty((s) => s.queue.length);
@@ -52,7 +78,10 @@ export function TopBar() {
             type="button"
             className={cx("topbar__tab", active === t.name && "is-active")}
             aria-current={active === t.name ? "page" : undefined}
-            onClick={() => tab({ name: t.name } as never)}
+            onClick={() => {
+              if (t.name !== route) viaTab = true;
+              tab({ name: t.name } as never);
+            }}
           >
             {t.icon}
             {t.label}
