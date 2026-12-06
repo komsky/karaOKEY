@@ -1674,6 +1674,7 @@ export class StageEngine {
     l.cur.textContent = "";
     l.next.textContent = "";
     l.cur.style.fontSize = "";
+    l.cur.classList.remove("kst-two");
     const line = l.lines[i];
     if (line) {
       for (const n of line.notes) {
@@ -1683,16 +1684,61 @@ export class StageEngine {
         const hi = el("span", "kst-hi", s, txt);
         l.syls.push({ el: s, hi, note: n, lastP: -1, active: false });
       }
-      // fit
-      const avail = l.lyr.clientWidth * 0.96;
-      const w = l.cur.scrollWidth;
-      if (w > avail && w > 0) l.cur.style.fontSize = (l.baseFont * avail) / w + "px";
     }
     const nx = l.lines[i + 1];
     l.next.textContent = nx ? nx.notes.map((n) => sylText(n.text)).join("") : "";
+    l.next.style.fontSize = "";
+    if (line) this.fitLine(l);
+    // next-line preview: shrink up to 30%, then ellipsis
+    const availN = l.lyr.clientWidth * 0.96;
+    const wn = l.next.scrollWidth;
+    if (wn > availN && wn > 0) l.next.style.fontSize = `calc(var(--fsn) * ${Math.max(0.7, availN / wn).toFixed(3)})`;
     l.cur.classList.remove("kst-enter");
     void l.cur.offsetWidth;
     l.cur.classList.add("kst-enter");
+  }
+
+  /**
+   * Auto-fit the current line: keep the base size when it fits; shrink a little (down to 80%) when
+   * it is slightly too wide; otherwise wrap into two rows balanced at a word boundary (then shrink
+   * as needed, also to fit the lyrics box height).
+   */
+  private fitLine(l: Lane) {
+    const avail = l.lyr.clientWidth * 0.96;
+    const w = l.cur.scrollWidth;
+    if (!(w > avail) || !l.syls.length) return;
+    if (avail / w >= 0.8) {
+      l.cur.style.fontSize = (l.baseFont * avail) / w + "px";
+      return;
+    }
+    const widths = l.syls.map((s) => s.el.getBoundingClientRect().width);
+    // measure the other rows before restructuring (the flex box squeezes them once the line wraps)
+    const room = l.lyr.clientHeight - l.next.offsetHeight - l.dots.offsetHeight - this.vmin * 1.4;
+    const total = widths.reduce((a, b) => a + b, 0);
+    // break candidates: before a syllable that starts a new word
+    let best = -1, bestMax = Infinity, acc = 0;
+    for (let k = 1; k < l.syls.length; k++) {
+      acc += widths[k - 1];
+      const a = l.syls[k - 1].note.text, b = l.syls[k].note.text;
+      if (!(/\s$/.test(a) || /^\s/.test(b))) continue;
+      const mx = Math.max(acc, total - acc);
+      if (mx < bestMax) (bestMax = mx), (best = k);
+    }
+    if (best < 0) {
+      l.cur.style.fontSize = (l.baseFont * avail) / w + "px"; // one huge word: shrink only
+      return;
+    }
+    const r1 = el("span", "kst-row", l.cur);
+    const r2 = el("span", "kst-row", l.cur);
+    l.syls.forEach((s, k) => (k < best ? r1 : r2).appendChild(s.el));
+    // trailing/leading spaces at the break would offset the centring
+    for (const c of l.syls[best - 1].el.children) c.textContent = (c.textContent ?? "").trimEnd();
+    for (const c of l.syls[best].el.children) c.textContent = (c.textContent ?? "").trimStart();
+    l.cur.classList.add("kst-two");
+    const byW = avail / bestMax;
+    const byH = room / (2 * 1.12 * l.baseFont);
+    const k = Math.min(1, byW, byH);
+    if (k < 1) l.cur.style.fontSize = l.baseFont * k + "px";
   }
 
   private updateDom(now: number, dt: number) {

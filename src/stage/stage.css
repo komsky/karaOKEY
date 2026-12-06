@@ -165,3 +165,16 @@
 .kst-hasvideo .kst-bg-glow { display: none; }
 /* extra shade behind the lyrics so text stays readable over bright footage */
 .kst-hasvideo .kst-vignette { background: radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 50%, rgba(5,3,14,0.7) 100%), linear-gradient(180deg, rgba(5,3,14,0.25) 0%, rgba(5,3,14,0) 20%, rgba(5,3,14,0) 55%, rgba(5,3,14,0.6) 75%, rgba(5,3,14,0.7) 100%); }
+
+/* ---------- long lines: two balanced rows (StageEngine.fitLine) ---------- */
+.kst-cur.kst-two { display: flex; flex-direction: column; align-items: center; line-height: 1.12; }
+.kst-row { display: block; white-space: nowrap; }
+
+/* ---------- high-contrast lyrics (bright themes, background video) ---------- */
+.kst-hc .kst-lo, .kst-hasvideo .kst-lo { color: #F4F1FF; -webkit-text-stroke: 0.075em rgba(10,5,20,0.92); paint-order: stroke fill;
+  text-shadow: 0 0.05em 0.18em rgba(0,0,0,0.75); }
+.kst-hc .kst-hi, .kst-hasvideo .kst-hi { -webkit-text-stroke: 0.075em rgba(10,5,20,0.92); paint-order: stroke fill;
+  text-shadow: 0 0 0.22em color-mix(in srgb, var(--pc) 70%, transparent), 0 0.05em 0.18em rgba(0,0,0,0.6); }
+.kst-hc .kst-gold .kst-lo, .kst-hasvideo .kst-gold .kst-lo { color: #FFE08F; }
+.kst-hc .kst-next, .kst-hasvideo .kst-next { color: rgba(236,230,255,0.82); -webkit-text-stroke: 0.06em rgba(10,5,20,0.85); paint-order: stroke fill; }
+.kst-lyrics > .kst-dots, .kst-lyrics > .kst-next { flex-shrink: 0; }

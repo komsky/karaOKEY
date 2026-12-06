@@ -40,6 +40,21 @@ async function loadEntry(): Promise<SongEntry> {
 function tweak(e: SongEntry): SongEntry {
   const tags = q.get("tags");
   if (tags !== null) e = { ...e, meta: { ...e.meta, styleTags: tags } };
+  if (q.has("longline")) {
+    // a very long Polish line (wraps into two rows) + a slightly long one (shrinks), keeping line 0/1 timing
+    const LONG = "Przez |ca|łą |noc |tań|czy|li|śmy |na |da|chu |sta|rej |ka|mie|ni|cy, |śpie|wa|jąc |gło|śno |wszyst|kie |pio|sen|ki |z dzie|ciń|stwa";
+    const MID = "Zaśpie|wa|my |jesz|cze |raz |przy |świe|tle |księ|ży|ca |nad |Wi|słą";
+    const tr = e.song.tracks[0];
+    [LONG, MID].forEach((txt, li) => {
+      const ln = tr.lines[li];
+      if (!ln) return;
+      const syls = txt.split("|");
+      const d = (ln.end - ln.start) / syls.length;
+      const base = ln.notes[0]?.pitch ?? 60;
+      ln.notes = syls.map((t, i) => ({ start: ln.start + i * d, duration: d * 0.9, pitch: base + ((i * 2) % 5), text: t, kind: i === 9 ? "golden" : "normal" }));
+    });
+    (window as any).__longLineStart = tr.lines[0]?.start;
+  }
   const video = q.get("video");
   if (video) e.song.header.video = new URL(video, location.href).href;
   return e;
