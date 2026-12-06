@@ -42,6 +42,18 @@ export interface Player {
   setMixer(m: Partial<Mixer>): void;
   onEnded(cb: () => void): () => void;
   dispose(): void;
+  /**
+   * OPTIONAL (added M1, backward compatible). Prepare a pitch-preserving (time-stretched) version of
+   * the song for `rate` (0.25..1) in the background. Resolves true when `setRate(rate)` will play it
+   * at the original pitch, false when stretching failed / is unsupported (setRate then resamples,
+   * which lowers the key). `onProgress` gets 0..1. Calling setRate(rate) without preparing first
+   * still works: it resamples immediately and swaps to the stretched version once it is ready.
+   */
+  prepareRate?(rate: number, onProgress?: (p: number) => void): Promise<boolean>;
+  /** OPTIONAL: true when playback at `rate` keeps the original pitch right now (rate 1, or prepared). */
+  preservesPitch?(rate: number): boolean;
+  /** OPTIONAL: analyser on the backing track (pre-volume) for visuals; null when unavailable. */
+  analyser?(): AnalyserNode | null;
 }
 
 /** A live mic input for one singer. */

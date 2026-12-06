@@ -3,6 +3,7 @@
  */
 import type { AudioEngine, MicDevice, MicInput, Mixer, PitchFrame, Player } from "./types";
 import { PitchDetectorCore, type PitchDetectorOptions } from "./pitch";
+import { stretchAudioBuffer } from "./stretchRunner";
 // plain JS worklet, emitted as a static asset (no imports, so no bundling problems in worklet scope)
 import workletUrl from "./mic-worklet.js?url&no-inline";
 
@@ -370,26 +371,44 @@ export function detectOnsets(sig: Float32Array, sr: number, t0: number, times: n
   return Math.round(median(delays));
 }
 
+interface StretchSet {
+  backing?: AudioBuffer;
+  guide?: AudioBuffer;
+}
+
+/** how many slowed-down versions to keep (a 4-min song at 0.5x is ~180 MB of float samples per stem) */
+const STRETCH_CACHE = 2;
+
 class WebPlayer implements Player {
   private backing?: AudioBuffer;
   private guide?: AudioBuffer;
+  private backingIn: GainNode;
   private backingGain: GainNode;
   private guideGain: GainNode;
+  private tap: AnalyserNode | null = null;
   private sources: AudioBufferSourceNode[] = [];
   private startedCtx = 0;
   private offset = 0;
   private rate = 1;
+  /** true when the running sources play time-stretched buffers (playbackRate 1) */
+  private stretchedNow = false;
   private _playing = false;
   private lastNow = -Infinity;
   private token = 0;
+  /** bumps on load/dispose: in-flight stretch jobs for an older song are dropped */
+  private gen = 0;
+  private stretched = new Map<number, StretchSet>();
+  private pending = new Map<number, { p: Promise<boolean>; progress: Set<(p: number) => void>; signal: { cancelled: boolean } }>();
   private endedCbs = new Set<() => void>();
   private mixer: Mixer = { backing: 1, guide: 0, monitor: 0 };
   duration = 0;
 
   constructor(private engine: Engine) {
     const ctx = engine.ctx;
+    this.backingIn = ctx.createGain();
     this.backingGain = ctx.createGain();
     this.guideGain = ctx.createGain();
+    this.backingIn.connect(this.backingGain);
     this.backingGain.connect(ctx.destination);
     this.guideGain.connect(ctx.destination);
     this.applyMixer();
@@ -412,6 +431,7 @@ class WebPlayer implements Player {
   async load(src: { audio?: Src; instrumental?: Src; vocals?: Src }): Promise<void> {
     this.stopSources();
     this._playing = false;
+    this.dropStretched();
     const [audio, inst, voc] = await Promise.all([
       src.audio ? this.decode(src.audio) : undefined,
       src.instrumental ? this.decode(src.instrumental) : undefined,
@@ -424,6 +444,13 @@ class WebPlayer implements Player {
     this.duration = Math.max(this.backing?.duration ?? 0, this.guide?.duration ?? 0);
     this.offset = 0;
     this.lastNow = -Infinity;
+  }
+
+  private dropStretched() {
+    this.gen++;
+    for (const j of this.pending.values()) j.signal.cancelled = true;
+    this.pending.clear();
+    this.stretched.clear();
   }
 
   private stopSources() {
@@ -445,6 +472,81 @@ class WebPlayer implements Player {
     return this._playing ? this.offset + (ctxTime - this.startedCtx) * this.rate : this.offset;
   }
 
+  private static key(rate: number): number {
+    return Math.round(rate * 1000) / 1000;
+  }
+
+  preservesPitch(rate: number): boolean {
+    const k = WebPlayer.key(rate);
+    return k === 1 || this.stretched.has(k);
+  }
+
+  prepareRate(rate: number, onProgress?: (p: number) => void): Promise<boolean> {
+    const k = WebPlayer.key(Math.max(0.25, Math.min(1, rate || 1)));
+    if (k === 1 || this.stretched.has(k)) {
+      onProgress?.(1);
+      return Promise.resolve(k === 1 || !!this.stretched.get(k));
+    }
+    if (!this.backing) return Promise.resolve(false);
+    const running = this.pending.get(k);
+    if (running) {
+      if (onProgress) running.progress.add(onProgress);
+      return running.p;
+    }
+    const gen = this.gen;
+    const progress = new Set<(p: number) => void>();
+    if (onProgress) progress.add(onProgress);
+    const signal = { cancelled: false };
+    const ctx = this.engine.ctx;
+    const bufs = [this.backing, this.guide].filter((b): b is AudioBuffer => !!b);
+    const parts = bufs.map(() => 0);
+    const report = () => {
+      const p = parts.reduce((a, b) => a + b, 0) / parts.length;
+      for (const cb of progress) cb(p);
+    };
+    const t0 = performance.now();
+    const p = Promise.all(
+      bufs.map((b, i) =>
+        stretchAudioBuffer(ctx, b, k, (v) => {
+          parts[i] = v;
+          report();
+        }, signal),
+      ),
+    ).then(
+      (res) => {
+        this.pending.delete(k);
+        if (gen !== this.gen) return false;
+        const set: StretchSet = { backing: res[0].buffer, guide: this.guide ? res[1]?.buffer : undefined };
+        this.stretched.set(k, set);
+        while (this.stretched.size > STRETCH_CACHE) {
+          // evict the oldest rate that is not in use
+          const old = [...this.stretched.keys()].find((r) => r !== WebPlayer.key(this.rate));
+          if (old === undefined) break;
+          this.stretched.delete(old);
+        }
+        console.info(`[audio] time-stretch ${k}x ready in ${Math.round(performance.now() - t0)} ms (${res.map((r) => Math.round(r.ms) + " ms" + (r.inWorker ? " worker" : " main")).join(", ")})`);
+        // setRate(k) was called before the stretch was ready: swap in place now
+        if (WebPlayer.key(this.rate) === k && !this.stretchedNow && this._playing) this.play(this.position());
+        return true;
+      },
+      (e) => {
+        this.pending.delete(k);
+        if (!signal.cancelled) console.warn("[audio] time-stretch failed, falling back to resampling", e);
+        return false;
+      },
+    );
+    this.pending.set(k, { p, progress, signal });
+    return p;
+  }
+
+  /** buffers to play at the current rate and whether they are time-stretched */
+  private active(): { backing?: AudioBuffer; guide?: AudioBuffer; stretched: boolean } {
+    const k = WebPlayer.key(this.rate);
+    const set = k !== 1 ? this.stretched.get(k) : undefined;
+    if (set) return { backing: set.backing, guide: set.guide, stretched: true };
+    return { backing: this.backing, guide: this.guide, stretched: false };
+  }
+
   play(fromSec?: number): void {
     const ctx = this.engine.ctx;
     if (ctx.state !== "running") ctx.resume().catch(() => {});
@@ -455,16 +557,21 @@ class WebPlayer implements Player {
     this.offset = from;
     this.lastNow = -Infinity;
     const token = this.token;
-    const longest = (this.guide?.duration ?? 0) > (this.backing?.duration ?? 0) ? this.guide : this.backing;
-    for (const [buf, gain] of [
-      [this.backing, this.backingGain],
-      [this.guide, this.guideGain],
+    const act = this.active();
+    this.stretchedNow = act.stretched;
+    // stretched buffers run at playbackRate 1 and are 1/rate long: buffer time = song time / rate
+    const scale = act.stretched ? this.rate : 1;
+    const pbr = act.stretched ? 1 : this.rate;
+    const longest = (act.guide?.duration ?? 0) > (act.backing?.duration ?? 0) ? act.guide : act.backing;
+    for (const [buf, dest] of [
+      [act.backing, this.backingIn],
+      [act.guide, this.guideGain],
     ] as const) {
       if (!buf) continue;
       const s = ctx.createBufferSource();
       s.buffer = buf;
-      s.playbackRate.value = this.rate;
-      s.connect(gain);
+      s.playbackRate.value = pbr;
+      s.connect(dest);
       if (buf === longest) {
         s.onended = () => {
           if (token !== this.token || !this._playing) return;
@@ -474,7 +581,8 @@ class WebPlayer implements Player {
           for (const cb of [...this.endedCbs]) cb();
         };
       }
-      if (from < buf.duration) s.start(0, from);
+      const at = from / scale;
+      if (at < buf.duration) s.start(0, at);
       else if (buf === longest) s.start(0, Math.max(0, buf.duration - 0.001));
       this.sources.push(s);
     }
@@ -500,13 +608,25 @@ class WebPlayer implements Player {
 
   setRate(rate: number): void {
     const r = Math.max(0.25, Math.min(2, rate || 1));
-    if (this._playing) {
-      const ctx = this.engine.ctx;
-      this.offset = this.position();
-      this.startedCtx = ctx.currentTime;
-      for (const s of this.sources) s.playbackRate.setValueAtTime(r, ctx.currentTime);
+    if (r === this.rate) return;
+    const pos = this.position();
+    const wasPlaying = this._playing;
+    if (wasPlaying) {
+      this.offset = pos;
+      this.startedCtx = this.engine.ctx.currentTime;
     }
     this.rate = r;
+    const k = WebPlayer.key(r);
+    const want = k !== 1 && this.stretched.has(k);
+    if (wasPlaying) {
+      if (want || this.stretchedNow) this.play(pos); // switch buffer set
+      else {
+        const ctx = this.engine.ctx;
+        for (const s of this.sources) s.playbackRate.setValueAtTime(r, ctx.currentTime);
+      }
+    }
+    // slow-down without a prepared stretch: resample now, swap to the pitch-preserving version when ready
+    if (k < 1 && !want) void this.prepareRate(k);
   }
 
   now(): number {
@@ -515,6 +635,20 @@ class WebPlayer implements Player {
     if (t < this.lastNow) return this.lastNow;
     this.lastNow = t;
     return t;
+  }
+
+  analyser(): AnalyserNode | null {
+    if (!this.tap) {
+      try {
+        this.tap = this.engine.ctx.createAnalyser();
+        this.tap.fftSize = 512;
+        this.tap.smoothingTimeConstant = 0.5;
+        this.backingIn.connect(this.tap);
+      } catch {
+        this.tap = null;
+      }
+    }
+    return this.tap;
   }
 
   setMixer(m: Partial<Mixer>): void {
@@ -539,8 +673,12 @@ class WebPlayer implements Player {
     this.stopSources();
     this._playing = false;
     this.endedCbs.clear();
+    this.dropStretched();
+    this.backingIn.disconnect();
     this.backingGain.disconnect();
     this.guideGain.disconnect();
+    this.tap?.disconnect();
+    this.tap = null;
     this.backing = this.guide = undefined;
   }
 }

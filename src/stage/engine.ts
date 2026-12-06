@@ -26,8 +26,10 @@ export interface EngineCallbacks {
 export interface PracticeState {
   practice: boolean;
   loop: boolean;
-  /** playback rate: 1, 0.75 or 0.5 */
+  /** playback rate: 1, 0.75 or 0.5 (the requested rate; see `preparing`) */
   rate: number;
+  /** a pitch-preserving slow version for `rate` is being prepared (progress 0..1); audio still runs at the old rate */
+  preparing?: number;
 }
 
 export const PRACTICE_RATES = [1, 0.75, 0.5];
@@ -213,6 +215,10 @@ export class StageEngine {
   private practiceUsed = false;
   private loop: { line: number; start: number; end: number } | null = null;
   private rate = 1;
+  /** rate the player is actually running at (differs from `rate` while a slow version is prepared) */
+  private appliedRate = 1;
+  private rateReq = 0;
+  private preparing: number | null = null;
   /** semitones the heard music is shifted by the rate change (0 when pitch is preserved / silent) */
   private pitchShift = 0;
   private realAudio = false;
@@ -419,7 +425,10 @@ export class StageEngine {
         return;
       }
       this.player = player;
-      if (this.practice) this.forceGuide();
+      if (this.practice) {
+        this.forceGuide();
+        this.prefetchSlow();
+      }
       const dur = player.duration > 0 && Number.isFinite(player.duration) ? player.duration : this.lastNoteEnd + 4;
       this.endTime = h.end && h.end > 0 ? Math.min(dur, h.end / 1000) : dur;
       if (this.endTime < this.lastNoteEnd + 0.5) this.endTime = Math.max(dur, this.lastNoteEnd + 1);
@@ -534,7 +543,7 @@ export class StageEngine {
   }
   // ---------------------------------------------------------------- practice
   get practiceState(): PracticeState {
-    return { practice: this.practice, loop: !!this.loop, rate: this.rate };
+    return { practice: this.practice, loop: !!this.loop, rate: this.rate, ...(this.preparing !== null ? { preparing: this.preparing } : {}) };
   }
   private practiceChanged() {
     this.root.classList.toggle("kst-practicing", this.practice);
@@ -570,7 +579,14 @@ export class StageEngine {
       this.jumpTo(this.loop!.start);
     }
     this.practiceChanged();
-    if (!was) this.cb.onToast("Practice mode: L loop line · S speed · scores not saved");
+    if (!was) {
+      this.cb.onToast("Practice mode: L loop line · S speed · scores not saved");
+      this.prefetchSlow();
+    }
+  }
+  /** practice: start stretching the 75% version in the background so S is instant */
+  private prefetchSlow() {
+    if (this.realAudio && this.player?.prepareRate && !this.player.preservesPitch?.(PRACTICE_RATES[1])) void this.player.prepareRate(PRACTICE_RATES[1]).catch(() => {});
   }
   /** L: loop the current line on/off */
   toggleLoop() {
@@ -595,17 +611,53 @@ export class StageEngine {
       return;
     }
     const i = PRACTICE_RATES.indexOf(this.rate);
-    this.setRate(PRACTICE_RATES[(i + 1) % PRACTICE_RATES.length]);
+    void this.requestRate(PRACTICE_RATES[(i + 1) % PRACTICE_RATES.length]);
+  }
+  /**
+   * Change speed. With a pitch-preserving player the slow version is time-stretched in a worker first
+   * ("Preparing slow version…"; the song keeps playing at the old speed meanwhile), so the key stays.
+   */
+  private async requestRate(r: number) {
+    const req = ++this.rateReq;
+    this.rate = r;
+    const pl = this.player;
+    if (r !== 1 && this.realAudio && pl?.prepareRate && !pl.preservesPitch?.(r)) {
+      this.preparing = 0;
+      this.practiceChanged();
+      let lastPct = 0;
+      const ok = await pl.prepareRate(r, (p) => {
+        if (req !== this.rateReq) return;
+        this.preparing = p;
+        const pct = Math.floor(p * 10);
+        if (pct !== lastPct) {
+          lastPct = pct;
+          this.practiceChanged();
+        }
+      }).catch(() => false);
+      if (req !== this.rateReq || this.disposed || pl !== this.player) return;
+      this.preparing = null;
+      if (!ok) console.warn("[stage] pitch-preserving slow-down unavailable; resampling");
+    }
+    this.preparing = null;
+    this.setRate(r);
     const st = Math.round(this.pitchShift);
-    this.cb.onToast(`Speed ${Math.round(this.rate * 100)}%` + (st ? ` · music ${st} semitones (targets follow)` : ""));
+    this.cb.onToast(`Speed ${Math.round(r * 100)}%` + (st ? ` · music ${st} semitones (targets follow)` : r !== 1 && this.realAudio ? " · same key" : ""));
     this.practiceChanged();
   }
   private setRate(r: number) {
-    this.rate = r;
+    this.appliedRate = r;
     this.player?.setRate(r);
-    // AudioBufferSource playback isn't pitch-preserving: the music drops by 12*log2(rate) semitones.
-    // Scoring + cursor map the singer back, so the notes on the highway stay valid targets.
-    this.pitchShift = this.realAudio && r !== 1 ? 12 * Math.log2(r) : 0;
+    this.updatePitchShift();
+  }
+  /**
+   * Pitch-preserving players (time-stretch) keep the key. Otherwise AudioBufferSource resampling drops
+   * the music by 12*log2(rate) semitones, and scoring + cursor map the singer back so the notes on the
+   * highway stay valid targets.
+   */
+  private updatePitchShift() {
+    const r = this.appliedRate;
+    const keeps = r === 1 || !this.realAudio || !!this.player?.preservesPitch?.(r);
+    this.pitchShift = keeps ? 0 : 12 * Math.log2(r);
   }
   /** seek and reset per-attempt state (fresh scorers: practice scores are per attempt) */
   private jumpTo(t: number) {
@@ -912,6 +964,7 @@ export class StageEngine {
       this.player.play(this.player.now());
       this.setPhase("playing");
     }
+    if (this.appliedRate !== 1) this.updatePitchShift();
     const now = this.songTime();
     if (this.phase === "playing") {
       let lineDone = false;
@@ -968,7 +1021,8 @@ export class StageEngine {
   }
 
   private updatePractice() {
-    const key = this.practice ? `${this.loop ? this.loop.line : -1}|${this.rate}|${Math.round(this.pitchShift)}` : "";
+    const prep = this.preparing === null ? -1 : Math.floor(this.preparing * 20);
+    const key = this.practice ? `${this.loop ? this.loop.line : -1}|${this.rate}|${Math.round(this.pitchShift)}|${prep}` : "";
     if (key === this.practiceKey) return;
     this.practiceKey = key;
     const e = this.practiceEl;
@@ -978,6 +1032,10 @@ export class StageEngine {
     el("span", "kst-practice-tag", e, "PRACTICE");
     el("span", "kst-practice-item" + (this.loop ? " kst-on" : ""), e, this.loop ? `⟳ Line ${this.loop.line + 1}` : "⟳ Loop off");
     el("span", "kst-practice-item" + (this.rate !== 1 ? " kst-on" : ""), e, `${Math.round(this.rate * 100)}% speed`);
+    if (this.preparing !== null) {
+      const pr = el("span", "kst-practice-item kst-prep", e, `Preparing slow version… ${Math.round(this.preparing * 100)}%`);
+      pr.style.setProperty("--p", String(this.preparing));
+    }
     const st = Math.round(this.pitchShift);
     if (st) el("span", "kst-practice-item", e, `key ${st > 0 ? "+" : "−"}${Math.abs(st)}`);
     el("span", "kst-practice-keys", e, "L loop · S speed");

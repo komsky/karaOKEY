@@ -10,7 +10,7 @@ function menuFor(ps: PracticeState): Item[] {
 }
 function itemLabel(it: Item, ps: PracticeState): string {
   if (it === "Loop") return ps.loop ? "Loop this line: On" : "Loop this line: Off";
-  if (it === "Speed") return `Speed: ${Math.round(ps.rate * 100)}%`;
+  if (it === "Speed") return `Speed: ${Math.round(ps.rate * 100)}%` + (ps.preparing !== undefined ? ` (preparing ${Math.round(ps.preparing * 100)}%)` : "");
   return it;
 }
 

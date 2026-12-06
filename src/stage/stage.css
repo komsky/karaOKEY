@@ -147,3 +147,6 @@
 .kst-practice-item { padding: 0 0.4vmin; }
 .kst-practice-item.kst-on { color: #fff; }
 .kst-practice-keys { color: #8D86AD; font-weight: 500; padding-right: 0.8vmin; border-left: 1px solid #3A3266; padding-left: 1.2vmin; }
+.kst-practice-item.kst-prep { color: #FFE7A3; position: relative; padding-bottom: 0.5vmin; }
+.kst-practice-item.kst-prep::after { content: ""; position: absolute; left: 0.4vmin; right: 0.4vmin; bottom: -0.2vmin; height: 0.35vmin; border-radius: 1vmin;
+  background: linear-gradient(90deg, #7CF0A9 calc(var(--p, 0) * 100%), rgba(255,255,255,0.12) 0); }
