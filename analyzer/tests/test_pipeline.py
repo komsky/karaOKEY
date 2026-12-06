@@ -85,6 +85,41 @@ def test_import_without_separation_uses_mix(synth_song, tmp_path, monkeypatch):
     assert "#VOCALS" not in txt and "#INSTRUMENTAL" not in txt
 
 
+def test_quick_import_skips_separation_and_reports_steps(synth_song, tmp_path, monkeypatch):
+    import shutil
+    import time
+
+    from karaokey_analyzer import separate as sep_mod
+
+    calls = []
+    d, _ = synth_song
+
+    def fake_separate(audio_path, out_dir, job=None):
+        calls.append(audio_path)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(d / "vocals.wav", out_dir / "vocals.wav")
+        shutil.copyfile(d / "vocals.wav", out_dir / "instrumental.wav")
+        return out_dir / "vocals.wav", out_dir / "instrumental.wav", "fake-roformer"
+
+    monkeypatch.setattr(sep_mod, "separate", fake_separate)
+    monkeypatch.setenv("KARAOKEY_ALIGN", "auto")
+    t0 = time.time()
+    res = import_song({"libraryDir": str(tmp_path / "fast"), "audioPath": str(d / "song.wav"), "lyrics": synth.LYRICS,
+                       "quality": "fast"})
+    assert time.time() - t0 < 10
+    assert not calls and res["quality"] == "fast" and res["separation"] == "none"
+    assert "separate:skipped-quick" in res["steps"] and "align:onsets" in res["steps"]
+    assert any(s.startswith("f0:") and s.endswith("-enhanced-mix") for s in res["steps"])
+    assert not any("separation unavailable" in w or "forced aligner" in w for w in res["warnings"])
+    a = json.loads((Path(res["songDir"]) / "analysis.json").read_text())
+    assert a["quality"] == "fast" and a["steps"] == res["steps"]
+
+    monkeypatch.setenv("KARAOKEY_ALIGN", "fallback")
+    res = import_song({"libraryDir": str(tmp_path / "best"), "audioPath": str(d / "song.wav"), "lyrics": synth.LYRICS})
+    assert len(calls) == 1 and res["quality"] == "best" and res["separation"] == "fake-roformer"
+    assert res["steps"][0] == "separate:fake-roformer" and res["steps"][-1] == "notes"
+
+
 def test_import_errors(tmp_path):
     with pytest.raises(Exception, match="sunoUrl or audioPath"):
         import_song({"libraryDir": str(tmp_path)})

@@ -48,6 +48,10 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
     cache_root = lib / ".cache"
     cache_root.mkdir(exist_ok=True)
     warnings: list[str] = []
+    # quality: "best" = separation + forced aligner when installed; "fast" = full mix (vocal-enhanced) + Suno words
+    # or the model-free aligner, ~10 s per song. Unknown/missing -> "best" (each step still falls back if missing).
+    quality = "fast" if str(params.get("quality", "best")).lower() == "fast" else "best"
+    steps: list[str] = []
 
     title = (params.get("title") or "").strip()
     artist = (params.get("artist") or "").strip()
@@ -67,6 +71,7 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
         if not suno_id:
             raise ImportError_(f"not a Suno song link: {params['sunoUrl']}")
         source = "suno"
+        steps.append("suno-info")
         sdir = cache_root / "suno" / suno_id
         sdir.mkdir(parents=True, exist_ok=True)
         client = SunoClient(params.get("sunoToken"))  # falls back to the SUNO_TOKEN env var
@@ -98,6 +103,7 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
             if audio_path is None:
                 job.progress("download", 0.03, "downloading audio")
                 audio_path = _download_suno_audio(client, clip, sdir, lambda f: job.progress("download", 0.03 + 0.06 * f))
+                steps.append("download:audio")
         cover = sdir / "cover.img"
         if not cover.exists() and clip.image_url:
             try:
@@ -115,6 +121,8 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
             elif aligned_cache.exists():
                 raw = read_json(aligned_cache)
             suno_raw_words = raw
+            if raw is not None:
+                steps.append("suno-word-timings")
             if raw is None:
                 warnings.append("Suno word timings unavailable (token invalid or expired?); aligned locally")
         if params.get("coverPath"):
@@ -167,6 +175,7 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
             inst_name = "instrumental" + _ext(ip, ".wav")
             shutil.copyfile(ip, song_dir / inst_name)
         job.progress("separate", 0.55, "using the provided vocal stem")
+        steps.append("separate:provided-stem")
     else:
         sep_meta = cdir / "separation.json"
         stems = cdir / "stems"
@@ -176,18 +185,27 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
             if m.get("model") != "none" and (stems / "vocals.wav").exists() and (stems / "instrumental.wav").exists():
                 v, i, separation = stems / "vocals.wav", stems / "instrumental.wav", m["model"]
                 job.progress("separate", 0.55, "vocal separation cached")
-        if v is None and os.environ.get("KARAOKEY_SKIP_SEPARATION") != "1":
+                steps.append(f"separate:cached-{separation}")
+        if v is None and quality == "fast":
+            job.progress("separate", 0.55, "quick import: no AI separation, using the vocal-enhanced full mix")
+            steps.append("separate:skipped-quick")
+        elif v is None and os.environ.get("KARAOKEY_SKIP_SEPARATION") != "1":
             from .separate import separate
 
             job.progress("separate", 0.16, "separating vocals from the backing track")
             v, i, separation = separate(audio_path, stems, job)
             write_json(sep_meta, {"model": separation})
+            steps.append(f"separate:{separation}")
         if v is not None and i is not None:
             vocals_name, inst_name = "vocals.wav", "instrumental.wav"
             shutil.copyfile(v, song_dir / vocals_name)
             shutil.copyfile(i, song_dir / inst_name)
             vocals_src = v
             vocals_key = "sep-" + separation
+        elif quality == "fast":
+            vocals_src = None
+            vocals_key = "mix"
+            separation = "none"
         else:
             warnings.append("vocal separation unavailable; analysed the full mix (pitch may be less accurate)")
             vocals_src = None
@@ -209,6 +227,7 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
     else:
         f0 = vocal_f0(sig, ssr, vocals_src is not None, duration)
         f0.save(f0_cache)
+    steps.append(f"f0:{f0.engine}" + ("" if vocals_src is not None else "-enhanced-mix"))
     # pad/trim f0 to the mix duration so indices line up with song time
     n_need = int(np.ceil(duration / f0.hop))
     if len(f0.hz) < n_need:
@@ -227,7 +246,8 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
     lang = params.get("language") if params.get("language") in ("en", "pl") else detect_language(lyrics_text or " ".join(w.text for w in suno_words or []))
     akey = sha256_text(lyrics.text + "|" + vocals_key)[:16]
     res = analyze(f0, lyrics, lang, duration, sig, ssr, ctc_audio=(voc, vsr), suno_words=suno_words, ctc_cache=cdir / f"align-ctc-{akey}.json",
-                  job=job, warnings=warnings, key_snap=params.get("keySnap", True), separated=vocals_src is not None)
+                  job=job, warnings=warnings, key_snap=params.get("keySnap", True), separated=vocals_src is not None,
+                  allow_ctc=False if quality == "fast" else None, steps=steps)
     lyrics, words, notes, key = res.lyrics, res.words, res.notes, res.key
     align_src, align_detail = res.align_src, res.align_detail
     if not notes:
@@ -272,6 +292,8 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
         "separation": separation,
         # extra (non-contract) diagnostics
         "alignmentDetail": align_detail,
+        "quality": quality,
+        "steps": steps,
         "f0Engine": f0.engine,
         "language": lang,
         "analyzerVersion": __version__,
@@ -294,7 +316,7 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
     return {
         "songDir": str(song_dir), "songId": song_dir.name, "status": status,
         "alignmentSource": align_src, "alignmentDetail": align_detail, "separation": separation,
-        "notes": len(notes), "warnings": warnings,
+        "notes": len(notes), "warnings": warnings, "quality": quality, "steps": steps,
     }
 
 
@@ -429,6 +451,7 @@ def analyze(f0: F0Track, lyrics: Lyrics, lang: str, duration: float, audio: np.n
     job.progress("notes", 0.88, "building notes")
     notes, key = build_notes(sylls, f0, key_snap=key_snap)
     mark_rap(notes, lyrics)
+    steps.append("notes" + ("+duet" if lyrics.is_duet else ""))
     return Analysis(lyrics, words, sylls, notes, key, align_src, align_detail)
 
 

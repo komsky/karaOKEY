@@ -5,7 +5,7 @@ import { useRouter } from "../../state/router";
 import { useImports, STAGE_LABEL, type ImportJob } from "../../state/imports";
 import { useLibraryStore } from "../../state/library";
 import { toast } from "../../state/toasts";
-import { Button, Card, ProgressBar, Tabs, Badge } from "../components";
+import { Button, Card, ProgressBar, Tabs, Badge, Toggle } from "../components";
 import { IconAlert, IconCheck, IconFolder, IconLink, IconSettings, IconSparkle, IconWave } from "../Icons";
 import { SunoForm } from "./import/SunoForm";
 import { FilesForm } from "./import/FilesForm";
@@ -87,8 +87,25 @@ export function ImportScreen() {
   );
 }
 
+/** Analyzer `import` param `quality`: "fast" skips AI separation (full mix + Suno words / onset aligner, ~10 s).
+ * Saved as the `importQuality` setting; the platform layer forwards it with each import. */
+function useImportQuality(separationInstalled: boolean | undefined) {
+  const [quality, setQuality] = useState<"fast" | "best" | null>(null);
+  useEffect(() => {
+    void platform.getSetting<"fast" | "best" | "">("importQuality", "").then((q) => setQuality(q || null));
+  }, []);
+  const effective = quality ?? (separationInstalled === false ? "fast" : "best");
+  const set = (q: "fast" | "best") => {
+    setQuality(q);
+    void platform.setSetting("importQuality", q);
+  };
+  return [effective, set] as const;
+}
+
 function AnalyzerCard() {
   const [status, setStatus] = useState<AnalyzerStatus | null>(null);
+  const features = (status as (AnalyzerStatus & { features?: { separation?: boolean } }) | null)?.features;
+  const [quality, setQuality] = useImportQuality(status?.installed ? features?.separation : undefined);
   const [busy, setBusy] = useState(false);
   const [log, setLog] = useState<string[]>([]);
   const logRef = useRef<HTMLPreElement>(null);
@@ -140,6 +157,14 @@ function AnalyzerCard() {
             : "Available in the desktop app."}
       </p>
       {status?.message && !status.installed && <p className="analyzer__msg">{status.message}</p>}
+      {status?.installed && (
+        <Toggle
+          label="Quick import (no AI separation, ~10 s)"
+          checked={quality === "fast"}
+          onChange={(v) => setQuality(v ? "fast" : "best")}
+          hint={features?.separation === false ? "AI separation isn't installed, so imports are quick either way." : undefined}
+        />
+      )}
       {desktop && (
         <Button variant={status?.installed ? "secondary" : "gold"} icon={busy ? undefined : <IconSparkle />} disabled={busy} onClick={setup}>
           {busy ? "Setting up..." : status?.installed ? "Repair / update analyzer" : "Set up AI analyzer"}
