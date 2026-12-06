@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { SunoClipInfo } from "../../../platform/types";
 import { platform } from "../../deps";
+import { t } from "../../../i18n";
 
 export const AUDIO_EXTS = ["mp3", "wav", "flac", "ogg", "m4a", "opus"];
 const AUDIO_RE = new RegExp(`\\.(${AUDIO_EXTS.join("|")})$`, "i");
@@ -54,7 +55,7 @@ export function addSrcs(prev: AudioSrc[], next: AudioSrc[]): AudioSrc[] {
 
 export async function pickAudioPaths(multiple: boolean): Promise<string[]> {
   const { open } = await import("@tauri-apps/plugin-dialog");
-  const res = await open({ multiple, directory: false, filters: [{ name: "Audio", extensions: AUDIO_EXTS }] });
+  const res = await open({ multiple, directory: false, filters: [{ name: t("files.audioFilter"), extensions: AUDIO_EXTS }] });
   if (!res) return [];
   return Array.isArray(res) ? res : [res];
 }

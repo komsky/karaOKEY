@@ -1,12 +1,13 @@
 /** Guest reaction icons (no emoji): filled SVGs, 24x24, shared look with the phone page (public/guest.html). */
 import type { SVGProps } from "react";
 import type { GuestReactionKind } from "../../platform";
+import { t } from "../../i18n";
 
 export const REACTION_META: Record<GuestReactionKind, { label: string; color: string }> = {
-  clap: { label: "Applause", color: "#FFC53D" },
-  heart: { label: "Love it", color: "#FF3D8B" },
-  fire: { label: "On fire", color: "#FF8A3D" },
-  laugh: { label: "Ha ha", color: "#3DE0FF" },
+  clap: { get label() { return t("react.clap"); }, color: "#FFC53D" },
+  heart: { get label() { return t("react.heart"); }, color: "#FF3D8B" },
+  fire: { get label() { return t("react.fire"); }, color: "#FF8A3D" },
+  laugh: { get label() { return t("react.laugh"); }, color: "#3DE0FF" },
 };
 
 export function ReactionIcon({ kind, size = "1.2em", ...rest }: SVGProps<SVGSVGElement> & { kind: GuestReactionKind; size?: string | number }) {

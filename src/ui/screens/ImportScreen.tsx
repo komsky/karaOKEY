@@ -13,6 +13,7 @@ import { explainImportError } from "./import/errors";
 import { pickAudioPaths, stripExt, baseName } from "./import/sources";
 import "./import.css";
 import { ImportHealth } from "../diagnostics";
+import { useT } from "../../i18n";
 
 export function ImportScreen() {
   const route = useRouter((s) => s.route);
@@ -20,17 +21,15 @@ export function ImportScreen() {
   const [tab, setTab] = useState<"suno" | "files">(initialTab);
   const desktop = platform.kind === "tauri";
   const jobs = useImports((s) => s.jobs);
+  const t = useT();
 
   return (
     <div className="screen import">
       <div className="screen__head">
         <div className="screen__title">
-          <span className="eyebrow eyebrow--p1">Add songs</span>
-          <h1>Drop it in, sing it tonight</h1>
-          <p className="lede">
-            Paste Suno links (plus the MP3s you downloaded from Suno, if you have no token) or pick audio files. The AI analyzer finds the
-            vocals, times every word and draws the melody, in about two minutes per song.
-          </p>
+          <span className="eyebrow eyebrow--p1">{t("nav.import")}</span>
+          <h1>{t("imp.title")}</h1>
+          <p className="lede">{t("imp.lede")}</p>
         </div>
       </div>
 
@@ -38,7 +37,7 @@ export function ImportScreen() {
         <div className="import__web">
           <IconAlert />
           <div>
-            <b>AI import needs the desktop app.</b> In the browser you can still sing the songs that are already in the library, or add existing UltraStar folders.
+            <b>{t("imp.webTitle")}</b> {t("imp.webBody")}
           </div>
         </div>
       )}
@@ -47,13 +46,13 @@ export function ImportScreen() {
       <div className="import__grid">
         <Card className="import__form">
           <Tabs
-            label="Import source"
+            label={t("imp.source")}
             value={tab}
             onChange={setTab}
             size="lg"
             options={[
-              { value: "suno", label: "From Suno", icon: <IconLink /> },
-              { value: "files", label: "Audio files", icon: <IconWave /> },
+              { value: "suno", label: t("imp.fromSuno"), icon: <IconLink /> },
+              { value: "files", label: t("imp.audioFiles"), icon: <IconWave /> },
             ]}
           />
           {tab === "suno" ? <SunoForm desktop={desktop} /> : <FilesForm desktop={desktop} />}
@@ -62,15 +61,15 @@ export function ImportScreen() {
         <div className="import__side">
           <AnalyzerCard />
           <Card className="import__other">
-            <h3>Already have UltraStar charts?</h3>
-            <p className="muted">Add a folder with song.txt files (USDB, UltraStar Play, Yass). They work right away, no AI needed.</p>
+            <h3>{t("imp.usTitle")}</h3>
+            <p className="muted">{t("imp.usBody")}</p>
             <Button
               icon={<IconFolder />}
               onClick={async () => {
                 try {
                   const n = await platform.addFolder();
                   if (n > 0) {
-                    toast(`Added ${n} ${n === 1 ? "song" : "songs"}`, "ok");
+                    toast(t("imp.added", { songs: t("common.songs", { count: n }) }), "ok");
                     await useLibraryStore.getState().refresh();
                   }
                 } catch (e) {
@@ -78,7 +77,7 @@ export function ImportScreen() {
                 }
               }}
             >
-              Add UltraStar folder
+              {t("imp.addFolder")}
             </Button>
           </Card>
         </div>
@@ -106,6 +105,7 @@ function useImportQuality(separationInstalled: boolean | undefined) {
 
 function AnalyzerCard() {
   const [status, setStatus] = useState<AnalyzerStatus | null>(null);
+  const t = useT();
   const features = (status as (AnalyzerStatus & { features?: { separation?: boolean } }) | null)?.features;
   const [quality, setQuality] = useImportQuality(status?.installed ? features?.separation : undefined);
   const [busy, setBusy] = useState(false);
@@ -128,10 +128,10 @@ function AnalyzerCard() {
     setLog([]);
     try {
       await platform.setupAnalyzer((line) => setLog((l) => [...l.slice(-400), line]));
-      toast("AI analyzer is ready", "ok");
+      toast(t("an.readyToast"), "ok");
     } catch (e) {
       setLog((l) => [...l, "ERROR: " + String((e as Error)?.message ?? e)]);
-      toast("Analyzer setup failed", "error");
+      toast(t("an.failedToast"), "error");
     } finally {
       setBusy(false);
       void refresh();
@@ -142,39 +142,39 @@ function AnalyzerCard() {
   return (
     <Card className="analyzer" glow={status?.installed ? undefined : undefined}>
       <div className="row">
-        <h3 className="grow">AI analyzer</h3>
+        <h3 className="grow">{t("an.title")}</h3>
         {status == null ? (
-          <Badge>Checking</Badge>
+          <Badge>{t("an.checking")}</Badge>
         ) : status.installed ? (
-          <Badge tone="ok">Ready{status.device ? ` · ${status.device.toUpperCase()}` : ""}</Badge>
+          <Badge tone="ok">{t("status.ready")}{status.device ? ` · ${status.device.toUpperCase()}` : ""}</Badge>
         ) : (
-          <Badge tone="amber">Not set up</Badge>
+          <Badge tone="amber">{t("an.notSetUp")}</Badge>
         )}
       </div>
       <p className="muted">
         {status?.installed
-          ? "Vocal separation, word timing and pitch run locally on this computer."
+          ? t("an.installed")
           : desktop
-            ? "One-time setup downloads Python and the AI models (a few GB). Runs locally, no account needed."
-            : "Available in the desktop app."}
+            ? t("an.setupInfo")
+            : t("an.desktopOnly")}
       </p>
       {status?.message && !status.installed && <p className="analyzer__msg">{status.message}</p>}
       {status?.installed && (
         <Toggle
-          label="Quick import (no AI separation, ~10 s)"
+          label={t("an.quick")}
           checked={quality === "fast"}
           onChange={(v) => setQuality(v ? "fast" : "best")}
-          hint={features?.separation === false ? "AI separation isn't installed, so imports are quick either way." : undefined}
+          hint={features?.separation === false ? t("an.quickNoSep") : undefined}
         />
       )}
       {desktop && (
         <Button variant={status?.installed ? "secondary" : "gold"} icon={busy ? undefined : <IconSparkle />} disabled={busy} onClick={setup}>
-          {busy ? "Setting up..." : status?.installed ? "Repair / update analyzer" : "Set up AI analyzer"}
+          {busy ? t("an.settingUp") : status?.installed ? t("an.repair") : t("an.setup")}
         </Button>
       )}
-      {busy && <ProgressBar value={0} indeterminate tone="gold" label="Analyzer setup" />}
+      {busy && <ProgressBar value={0} indeterminate tone="gold" label={t("an.setupLabel")} />}
       {log.length > 0 && (
-        <pre className="analyzer__log" ref={logRef} tabIndex={0} aria-label="Setup log">
+        <pre className="analyzer__log" ref={logRef} tabIndex={0} aria-label={t("an.log")}>
           {log.join("\n")}
         </pre>
       )}
@@ -184,6 +184,7 @@ function AnalyzerCard() {
 
 function JobList({ jobs }: { jobs: ImportJob[] }) {
   const clear = useImports((s) => s.clearFinished);
+  const t = useT();
   const add = useImports((s) => s.add);
   const go = useRouter((s) => s.go);
   const desktop = platform.kind === "tauri";
@@ -201,10 +202,10 @@ function JobList({ jobs }: { jobs: ImportJob[] }) {
   return (
     <Card className="jobs">
       <div className="row">
-        <h3 className="grow">Import queue</h3>
+        <h3 className="grow">{t("imp.queue")}</h3>
         {finished && (
           <Button size="sm" variant="ghost" onClick={clear}>
-            Clear finished
+            {t("imp.clearFinished")}
           </Button>
         )}
       </div>
@@ -221,7 +222,7 @@ function JobList({ jobs }: { jobs: ImportJob[] }) {
               <ProgressBar
                 value={j.progress}
                 tone={j.stage === "done" ? "ok" : j.stage === "error" ? "danger" : "p2"}
-                label={`${j.label} progress`}
+                label={t("imp.progress", { label: j.label })}
               />
               {j.stage === "error" ? (
                 <JobError job={j} desktop={desktop} onRetry={() => retry(j)} onAttach={() => attach(j)} onSettings={() => go({ name: "settings" })} />
@@ -249,6 +250,7 @@ function JobError({
   onAttach: () => void;
   onSettings: () => void;
 }) {
+  const t = useT();
   const x = explainImportError(job.message, !!job.req.sunoUrl && !job.req.audioPath);
   return (
     <div className="job__fix">
@@ -257,16 +259,16 @@ function JobError({
       <div className="job__actions">
         {x.attach && desktop && (
           <Button size="sm" variant="cyan" icon={<IconWave />} onClick={onAttach}>
-            Attach downloaded MP3
+            {t("imp.attachMp3")}
           </Button>
         )}
         {x.settings && (
           <Button size="sm" icon={<IconSettings />} onClick={onSettings}>
-            Suno token in Settings
+            {t("imp.tokenInSettings")}
           </Button>
         )}
         <Button size="sm" variant="ghost" onClick={onRetry}>
-          Retry
+          {t("common.retry")}
         </Button>
       </div>
     </div>

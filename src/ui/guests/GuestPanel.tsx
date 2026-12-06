@@ -10,6 +10,7 @@ import { Button, Card, Select, Toggle, cx } from "../components";
 import { IconUsers } from "../Icons";
 import { useGuests } from "./store";
 import "./guests.css";
+import { useT } from "../../i18n";
 
 function useQr(url?: string) {
   const [src, setSrc] = useState<string>();
@@ -29,30 +30,31 @@ function useQr(url?: string) {
 /** "Sing with your phone": QR for the HTTPS mic page + the certificate warning steps + connected phone mics. */
 function PhoneMicPanel() {
   const g = useGuests();
+  const t = useT();
   const i = Math.max(0, g.info?.urls.indexOf(g.url ?? "") ?? 0);
   const micUrl = g.info?.micUrls?.[i] ?? g.info?.micUrls?.[0];
   const qr = useQr(micUrl);
   if (!micUrl) return null;
   return (
-    <div className="guestpanel__mic" role="group" aria-label="Phone mics">
-      <div className="guestpanel__micqr">{qr && <img src={qr} alt={`Phone mic page code: ${micUrl}`} />}</div>
+    <div className="guestpanel__mic" role="group" aria-label={t("gp.phoneMics")}>
+      <div className="guestpanel__micqr">{qr && <img src={qr} alt={t("gp.micQrAlt", { url: micUrl })} />}</div>
       <div className="guestpanel__micmain">
-        <span className="eyebrow">No mic? Use a phone</span>
-        <p className="guestpanel__scan">Sing with your phone</p>
+        <span className="eyebrow">{t("gp.noMic")}</span>
+        <p className="guestpanel__scan">{t("gp.singWithPhone")}</p>
         <div className="guestpanel__url guestpanel__url--sm" data-testid="mic-url">
           {micUrl}
         </div>
         {platform.kind === "tauri" ? (
           <p className="guestpanel__hint muted" data-testid="mic-cert-note">
-            Your phone will warn about the certificate (it is this PC's own). Android Chrome: tap <strong>Advanced</strong> →{" "}
-            <strong>Proceed</strong>. iPhone Safari: tap <strong>Show Details</strong> → <strong>visit this website</strong>.
+            {t("gp.cert1")} <strong>Advanced</strong> → <strong>Proceed</strong>. {t("gp.cert2")} <strong>Show Details</strong> →{" "}
+            <strong>visit this website</strong>.
           </p>
         ) : (
-          <p className="guestpanel__hint muted">Browser preview: open this address in another tab to try a phone mic.</p>
+          <p className="guestpanel__hint muted">{t("gp.micWeb")}</p>
         )}
       </div>
       {g.phones.length > 0 && (
-        <ul className="guestchips guestpanel__phones" aria-label="Phone mics connected">
+        <ul className="guestchips guestpanel__phones" aria-label={t("gp.phonesConnected")}>
           {g.phones.map((p) => (
             <li key={p.phoneId} className={cx("guestchip", !p.online && "is-away")}>
               {p.name}
@@ -67,6 +69,7 @@ function PhoneMicPanel() {
 
 export function GuestPanel() {
   const g = useGuests();
+  const t = useT();
   const qr = useQr(g.running ? g.url : undefined);
   if (!g.available) return null;
   const guests = Object.values(g.guests).sort((a, b) => a.joinedAt - b.joinedAt);
@@ -74,14 +77,14 @@ export function GuestPanel() {
 
   if (!g.running) {
     return (
-      <Card className="guestpanel" aria-label="Guests">
+      <Card className="guestpanel" aria-label={t("gp.guests")}>
         <div className="guestpanel__off">
           <h2 className="section-title">
-            <IconUsers /> Guests
+            <IconUsers /> {t("gp.guests")}
           </h2>
-          <p className="muted">Let friends add songs, see the queue and cheer from their phones. They scan a code; no app needed.</p>
+          <p className="muted">{t("gp.offBody")}</p>
           <Button variant="cyan" size="lg" disabled={g.starting} onClick={() => g.start()}>
-            {g.starting ? "Opening..." : "Let guests join"}
+            {g.starting ? t("gp.opening") : t("gp.letJoin")}
           </Button>
         </div>
         {g.error && <p className="warn-text">{g.error}</p>}
@@ -90,37 +93,37 @@ export function GuestPanel() {
   }
 
   return (
-    <Card className="guestpanel" glow="p2" aria-label="Guests">
+    <Card className="guestpanel" glow="p2" aria-label={t("gp.guests")}>
       <div className="guestpanel__grid">
-        <div className="guestpanel__qr">{qr && <img src={qr} alt={`QR code for ${g.url}`} />}</div>
+        <div className="guestpanel__qr">{qr && <img src={qr} alt={t("gp.qrAlt", { url: g.url })} />}</div>
         <div className="guestpanel__main">
-          <span className="eyebrow">Guests can join</span>
-          <p className="guestpanel__scan">Scan with your phone camera</p>
+          <span className="eyebrow">{t("gp.canJoin")}</span>
+          <p className="guestpanel__scan">{t("gp.scan")}</p>
           <div className="guestpanel__url" data-testid="guest-url">
             {g.url}
           </div>
           {g.info && g.info.urls.length > 1 && (
-            <Select label="Network address" value={g.url} options={g.info.urls.map((u) => ({ value: u, label: u }))} onChange={g.setUrl} />
+            <Select label={t("gp.netAddress")} value={g.url} options={g.info.urls.map((u) => ({ value: u, label: u }))} onChange={g.setUrl} />
           )}
           <p className="guestpanel__hint muted">
             {platform.kind === "tauri"
-              ? "Phones must be on the same Wi-Fi. The first time, Windows may ask whether KaraOKEY can use the network: allow Private networks, or phones cannot connect."
-              : "Browser preview: open this address in another tab of this browser to try the phone page."}
+              ? t("gp.wifiHint")
+              : t("gp.webHint")}
           </p>
         </div>
         <div className="guestpanel__side">
           <div className="party__panelhead">
             <h2 className="section-title">
-              <IconUsers /> Guests
+              <IconUsers /> {t("gp.guests")}
             </h2>
-            <span className="muted" aria-label={`${online} guests online`}>
+            <span className="muted" aria-label={t("gp.online", { count: online })}>
               {online}
             </span>
           </div>
           {guests.length === 0 ? (
-            <p className="muted">Nobody yet. Names show up here as phones join.</p>
+            <p className="muted">{t("gp.nobody")}</p>
           ) : (
-            <ul className="guestchips" aria-label="Connected guests">
+            <ul className="guestchips" aria-label={t("gp.connected")}>
               {guests.map((x) => (
                 <li key={x.guestId} className={cx("guestchip", !x.online && "is-away")}>
                   {x.name}
@@ -128,9 +131,9 @@ export function GuestPanel() {
               ))}
             </ul>
           )}
-          <Toggle label="Approve requests" hint={g.approvals ? "Requests wait for you in the queue" : "Requests go straight into the queue"} checked={g.approvals} onChange={g.setApprovals} />
+          <Toggle label={t("gp.approve")} hint={g.approvals ? t("gp.approveOn") : t("gp.approveOff")} checked={g.approvals} onChange={g.setApprovals} />
           <Button variant="ghost" size="sm" onClick={() => g.stop()}>
-            Stop guest access
+            {t("gp.stop")}
           </Button>
         </div>
       </div>
@@ -145,23 +148,24 @@ export function PendingRequests() {
   const approve = useGuests((s) => s.approve);
   const decline = useGuests((s) => s.decline);
   const songs = useLibraryStore((s) => s.songs);
+  const t = useT();
   if (!pending.length) return null;
   return (
-    <div className="gpending" role="group" aria-label="Song requests">
-      <span className="gpending__head">Requests from phones</span>
+    <div className="gpending" role="group" aria-label={t("gp.requests")}>
+      <span className="gpending__head">{t("gp.requestsHead")}</span>
       {pending.map((p) => {
         const e = songs.find((x) => x.id === p.songId);
         const title = e?.song.header.title ?? p.songId;
         return (
           <div key={p.requestId} className="gpending__row">
             <span className="gpending__text">
-              <strong>{p.name}</strong> <span className="muted">wants</span> {title}
+              <strong>{p.name}</strong> <span className="muted">{t("gp.wants")}</span> {title}
             </span>
-            <Button size="sm" variant="primary" aria-label={`Approve ${title} for ${p.name}`} onClick={() => approve(p.requestId)}>
-              Add
+            <Button size="sm" variant="primary" aria-label={t("gp.approveAria", { title, name: p.name })} onClick={() => approve(p.requestId)}>
+              {t("gp.add")}
             </Button>
-            <Button size="sm" variant="ghost" aria-label={`Decline ${title} for ${p.name}`} onClick={() => decline(p.requestId)}>
-              Decline
+            <Button size="sm" variant="ghost" aria-label={t("gp.declineAria", { title, name: p.name })} onClick={() => decline(p.requestId)}>
+              {t("gp.decline")}
             </Button>
           </div>
         );

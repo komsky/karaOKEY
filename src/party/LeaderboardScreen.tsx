@@ -11,6 +11,7 @@ import { SongWheel } from "./SongWheel";
 import { TEAMS, TEAM_IDS, modeInfo, modeStats, raceName, teamTotals } from "./logic";
 import "./party.css";
 import "./modes.css";
+import { useT, fmtNumber } from "../i18n";
 
 export function LeaderboardScreen({ final }: { final?: boolean }) {
   const history = useParty((s) => s.history);
@@ -29,20 +30,21 @@ export function LeaderboardScreen({ final }: { final?: boolean }) {
   const [wheel, setWheel] = useState(false);
   const stats = useMemo(() => modeStats(history), [history]);
   const tt = useMemo(() => teamTotals(history), [history]);
+  const t = useT();
 
   return (
     <div className="screen board">
       <div className="screen__head">
         <div className="screen__title">
-          <span className="eyebrow eyebrow--gold">{final ? "That's a wrap" : "Night leaderboard"}</span>
-          <h1>{final ? "Tonight's champions" : "How the night is going"}</h1>
+          <span className="eyebrow eyebrow--gold">{final ? t("board.wrap") : t("lobby.nightBoard")}</span>
+          <h1>{final ? t("board.champions") : t("board.howItGoes")}</h1>
           {last && !final && (
             <p className="lede">
-              Just sung: <b>{last.title}</b> ·{" "}
+              {t("board.justSung")} <b>{last.title}</b> ·{" "}
               {last.perfs.map((p, i) => (
                 <span key={i} style={{ color: p.color }}>
                   {i > 0 && <span className="muted"> · </span>}
-                  {p.name} {p.total.toLocaleString()}
+                  {p.name} {fmtNumber(p.total)}
                 </span>
               ))}
             </p>
@@ -51,36 +53,36 @@ export function LeaderboardScreen({ final }: { final?: boolean }) {
         <div className="row">
           {mode === "wheel" && !final && players.length > 0 ? (
             <Button variant="gold" size="xl" autoFocusNav onClick={() => setWheel(true)}>
-              Spin the wheel
+              {t("mode.spinWheel")}
             </Button>
           ) : head && headEntry ? (
             <Button variant="primary" size="xl" icon={<IconPlay />} autoFocusNav onClick={partyNextUp}>
-              Next: {headEntry.song.header.title}
+              {t("board.nextSong", { title: headEntry.song.header.title })}
             </Button>
           ) : (
             <Button variant="primary" size="lg" autoFocusNav onClick={() => replace({ name: "party" })}>
-              Queue more songs
+              {t("board.queueMore")}
             </Button>
           )}
           <Button variant="ghost" icon={<IconBack />} onClick={() => (stackDepth > 2 ? back() : replace({ name: "party" }))}>
-            Lobby
+            {t("next.lobby")}
           </Button>
         </div>
       </div>
 
       {last && !final && <RoundBanner item={last} />}
       {tt.rounds > 0 && (
-        <div className="teamboard" aria-label="Team totals">
+        <div className="teamboard" aria-label={t("lobby.teamTotals")}>
           {TEAM_IDS.map((id, i) => {
             const lead = tt.total[id] > tt.total[id === "A" ? "B" : "A"];
             return (
               <div key={id} className={"teamboard__team" + (lead ? " is-lead" : "")} style={{ ["--tc" as string]: TEAMS[id].color }}>
                 <span className="teamboard__name">{TEAMS[id].name}</span>
-                <span className="teamboard__pts">{tt.total[id].toLocaleString("en-US")}</span>
+                <span className="teamboard__pts">{fmtNumber(tt.total[id])}</span>
                 <span className="muted">
-                  {tt.wins[id]} of {tt.rounds} {tt.rounds === 1 ? "round" : "rounds"} won
+                  {t("board.roundsWon", { wins: tt.wins[id], count: tt.rounds })}
                 </span>
-                {i === 0 && <span className="teamboard__vs">VS</span>}
+                {i === 0 && <span className="teamboard__vs">{t("common.vs").toUpperCase()}</span>}
               </div>
             );
           })}
@@ -89,8 +91,8 @@ export function LeaderboardScreen({ final }: { final?: boolean }) {
       {rows.length === 0 ? (
         <div className="empty">
           <IconTrophy size="4rem" />
-          <h2>No scores yet</h2>
-          <p>Sing a song in party mode to get on the board.</p>
+          <h2>{t("board.noScores")}</h2>
+          <p>{t("board.noScoresBody")}</p>
         </div>
       ) : (
         <>
@@ -107,28 +109,28 @@ export function LeaderboardScreen({ final }: { final?: boolean }) {
                   <Avatar name={r.name} color={r.color} size="sm" />
                   <span className="board__name">{r.name}</span>
                   <span className="muted">
-                    {r.songs} {r.songs === 1 ? "song" : "songs"} · best {r.best.toLocaleString()}
+                    {t("common.songs", { count: r.songs })} · {t("sheet.best", { score: fmtNumber(r.best) })}
                   </span>
-                  <span className="board__pts">{r.total.toLocaleString()}</span>
+                  <span className="board__pts">{fmtNumber(r.total)}</span>
                 </li>
               ))}
             </ol>
           )}
           {stats.length > 0 && (stats.length > 1 || stats[0].mode !== "classic") && (
-            <div className="modestats" aria-label="Modes played tonight">
+            <div className="modestats" aria-label={t("board.modesPlayed")}>
               {stats.map((m) => {
                 const info = modeInfo(m.mode);
                 return (
                   <div key={m.mode} className="modestat" style={{ ["--mc" as string]: info.color }}>
                     <ModeArt mode={m.mode} size="2.4rem" />
                     <span className="modestat__main">
-                      <b>{m.mode === "race" ? "First to N" : info.name}</b>
+                      <b>{m.mode === "race" ? t("mode.raceName", { n: "N" }) : info.name}</b>
                       <span className="muted">
-                        {m.songs} {m.songs === 1 ? "song" : "songs"}
+                        {t("common.songs", { count: m.songs })}
                         {m.best && (
                           <>
-                            {" · best "}
-                            <span style={{ color: m.best.color }}>{m.best.name}</span> {m.best.total.toLocaleString("en-US")}
+                            {` · ${t("board.best")} `}
+                            <span style={{ color: m.best.color }}>{m.best.name}</span> {fmtNumber(m.best.total)}
                           </>
                         )}
                       </span>
@@ -140,7 +142,7 @@ export function LeaderboardScreen({ final }: { final?: boolean }) {
           )}
           {head && headEntry && (
             <p className="muted board__upnext">
-              Up next: <b>{headEntry.song.header.title}</b> with {playerSetupsFor(head, players).map((p) => p.name).join(head.mode === "duel" ? " vs " : " & ")}
+              {t("board.upNext")} <b>{headEntry.song.header.title}</b> {t("board.with")} {playerSetupsFor(head, players).map((p) => p.name).join(head.mode === "duel" ? ` ${t("common.vs")} ` : " & ")}
             </p>
           )}
         </>
@@ -151,17 +153,18 @@ export function LeaderboardScreen({ final }: { final?: boolean }) {
 }
 
 function RoundBanner({ item }: { item: import("../state/party").HistoryItem }) {
+  const t = useT();
   if (item.target) {
     return item.winner ? (
       <div className="roundbanner roundbanner--win" style={{ ["--tc" as string]: item.winner.color }} role="status">
         <IconTrophy size="2.4rem" />
         <span>
-          <b>{item.winner.name}</b> won the race to {item.target.toLocaleString("en-US")}!
+          <b>{item.winner.name}</b> {t("board.wonRace", { n: fmtNumber(item.target) })}
         </span>
       </div>
     ) : (
       <div className="roundbanner" role="status">
-        <span>Nobody reached {item.target.toLocaleString("en-US")} this time. {raceName(item.target)} again?</span>
+        <span>{t("board.nobodyReached", { n: fmtNumber(item.target), race: raceName(item.target) })}</span>
       </div>
     );
   }
@@ -173,13 +176,13 @@ function RoundBanner({ item }: { item: import("../state/party").HistoryItem }) {
         <span>
           {w ? (
             <>
-              <b>{w.name}</b> takes the round
+              <b>{w.name}</b> {t("board.takesRound")}
             </>
           ) : (
-            "A draw!"
+            t("board.draw")
           )}{" "}
           <span className="muted">
-            · {TEAMS.A.name} {a.toLocaleString("en-US")} · {TEAMS.B.name} {b.toLocaleString("en-US")}
+            · {TEAMS.A.name} {fmtNumber(a)} · {TEAMS.B.name} {fmtNumber(b)}
           </span>
         </span>
       </div>
@@ -190,7 +193,7 @@ function RoundBanner({ item }: { item: import("../state/party").HistoryItem }) {
     return (
       <div className="roundbanner" style={{ ["--tc" as string]: "#3DE0FF" }} role="status">
         <span>
-          Blind bonus ×{item.blindBonus}: <b>+{bonus.toLocaleString("en-US")}</b> points for singing in the dark
+          {t("board.blindBonus", { bonus: item.blindBonus })} <b>+{fmtNumber(bonus)}</b> {t("board.blindBonusPost")}
         </span>
       </div>
     );
@@ -199,6 +202,7 @@ function RoundBanner({ item }: { item: import("../state/party").HistoryItem }) {
 }
 
 function PodiumStep({ row, place }: { row: LeaderRow; place: 1 | 2 | 3 }) {
+  const t = useT();
   return (
     <div className={cx("podium__step", `podium__step--${place}`)} style={{ ["--c" as string]: row.color }}>
       {place === 1 && (
@@ -208,15 +212,15 @@ function PodiumStep({ row, place }: { row: LeaderRow; place: 1 | 2 | 3 }) {
       )}
       <Avatar name={row.name} color={row.color} size="lg" />
       <div className="podium__name">{row.name}</div>
-      <div className="podium__pts">{row.total.toLocaleString()}</div>
+      <div className="podium__pts">{fmtNumber(row.total)}</div>
       <div className="podium__meta">
-        {row.songs} {row.songs === 1 ? "song" : "songs"} · best {row.best.toLocaleString()}
+        {t("common.songs", { count: row.songs })} · {t("sheet.best", { score: fmtNumber(row.best) })}
         <br />
         <span className="podium__title">{ratingTitle(row.best)}</span>
       </div>
       {row.bestLine && (
         <blockquote className="podium__line">
-          <IconStar /> "{row.bestLine.text}"<small>best line · {row.bestLine.song}</small>
+          <IconStar /> {t("board.quote", { text: row.bestLine.text })}<small>{t("board.bestLine", { song: row.bestLine.song })}</small>
         </blockquote>
       )}
       <div className="podium__block">

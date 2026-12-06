@@ -8,6 +8,7 @@ import { useLibraryStore, libraryFocus } from "./library";
 import { toast } from "./toasts";
 import { recordRun, isPracticeResult } from "./scores";
 import { stopPreview } from "../ui/preview";
+import { t } from "../i18n";
 
 export function startQuickSing(entry: SongEntry, players: PlayerSetup[], opts: { practice?: boolean } = {}) {
   stopPreview();
@@ -24,7 +25,7 @@ export function openEditor(entry: SongEntry) {
 export function editorClosed(saved?: SongEntry) {
   if (saved) {
     useLibraryStore.getState().upsert(saved);
-    toast("Timing saved", "ok");
+    toast(t("flow.timingSaved"), "ok");
   }
   useRouter.getState().back();
 }
@@ -47,7 +48,7 @@ export function partyStartHead() {
   const lib = useLibraryStore.getState();
   let item = party.queue[0];
   while (item && !lib.get(item.songId)) {
-    toast("Skipped a song that is no longer in the library", "warn");
+    toast(t("flow.skippedMissing"), "warn");
     party.dequeue(item.id);
     item = useParty.getState().queue[0];
   }
@@ -55,7 +56,7 @@ export function partyStartHead() {
   const entry = lib.get(item.songId)!;
   const players = playerSetupsFor(item, party.players);
   if (!players.length) {
-    toast("Add a singer to this song first", "warn");
+    toast(t("flow.addSinger"), "warn");
     useRouter.getState().replace({ name: "party" });
     return;
   }

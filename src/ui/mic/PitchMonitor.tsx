@@ -3,6 +3,7 @@ import type { MicStream } from "./useMicStream";
 import { useReducedMotion } from "./useMicStream";
 import { median, noteInfo, noteName } from "./notes";
 import { cx } from "../components";
+import { t as tNow, useT } from "../../i18n";
 
 const WINDOW_MS = 8000;
 const SPAN = 20; // semitones visible in the trace
@@ -18,6 +19,7 @@ interface Pt {
  * Draws outside React (refs + rAF) so it stays smooth on a slow TV PC.
  */
 export function PitchMonitor({ stream, compact }: { stream: MicStream; compact?: boolean }) {
+  const t = useT();
   const rootRef = useRef<HTMLDivElement>(null);
   const letterRef = useRef<HTMLSpanElement>(null);
   const octRef = useRef<HTMLSpanElement>(null);
@@ -59,7 +61,7 @@ export function PitchMonitor({ stream, compact }: { stream: MicStream; compact?:
       if (info) {
         if (letterRef.current) letterRef.current.textContent = info.letter;
         if (octRef.current) octRef.current.textContent = String(info.octave);
-        if (centsRef.current) centsRef.current.textContent = `${info.cents > 0 ? "+" : info.cents < 0 ? "−" : "±"}${Math.abs(info.cents)} cents`;
+        if (centsRef.current) centsRef.current.textContent = tNow("pm.cents", { n: `${info.cents > 0 ? "+" : info.cents < 0 ? "−" : "±"}${Math.abs(info.cents)}` });
         if (hzRef.current) hzRef.current.textContent = `${lastHz.toFixed(1)} Hz`;
         const tone = Math.abs(info.cents) <= 10 ? "in" : info.cents < 0 ? "flat" : "sharp";
         if (root) {
@@ -76,7 +78,7 @@ export function PitchMonitor({ stream, compact }: { stream: MicStream; compact?:
         root.dataset.tone = "";
         if (letterRef.current) letterRef.current.textContent = "–";
         if (octRef.current) octRef.current.textContent = "";
-        if (centsRef.current) centsRef.current.textContent = "Sing or hum a note";
+        if (centsRef.current) centsRef.current.textContent = tNow("pm.hum");
         if (hzRef.current) hzRef.current.textContent = "";
         if (needleRef.current) needleRef.current.style.setProperty("--cents", "0");
       } else if (held && root) {
@@ -160,7 +162,7 @@ export function PitchMonitor({ stream, compact }: { stream: MicStream; compact?:
   return (
     <div className={cx("pitchmon", compact && "pitchmon--compact")} ref={rootRef} data-state="idle" aria-live="off">
       <div className="pitchmon__top">
-        <div className="pitchmon__note" aria-label="Detected note">
+        <div className="pitchmon__note" aria-label={t("pm.detected")}>
           <span className="pitchmon__letter" ref={letterRef}>
             {"–"}
           </span>
@@ -169,7 +171,7 @@ export function PitchMonitor({ stream, compact }: { stream: MicStream; compact?:
         <div className="pitchmon__tuner">
           <div className="pitchmon__readout">
             <span className="pitchmon__cents" ref={centsRef}>
-              {stream.status === "live" ? "Sing or hum a note" : stream.status === "error" ? "Mic not available" : "Opening the mic..."}
+              {stream.status === "live" ? t("pm.hum") : stream.status === "error" ? t("pm.unavailable") : t("meter.opening")}
             </span>
             <span className="pitchmon__hz" ref={hzRef} />
           </div>
@@ -181,13 +183,13 @@ export function PitchMonitor({ stream, compact }: { stream: MicStream; compact?:
             <div className="pitchmon__needle" ref={needleRef} />
           </div>
           <div className="pitchmon__scalelbl" aria-hidden="true">
-            <span>flat</span>
-            <span>in tune</span>
-            <span>sharp</span>
+            <span>{t("pm.flat")}</span>
+            <span>{t("pm.inTune")}</span>
+            <span>{t("pm.sharp")}</span>
           </div>
         </div>
       </div>
-      <canvas className="pitchmon__trace" ref={canvasRef} aria-label="Pitch trace of the last 8 seconds" role="img" />
+      <canvas className="pitchmon__trace" ref={canvasRef} aria-label={t("pm.trace")} role="img" />
     </div>
   );
 }

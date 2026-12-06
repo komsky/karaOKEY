@@ -3,6 +3,7 @@ import type { ImportProgress, ImportRequest } from "../platform/types";
 import { platform } from "../ui/deps";
 import { useLibraryStore } from "./library";
 import { toast } from "./toasts";
+import { t } from "../i18n";
 
 export interface ImportJob {
   key: string;
@@ -16,17 +17,17 @@ export interface ImportJob {
 }
 
 export const STAGE_LABEL: Record<ImportJob["stage"], string> = {
-  queued: "Waiting in line",
-  download: "Downloading from Suno",
-  ingest: "Reading the audio",
-  separate: "Separating the vocals",
-  align: "Timing every word",
-  syllables: "Splitting syllables",
-  pitch: "Tracking the melody",
-  notes: "Drawing the notes",
-  chart: "Writing the chart",
-  done: "Ready to sing",
-  error: "Failed",
+  get queued() { return t("istage.queued"); },
+  get download() { return t("istage.download"); },
+  get ingest() { return t("istage.ingest"); },
+  get separate() { return t("istage.separate"); },
+  get align() { return t("istage.align"); },
+  get syllables() { return t("istage.syllables"); },
+  get pitch() { return t("istage.pitch"); },
+  get notes() { return t("istage.notes"); },
+  get chart() { return t("istage.chart"); },
+  get done() { return t("istage.done"); },
+  get error() { return t("istage.error"); },
 };
 
 interface ImportsState {
@@ -69,10 +70,10 @@ export const useImports = create<ImportsState>((set, get) => {
     });
     const j = get().jobs.find((x) => x.key === job.key);
     if (j?.stage === "done") {
-      toast(`"${j.label}" is ready to sing`, "ok");
+      toast(t("imp.readyToast", { label: j.label }), "ok");
       await useLibraryStore.getState().refresh();
     } else if (j?.stage === "error") {
-      toast(`Import failed: ${j.label}`, "error", 6000);
+      toast(t("imp.failedToast", { label: j.label }), "error", 6000);
     }
   }
 

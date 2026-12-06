@@ -35,6 +35,7 @@
   .me { margin-left: auto; font-weight: 600; color: var(--mute); max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pill { font-size: 0.75rem; font-weight: 700; padding: 0.2rem 0.6rem; border-radius: 99rem; background: var(--card); color: var(--mute); white-space: nowrap; }
   .pill.ok { color: var(--ok); } .pill.bad { color: var(--gold); }
+  .langbtn { border: 1px solid var(--line); background: transparent; color: var(--text); font-size: 0.75rem; font-weight: 700; padding: 0.2rem 0.55rem; border-radius: 99rem; margin-left: auto; }
 
   /* join */
   .join { min-height: 80vh; display: flex; flex-direction: column; justify-content: center; gap: 1rem; }
@@ -99,25 +100,26 @@
     <div class="logo">Kara<b>OKEY</b></div>
     <span id="status" class="pill">Connecting</span>
     <span id="me" class="me"></span>
+    <button id="lang" class="langbtn" type="button" aria-label="Language">PL</button>
   </header>
 
-  <section id="join" class="join hidden" aria-label="Join">
-    <h1>Join the <span>party</span></h1>
-    <p>Pick songs, see who's up next and cheer the singers from your phone.</p>
+  <section id="join" class="join hidden" aria-label="Join" data-i18n-attr="aria-label:join">
+    <h1 data-i18n-html="joinTitle">Join the <span>party</span></h1>
+    <p data-i18n="joinLede">Pick songs, see who's up next and cheer the singers from your phone.</p>
     <form id="joinForm" autocomplete="off">
-      <label class="lbl" for="name">Your name</label>
-      <input id="name" class="input" maxlength="20" placeholder="e.g. Ada" autocapitalize="words" enterkeyhint="go" />
+      <label class="lbl" for="name" data-i18n="yourName">Your name</label>
+      <input id="name" class="input" maxlength="20" placeholder="e.g. Ada" data-i18n-attr="placeholder:namePh" autocapitalize="words" enterkeyhint="go" />
       <div style="height: 0.8rem"></div>
-      <button class="btn primary" style="width: 100%" type="submit">Join the party</button>
+      <button class="btn primary" style="width: 100%" type="submit" data-i18n="joinBtn">Join the party</button>
     </form>
-    <p>No mic for you? <a id="micLink" href="/mic.html" style="color: var(--p2); font-weight: 700">Sing with this phone</a></p>
+    <p><span data-i18n="noMic">No mic for you?</span> <a id="micLink" href="/mic.html" style="color: var(--p2); font-weight: 700" data-i18n="singPhone">Sing with this phone</a></p>
   </section>
 
-  <section id="app" class="hidden" aria-label="Party">
-    <div id="now" class="now hidden" aria-label="Now singing">
+  <section id="app" class="hidden" aria-label="Party" data-i18n-attr="aria-label:party">
+    <div id="now" class="now hidden" aria-label="Now singing" data-i18n-attr="aria-label:nowSinging">
       <img id="nowArt" class="art" alt="" />
       <div class="info">
-        <div class="eyebrow">Now singing</div>
+        <div class="eyebrow" data-i18n="nowSinging">Now singing</div>
         <div id="nowTitle" class="t"></div>
         <div id="nowSub" class="s"></div>
       </div>
@@ -125,29 +127,29 @@
     </div>
 
     <div class="tabs" role="tablist">
-      <button class="tab" role="tab" id="tabSongs" aria-selected="true" aria-controls="songs" type="button">Songs</button>
+      <button class="tab" role="tab" id="tabSongs" aria-selected="true" aria-controls="songs" type="button" data-i18n="songs">Songs</button>
       <button class="tab" role="tab" id="tabQueue" aria-selected="false" aria-controls="queue" type="button">Queue</button>
     </div>
 
     <div id="songs" role="tabpanel" aria-labelledby="tabSongs">
       <div class="search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></svg>
-        <input id="q" class="input" type="search" placeholder="Search songs or artists" aria-label="Search songs" enterkeyhint="search" />
+        <input id="q" class="input" type="search" placeholder="Search songs or artists" aria-label="Search songs" data-i18n-attr="placeholder:searchPh,aria-label:searchAria" enterkeyhint="search" />
       </div>
-      <ul id="songList" class="list" aria-label="Songs"></ul>
+      <ul id="songList" class="list" aria-label="Songs" data-i18n-attr="aria-label:songs"></ul>
     </div>
     <div id="queue" role="tabpanel" aria-labelledby="tabQueue" class="hidden">
-      <ul id="queueList" class="list" aria-label="Queue"></ul>
+      <ul id="queueList" class="list" aria-label="Queue" data-i18n-attr="aria-label:queue"></ul>
     </div>
   </section>
 
   <section id="closed" class="closed hidden">
-    <h2>The host closed guest access</h2>
-    <p>Thanks for singing along!</p>
+    <h2 data-i18n="closedTitle">The host closed guest access</h2>
+    <p data-i18n="closedBody">Thanks for singing along!</p>
   </section>
 </div>
 
-<nav id="bar" class="bar hidden" aria-label="Reactions"></nav>
+<nav id="bar" class="bar hidden" aria-label="Reactions" data-i18n-attr="aria-label:reactions"></nav>
 <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
 <script>
@@ -159,6 +161,67 @@
   // one guest per browser on phones; one per tab in the browser preview
   const store = SERVER ? localStorage : sessionStorage;
   const $ = (id) => document.getElementById(id);
+  /* ---------------- i18n (phone's own language, EN/PL toggle; kept in sync with src/i18n) */
+  const I18N = {
+    en: {
+      title: "KaraOKEY · Join the party", langAria: "Language", connecting: "Connecting", connected: "Connected", closed: "Closed",
+      reconnecting: "Reconnecting", unsupported: "Unsupported browser", waitingTv: "Waiting for the TV", join: "Join",
+      joinTitle: 'Join the <span>party</span>', joinLede: "Pick songs, see who's up next and cheer the singers from your phone.",
+      yourName: "Your name", namePh: "e.g. Ada", joinBtn: "Join the party", noMic: "No mic for you?", singPhone: "Sing with this phone",
+      party: "Party", nowSinging: "Now singing", voteSkip: "Vote skip", voted: "Voted", songs: "Songs", queue: "Queue",
+      searchPh: "Search songs or artists", searchAria: "Search songs", closedTitle: "The host closed guest access", closedBody: "Thanks for singing along!",
+      reactions: "Reactions", noConn: "No connection to the TV. Same Wi-Fi?", joinFailed: "Could not join", wrong: "Something went wrong",
+      sent: "Sent! The host will add it soon.", added: "Added to the queue!", voteCounted: "Vote counted. The host decides.", tellName: "Tell us your name",
+      onMic: "{names} on the mic", waitingTvList: "Waiting for the TV...", noMatch: "No songs match “{q}”", emptyLib: "The library is empty",
+      queuedAria: "Queued: {title}", waitingAria: "Waiting: {title}", addAria: "Add {title}", queued: "Queued", waiting: "Waiting", add: "Add",
+      alreadyQueued: "Already in the queue", waitingHost: "Waiting for the host", duet: "Duet", requestedBy: " · requested by {name}",
+      asked: "{name} asked · waiting for the host", queueEmpty: "The queue is empty. Add a song!",
+      clap: "Applause", heart: "Love it", fire: "On fire", laugh: "Ha ha",
+    },
+    pl: {
+      title: "KaraOKEY · Dołącz do imprezy", langAria: "Język", connecting: "Łączę", connected: "Połączono", closed: "Zamknięte",
+      reconnecting: "Łączę ponownie", unsupported: "Nieobsługiwana przeglądarka", waitingTv: "Czekam na telewizor", join: "Dołącz",
+      joinTitle: 'Dołącz do <span>imprezy</span>', joinLede: "Wybieraj piosenki, sprawdzaj, kto następny, i kibicuj śpiewającym z telefonu.",
+      yourName: "Twoje imię", namePh: "np. Ada", joinBtn: "Dołącz do imprezy", noMic: "Nie masz mikrofonu?", singPhone: "Śpiewaj przez ten telefon",
+      party: "Impreza", nowSinging: "Teraz śpiewa", voteSkip: "Głosuj za pominięciem", voted: "Zagłosowano", songs: "Piosenki", queue: "Kolejka",
+      searchPh: "Szukaj piosenek lub wykonawców", searchAria: "Szukaj piosenek", closedTitle: "Gospodarz zamknął dostęp dla gości", closedBody: "Dzięki za wspólne śpiewanie!",
+      reactions: "Reakcje", noConn: "Brak połączenia z telewizorem. Ta sama sieć Wi-Fi?", joinFailed: "Nie udało się dołączyć", wrong: "Coś poszło nie tak",
+      sent: "Wysłane! Gospodarz zaraz doda.", added: "Dodano do kolejki!", voteCounted: "Głos policzony. Gospodarz zdecyduje.", tellName: "Podaj swoje imię",
+      onMic: "Przy mikrofonie: {names}", waitingTvList: "Czekam na telewizor...", noMatch: "Brak piosenek pasujących do „{q}”", emptyLib: "Biblioteka jest pusta",
+      queuedAria: "W kolejce: {title}", waitingAria: "Czeka: {title}", addAria: "Dodaj {title}", queued: "W kolejce", waiting: "Czeka", add: "Dodaj",
+      alreadyQueued: "Już jest w kolejce", waitingHost: "Czeka na gospodarza", duet: "Duet", requestedBy: " · życzenie od: {name}",
+      asked: "{name} prosi · czeka na gospodarza", queueEmpty: "Kolejka jest pusta. Dodaj piosenkę!",
+      clap: "Brawa", heart: "Kocham to", fire: "Ogień", laugh: "Haha",
+    },
+  };
+  let LANG = (() => {
+    try {
+      const v = localStorage.getItem("karaokey.phoneLang");
+      if (v === "en" || v === "pl") return v;
+    } catch (e) {}
+    return /^pl\b/i.test(navigator.language || "") ? "pl" : "en";
+  })();
+  function T(k, vars) {
+    const s = (I18N[LANG] && I18N[LANG][k]) || I18N.en[k] || k;
+    return vars ? s.replace(/\{(\w+)\}/g, (m, n) => (vars[n] === undefined ? m : String(vars[n]))) : s;
+  }
+  let statusKey = "connecting";
+  function applyStatic() {
+    document.documentElement.lang = LANG;
+    document.title = T("title");
+    for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = T(el.dataset.i18n);
+    for (const el of document.querySelectorAll("[data-i18n-html]")) el.innerHTML = T(el.dataset.i18nHtml);
+    for (const el of document.querySelectorAll("[data-i18n-attr]"))
+      for (const pair of el.dataset.i18nAttr.split(",")) {
+        const [a, k] = pair.split(":");
+        el.setAttribute(a, T(k));
+      }
+    const lb = $("lang");
+    lb.textContent = LANG === "pl" ? "EN" : "PL";
+    lb.setAttribute("aria-label", T("langAria") + ": " + (LANG === "pl" ? "English" : "Polski"));
+    for (const b of document.querySelectorAll(".react[data-kind]")) b.setAttribute("aria-label", T(b.dataset.kind));
+    $("status").textContent = T(statusKey);
+  }
   const ICONS = {
     clap: { label: "Applause", color: "#FFC53D", svg: '<path fill="currentColor" d="M8.6 20.2 4.7 13.5a1.6 1.6 0 0 1 2.8-1.6l1.4 2.4-3.1-5.4a1.6 1.6 0 0 1 2.8-1.6l3.1 5.4-.7-1.2a1.6 1.6 0 0 1 2.8-1.6l2.7 4.6c1.6 2.8.7 6.4-2.1 8-2.4 1.4-5.3.6-6.6-2.3z"/><path d="M14.6 2.6l.6 2.2M19.2 4.2l-1.4 1.8M21.4 8.6l-2.2.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>' },
     heart: { label: "Love it", color: "#FF3D8B", svg: '<path fill="currentColor" d="M12 20.5s-7.5-4.6-9.3-9.2C1.4 8 3.4 4.5 6.9 4.5c2 0 3.4 1.1 5.1 3 1.7-1.9 3.1-3 5.1-3 3.5 0 5.5 3.5 4.2 6.8-1.8 4.6-9.3 9.2-9.3 9.2z"/>' },
@@ -199,9 +262,10 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => t.classList.add("hidden"), 2600);
   }
-  function setStatus(text, cls) {
+  function setStatus(key, cls) {
     const s = $("status");
-    s.textContent = text;
+    statusKey = key;
+    s.textContent = T(key);
     s.className = "pill " + (cls || "");
   }
   const fold = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/ł/g, "l").replace(/Ł/g, "L").toLowerCase();
@@ -223,7 +287,7 @@
     if (!m || typeof m !== "object") return;
     if (m.type === "state") {
       state = m.state || {};
-      if (!SERVER) setStatus("Connected", "ok");
+      if (!SERVER) setStatus("connected", "ok");
       render();
     } else if (m.type === "ack") onAck(m);
     else if (m.type === "closed") {
@@ -231,7 +295,7 @@
       $("bar").classList.add("hidden");
       $("join").classList.add("hidden");
       $("closed").classList.remove("hidden");
-      setStatus("Closed", "bad");
+      setStatus("closed", "bad");
     }
   }
 
@@ -249,7 +313,7 @@
     fetch("/api/" + full.type, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(full) })
       .then((r) => r.json())
       .then((r) => onAck(Object.assign({ type: "ack", for: full.type }, r)))
-      .catch(() => toast("No connection to the TV. Same Wi-Fi?", true));
+      .catch(() => toast(T("noConn"), true));
   }
 
   function connectWs() {
@@ -262,7 +326,7 @@
     ws.onopen = () => {
       wsOpen = true;
       backoff = 500;
-      setStatus("Connected", "ok");
+      setStatus("connected", "ok");
       stopPoll();
       if (name) send({ type: "join" });
     };
@@ -275,7 +339,7 @@
     };
     ws.onclose = () => {
       wsOpen = false;
-      setStatus("Reconnecting", "bad");
+      setStatus("reconnecting", "bad");
       startPoll();
       retry();
     };
@@ -301,7 +365,7 @@
 
   function connect() {
     if (SERVER) return connectWs();
-    if (typeof BroadcastChannel === "undefined") return setStatus("Unsupported browser", "bad");
+    if (typeof BroadcastChannel === "undefined") return setStatus("unsupported", "bad");
     bc = new BroadcastChannel("karaokey-guests");
     bc.onmessage = (e) => {
       const m = e.data;
@@ -309,7 +373,7 @@
       if (m.type === "ack" && m.to !== guestId) return;
       onMessage(m);
     };
-    setStatus("Waiting for the TV", "bad");
+    setStatus("waitingTv", "bad");
     bc.postMessage({ dir: "g2h", type: "hello", guestId });
     if (name) send({ type: "join" });
     addEventListener("pagehide", () => bc.postMessage({ dir: "g2h", type: "leave", guestId, name }));
@@ -317,7 +381,7 @@
 
   function onAck(m) {
     if (m.for === "join") {
-      if (m.ok === false) return toast(m.error || "Could not join", true);
+      if (m.ok === false) return toast(m.error || T("joinFailed"), true);
       if (m.guestId) {
         guestId = m.guestId;
         store.setItem("karaokey.guestId", guestId);
@@ -330,9 +394,9 @@
       }
       return;
     }
-    if (m.ok === false) return toast(m.error || "Something went wrong", true);
-    if (m.for === "request") toast(state && state.approvals ? "Sent! The host will add it soon." : "Added to the queue!");
-    else if (m.for === "skip") toast("Vote counted. The host decides.");
+    if (m.ok === false) return toast(m.error || T("wrong"), true);
+    if (m.for === "request") toast(state && state.approvals ? T("sent") : T("added"));
+    else if (m.for === "skip") toast(T("voteCounted"));
   }
 
   /* ---------------- screens */
@@ -354,7 +418,7 @@
   $("joinForm").addEventListener("submit", (e) => {
     e.preventDefault();
     const n = $("name").value.trim();
-    if (!n) return toast("Tell us your name", true);
+    if (!n) return toast(T("tellName"), true);
     name = n.slice(0, 20);
     send({ type: "join" });
   });
@@ -377,7 +441,7 @@
 
   const bar = $("bar");
   for (const [kind, meta] of Object.entries(ICONS)) {
-    const b = h("button", { class: "react", type: "button", "aria-label": meta.label, style: "color:" + meta.color });
+    const b = h("button", { class: "react", type: "button", "data-kind": kind, "aria-label": T(kind), style: "color:" + meta.color });
     b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + meta.svg + "</svg>";
     b.addEventListener("click", () => {
       send({ type: "reaction", kind });
@@ -414,14 +478,14 @@
         img.classList.remove("hidden");
       } else img.classList.add("hidden");
       $("nowTitle").textContent = now.title;
-      $("nowSub").textContent = [(now.singers || []).length ? now.singers.join(" & ") + " on the mic" : "", now.artist].filter(Boolean).join(" · ");
+      $("nowSub").textContent = [(now.singers || []).length ? T("onMic", { names: now.singers.join(" & ") }) : "", now.artist].filter(Boolean).join(" · ");
       const votes = state.skip ? state.skip.votes : 0;
       const mine = skipped === now.id;
       $("skip").disabled = mine;
-      $("skip").textContent = mine ? "Voted" + (votes ? " · " + votes : "") : "Vote skip" + (votes ? " · " + votes : "");
+      $("skip").textContent = (mine ? T("voted") : T("voteSkip")) + (votes ? " · " + votes : "");
     }
     const qn = (state && state.queue ? state.queue.length : 0) + (state && state.pending ? state.pending.length : 0);
-    $("tabQueue").textContent = "Queue" + (qn ? " (" + qn + ")" : "");
+    $("tabQueue").textContent = T("queue") + (qn ? " (" + qn + ")" : "");
     $("tabSongs").setAttribute("aria-selected", String(tab === "songs"));
     $("tabQueue").setAttribute("aria-selected", String(tab === "queue"));
     $("songs").classList.toggle("hidden", tab !== "songs");
@@ -433,7 +497,7 @@
   function renderSongs() {
     const list = $("songList");
     if (!state) {
-      list.replaceChildren(h("li", { class: "empty" }, "Waiting for the TV..."));
+      list.replaceChildren(h("li", { class: "empty" }, T("waitingTvList")));
       return;
     }
     const terms = fold(query).split(/\s+/).filter(Boolean);
@@ -442,7 +506,7 @@
       return terms.every((t) => hay.includes(t));
     });
     if (!songs.length) {
-      list.replaceChildren(h("li", { class: "empty" }, query ? "No songs match “" + query + "”" : "The library is empty"));
+      list.replaceChildren(h("li", { class: "empty" }, query ? T("noMatch", { q: query }) : T("emptyLib")));
       return;
     }
     list.replaceChildren(
@@ -450,18 +514,18 @@
         const st = myStatus(s.id);
         const btn = h(
           "button",
-          { class: "add", type: "button", "data-state": st || "add", "aria-label": (st === "queued" ? "Queued: " : st === "waiting" ? "Waiting: " : "Add ") + s.title },
-          st === "queued" ? "Queued" : st === "waiting" ? "Waiting" : "Add",
+          { class: "add", type: "button", "data-state": st || "add", "aria-label": T(st === "queued" ? "queuedAria" : st === "waiting" ? "waitingAria" : "addAria", { title: s.title }) },
+          st === "queued" ? T("queued") : st === "waiting" ? T("waiting") : T("add"),
         );
         btn.addEventListener("click", () => {
-          if (st) return toast(st === "queued" ? "Already in the queue" : "Waiting for the host");
+          if (st) return toast(st === "queued" ? T("alreadyQueued") : T("waitingHost"));
           send({ type: "request", songId: s.id });
         });
         return h(
           "li",
           { class: "row" },
           art(s),
-          h("div", { class: "info" }, h("div", { class: "title" }, s.title), h("div", { class: "sub" }, [s.artist, fmt(s.durationSec), s.duet ? "Duet" : ""].filter(Boolean).join(" · "))),
+          h("div", { class: "info" }, h("div", { class: "title" }, s.title), h("div", { class: "sub" }, [s.artist, fmt(s.durationSec), s.duet ? T("duet") : ""].filter(Boolean).join(" · "))),
           btn,
         );
       }),
@@ -484,7 +548,7 @@
             "div",
             { class: "info" },
             h("div", { class: "title" }, it.title),
-            h("div", { class: "sub" }, (it.singers || []).join(" & ") || it.artist, it.requestedBy ? h("span", { class: "req" }, " · requested by " + it.requestedBy) : ""),
+            h("div", { class: "sub" }, (it.singers || []).join(" & ") || it.artist, it.requestedBy ? h("span", { class: "req" }, T("requestedBy", { name: it.requestedBy })) : ""),
           ),
         ),
       );
@@ -496,15 +560,24 @@
           { class: "row" + (p.guestId === guestId ? " mine" : "") },
           h("span", { class: "pos" }, "?"),
           art(songById(p.songId) || p),
-          h("div", { class: "info" }, h("div", { class: "title" }, p.title), h("div", { class: "sub" }, h("span", { class: "req" }, p.name + " asked · waiting for the host"))),
+          h("div", { class: "info" }, h("div", { class: "title" }, p.title), h("div", { class: "sub" }, h("span", { class: "req" }, T("asked", { name: p.name })))),
         ),
       );
     }
-    if (!items.length) items.push(h("li", { class: "empty" }, "The queue is empty. Add a song!"));
+    if (!items.length) items.push(h("li", { class: "empty" }, T("queueEmpty")));
     list.replaceChildren(...items);
   }
 
   /* ---------------- go */
+  $("lang").addEventListener("click", () => {
+    LANG = LANG === "pl" ? "en" : "pl";
+    try {
+      localStorage.setItem("karaokey.phoneLang", LANG);
+    } catch (e) {}
+    applyStatic();
+    render();
+  });
+  applyStatic();
   connect();
   if (name) {
     // re-join silently; the ack shows the app (WS mode joins on open)

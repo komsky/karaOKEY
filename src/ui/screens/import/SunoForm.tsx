@@ -9,10 +9,11 @@ import { DropZone } from "./DropZone";
 import { fmtDuration, matchFiles, type Match } from "./match";
 import { addSrcs, parseLinks, stripExt, sunoIdOf, useAudioDetails, useSunoInfo, type AudioSrc } from "./sources";
 import "./import-pairs.css";
+import { t, useT, type MsgKey } from "../../../i18n";
 
 export type Lang = "auto" | "en" | "pl";
 export const LANGS = [
-  { value: "auto" as const, label: "Auto" },
+  { value: "auto" as const, get label() { return t("lang.auto"); } },
   { value: "en" as const, label: "English" },
   { value: "pl" as const, label: "Polski" },
 ];
@@ -57,16 +58,17 @@ export function assignFiles(rows: LinkRow[], files: AudioSrc[], override: Record
   return out;
 }
 
-const REASON: Record<Match["reason"], string> = {
-  id: "matched by song id",
-  title: "matched by title",
-  "title+duration": "title and length match",
-  duration: "length matches",
-  only: "the only file",
+const REASON: Record<Match["reason"], MsgKey> = {
+  id: "suno.reasonId",
+  title: "suno.reasonTitle",
+  "title+duration": "suno.reasonTitleDur",
+  duration: "suno.reasonDur",
+  only: "suno.reasonOnly",
 };
 
 export function SunoForm({ desktop }: { desktop: boolean }) {
   const [text, setText] = useState("");
+  const t = useT();
   const [files, setFiles] = useState<AudioSrc[]>([]);
   const [override, setOverride] = useState<Record<string, string>>({});
   const [lang, setLang] = useState<Lang>("auto");
@@ -108,7 +110,7 @@ export function SunoForm({ desktop }: { desktop: boolean }) {
   return (
     <div className="import__fields">
       <Field
-        label="Suno links, one per line"
+        label={t("suno.links")}
         multiline
         rows={rows.length > 2 ? 4 : 3}
         placeholder={"https://suno.com/song/1a2b3c4d-...\nhttps://suno.com/song/5e6f7a8b-..."}
@@ -116,20 +118,18 @@ export function SunoForm({ desktop }: { desktop: boolean }) {
         onChange={(e) => setText(e.target.value)}
         hint={
           <>
-            {valid.length} {valid.length === 1 ? "song" : "songs"} found
-            {invalid > 0 && <span className="warn-text"> · {invalid} line(s) don't look like Suno links</span>}
+            {t("suno.found", { songs: t("common.songs", { count: valid.length }) })}
+            {invalid > 0 && <span className="warn-text"> · {t("suno.invalid", { count: invalid })}</span>}
           </>
         }
       />
 
-      <DropZone desktop={desktop} onAdd={(s) => setFiles((p) => addSrcs(p, s))} label={files.length ? "Add more MP3s" : "Attach downloaded MP3s"} compact>
-        <b>{hasToken ? "Already downloaded them? Attach the files" : "No Suno token? Attach the songs you downloaded from Suno"}</b> (Download
-        &gt; MP3 or WAV, usually in your Downloads folder). They're matched to the links by title and length; lyrics, title and cover
-        still come from Suno.
+      <DropZone desktop={desktop} onAdd={(s) => setFiles((p) => addSrcs(p, s))} label={files.length ? t("suno.addMore") : t("suno.attach")} compact>
+        <b>{hasToken ? t("suno.dropHasToken") : t("suno.dropNoToken")}</b> {t("suno.dropBody")}
       </DropZone>
 
       {rows.length > 0 && (
-        <ul className="pairs" aria-label="Songs to import">
+        <ul className="pairs" aria-label={t("suno.toImport")}>
           {rows.map((r) => (
             <PairRow
               key={r.id}
@@ -152,36 +152,36 @@ export function SunoForm({ desktop }: { desktop: boolean }) {
 
       {unmatched.length > 0 && (
         <div className="pairs__unmatched">
-          <span className="muted">{rows.length ? "Not matched to a link:" : "Attached:"}</span>
+          <span className="muted">{rows.length ? t("suno.notMatched") : t("suno.attached")}</span>
           {unmatched.map((f) => (
             <span key={f.key} className="pairs__chip">
               {f.fileName}
               {f.durationSec ? <span className="muted"> · {fmtDuration(f.durationSec)}</span> : null}
-              <button type="button" aria-label={`Remove ${f.fileName}`} onClick={() => setFiles((p) => p.filter((x) => x.key !== f.key))}>
+              <button type="button" aria-label={t("suno.removeFile", { name: f.fileName })} onClick={() => setFiles((p) => p.filter((x) => x.key !== f.key))}>
                 <IconClose />
               </button>
             </span>
           ))}
-          {rows.length > 0 && <span className="muted">Pick its song in the list above, or paste its Suno link.</span>}
+          {rows.length > 0 && <span className="muted">{t("suno.pickHint")}</span>}
         </div>
       )}
 
       <div className="k-field">
-        <span className="k-field__label">Language</span>
-        <Tabs label="Language" value={lang} onChange={setLang} options={LANGS} size="sm" />
+        <span className="k-field__label">{t("suno.language")}</span>
+        <Tabs label={t("suno.language")} value={lang} onChange={setLang} options={LANGS} size="sm" />
       </div>
       <div className="row pairs__go">
         <Button variant="primary" size="lg" icon={<IconSparkle />} disabled={!desktop || ready.length === 0} onClick={start}>
-          Import {ready.length > 1 ? `${ready.length} songs` : "song"}
+          {ready.length > 1 ? t("suno.importN", { songs: t("common.songs", { count: ready.length }) }) : t("suno.import1")}
         </Button>
         {blocked > 0 && (
           <span className="warn-text">
-            {blocked} {blocked === 1 ? "link needs" : "links need"} your Suno token or the downloaded MP3
+            {t("suno.blocked", { count: blocked })}
             {!hasToken && (
               <>
                 {" "}·{" "}
                 <button type="button" className="linkbtn" onClick={() => go({ name: "settings" })}>
-                  add a token in Settings
+                  {t("suno.addToken")}
                 </button>
               </>
             )}
@@ -205,17 +205,18 @@ function PairRow({
   hasToken: boolean;
   onPick: (v: string) => void;
 }) {
+  const t = useT();
   const i = row.info;
-  const title = i?.title || (row.loading ? "Looking up the song..." : `suno.com/song/${row.id.slice(0, 8)}...`);
+  const title = i?.title || (row.loading ? t("suno.lookingUp") : `suno.com/song/${row.id.slice(0, 8)}...`);
   const sub = [i?.artist, fmtDuration(i?.durationSec)].filter(Boolean).join(" · ");
   const f = a.file;
   const diff = f && i?.durationSec && f.durationSec ? Math.abs(f.durationSec - i.durationSec) : undefined;
   const value = a.manual ? (f ? f.key : MANUAL_NONE) : "auto";
-  const autoLabel = !a.manual && f ? "Matched automatically" : hasToken ? "Auto: download from Suno" : "Auto: no matching file";
+  const autoLabel = !a.manual && f ? t("suno.autoMatched") : hasToken ? t("suno.autoDownload") : t("suno.autoNone");
   const options = [
     { value: "auto", label: autoLabel },
     ...files.map((x) => ({ value: x.key, label: x.fileName })),
-    { value: MANUAL_NONE, label: hasToken ? "Download it from Suno" : "No file" },
+    { value: MANUAL_NONE, label: hasToken ? t("suno.downloadIt") : t("suno.noFile") },
   ];
   const err = i?.error;
 
@@ -228,7 +229,7 @@ function PairRow({
         <b className="pair__title">{title}</b>
         <span className="muted">{sub || row.url.replace(/^https?:\/\/(www\.)?/, "")}</span>
         {err && <span className="warn-text pair__note">{err}</span>}
-        {i && !err && i.hasLyrics === false && <span className="warn-text pair__note">No lyrics on Suno for this song: paste them under Audio files instead.</span>}
+        {i && !err && i.hasLyrics === false && <span className="warn-text pair__note">{t("suno.noLyrics")}</span>}
       </div>
       <div className="pair__audio">
         {f ? (
@@ -237,29 +238,29 @@ function PairRow({
             <span>
               <b>{f.fileName}</b>
               <small className="muted">
-                {[fmtDuration(f.durationSec), a.manual ? "picked by you" : a.match ? REASON[a.match.reason] : ""].filter(Boolean).join(" · ")}
+                {[fmtDuration(f.durationSec), a.manual ? t("suno.pickedByYou") : a.match ? t(REASON[a.match.reason]) : ""].filter(Boolean).join(" · ")}
               </small>
-              {diff !== undefined && diff > 3 && <small className="warn-text">Length differs from Suno by {Math.round(diff)} s: check it's the same song</small>}
+              {diff !== undefined && diff > 3 && <small className="warn-text">{t("suno.lengthDiff", { s: Math.round(diff) })}</small>}
             </span>
           </span>
         ) : hasToken ? (
           <span className="pair__status pair__status--token">
             <IconSparkle />
             <span>
-              <b>Downloads with your Suno token</b>
-              <small className="muted">Tokens expire about an hour after you copy them</small>
+              <b>{t("suno.withToken")}</b>
+              <small className="muted">{t("suno.tokenExpiry")}</small>
             </span>
           </span>
         ) : (
           <span className="pair__status pair__status--blocked" role="note">
             <IconAlert />
             <span>
-              <b>Needs your Suno token or the downloaded MP3</b>
-              <small className="muted">Attach the file above or add a token in Settings</small>
+              <b>{t("ierr.noToken")}</b>
+              <small className="muted">{t("suno.blockedHint")}</small>
             </span>
           </span>
         )}
-        {files.length > 0 && <Select label={`Audio for ${i?.title || "this link"}`} hideLabel value={value} options={options} onChange={onPick} />}
+        {files.length > 0 && <Select label={t("suno.audioFor", { title: i?.title || t("suno.thisLink") })} hideLabel value={value} options={options} onChange={onPick} />}
       </div>
     </li>
   );

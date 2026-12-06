@@ -19,6 +19,7 @@ import { useSettings } from "../../state/settings";
 import { toast } from "../../state/toasts";
 import { getAudioEngine } from "../../audio";
 import { installPhoneMics, isPhoneMic, phoneMicId, type PhoneInfo, type PhoneMics } from "../../audio/remote-mic";
+import { t } from "../../i18n";
 
 export interface GuestInfo {
   guestId: string;
@@ -172,7 +173,7 @@ export function handleGuestEvent(e: GuestEvent) {
     case "join": {
       const known = s.guests[e.guestId];
       useGuests.setState({ guests: { ...s.guests, [e.guestId]: { guestId: e.guestId, name: e.name, online: true, joinedAt: known?.joinedAt ?? Date.now() } } });
-      if (!known) toast(`${e.name} joined from their phone`, "ok", 2600);
+      if (!known) toast(t("guest.joined", { name: e.name }), "ok", 2600);
       break;
     }
     case "leave": {
@@ -185,10 +186,10 @@ export function handleGuestEvent(e: GuestEvent) {
       if (s.approvals) {
         if (s.pending.some((p) => p.guestId === e.guestId && p.songId === e.songId)) return;
         useGuests.setState({ pending: [...s.pending, { requestId: e.requestId, guestId: e.guestId, name: e.name, songId: e.songId, at: Date.now() }] });
-        toast(`${e.name} asks for ${titleOf(e.songId)}`, "info");
+        toast(t("guest.asks", { name: e.name, title: titleOf(e.songId) }), "info");
       } else {
         addRequestToQueue(e.guestId, e.name, e.songId);
-        toast(`${e.name} added ${titleOf(e.songId)}`, "ok");
+        toast(t("guest.added", { name: e.name, title: titleOf(e.songId) }), "ok");
       }
       break;
     }
@@ -256,7 +257,7 @@ export function buildGuestState(): GuestPublicState {
       const e = byId.get(p.songId);
       return { requestId: p.requestId, songId: p.songId, title: e?.song.header.title ?? p.songId, artist: e?.song.header.artist ?? "", name: p.name, guestId: p.guestId };
     }),
-    skip: cur && g.skip.itemId === cur.id ? { votes: g.skip.voters.length, voters: g.skip.voters.map((id) => g.guests[id]?.name ?? "Guest") } : { votes: 0, voters: [] },
+    skip: cur && g.skip.itemId === cur.id ? { votes: g.skip.voters.length, voters: g.skip.voters.map((id) => g.guests[id]?.name ?? t("guest.guest")) } : { votes: 0, voters: [] },
     players: party.players.map((p) => ({ name: p.name, color: p.color, phone: isPhoneMic(p.micDeviceId) || undefined })),
   };
 }
@@ -317,7 +318,7 @@ export function assignPhoneMic(phoneId: string, name: string, slot: number) {
   for (const p of useParty.getState().players)
     if (p.id !== player.id && p.micDeviceId === dev) useParty.getState().updatePlayer(p.id, { micDeviceId: st.micDeviceId, channel: st.micChannel });
   const idx = useParty.getState().players.findIndex((p) => p.id === player.id);
-  void platform.phoneMics?.send(phoneId, { type: "mic-status", player: player.name, slotLabel: idx >= 0 ? `Player ${idx + 1}` : undefined });
+  void platform.phoneMics?.send(phoneId, { type: "mic-status", player: player.name, slotLabel: idx >= 0 ? t("guest.player", { n: idx + 1 }) : undefined });
   return player;
 }
 
@@ -333,7 +334,7 @@ export function initPhoneMics(): PhoneMics | null {
     useGuests.setState({ phones });
     if (e.type === "join") {
       const p = assignPhoneMic(e.phoneId, e.name, e.slot);
-      toast(`${p.name} is singing with their phone`, "ok", 2600);
+      toast(t("guest.phoneMic", { name: p.name }), "ok", 2600);
     }
   });
   return phoneRegistry;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MicInput, PitchFrame } from "../../audio/types";
 import { getAudioEngine } from "../deps";
+import { t } from "../../i18n";
 
 export type MicStatus = "opening" | "live" | "error" | "off";
 
@@ -23,11 +24,11 @@ export function heardClock() {
 export function micErrorText(e: unknown): string {
   const name = (e as { name?: string })?.name;
   if (name === "NotAllowedError" || name === "SecurityError")
-    return "Mic access is blocked. In Windows open Settings > Privacy & security > Microphone and allow desktop apps to use it.";
-  if (name === "NotFoundError" || name === "OverconstrainedError") return "That microphone isn't connected. Plug it in or pick another one.";
+    return t("micerr.blocked");
+  if (name === "NotFoundError" || name === "OverconstrainedError") return t("micerr.notFound");
   if (name === "NotReadableError" || name === "AbortError")
-    return "Windows won't hand over the mic. Another app may be using it exclusively, or the device needs replugging.";
-  return "Couldn't open the mic: " + String((e as Error)?.message ?? e);
+    return t("micerr.busy");
+  return t("micerr.other", { error: String((e as Error)?.message ?? e) });
 }
 
 /** Open one mic (no DSP) while mounted and fan its pitch frames out to subscribers. */

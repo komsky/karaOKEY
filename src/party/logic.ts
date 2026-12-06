@@ -1,3 +1,21 @@
+import { t, fmtNumber, type MsgKey } from "../i18n";
+
+/** Mode card with translated name / tagline / needs (read at render time, so they follow the language). */
+function modeEntry(id: PartyMode, color: string, needs: MsgKey): ModeInfo {
+  return {
+    id,
+    color,
+    get name() {
+      return t(`mode.${id}.name` as MsgKey);
+    },
+    get tagline() {
+      return t(`mode.${id}.tagline` as MsgKey);
+    },
+    get needs() {
+      return t(needs);
+    },
+  };
+}
 /**
  * Party game rules as pure functions (no React, no stores): team rotation for Pass the Mic,
  * line-score attribution, blind sections, race winners, wheel candidates, night stats.
@@ -13,8 +31,8 @@ export interface TeamInfo {
   color: string;
 }
 export const TEAMS: Record<TeamId, TeamInfo> = {
-  A: { id: "A", name: "Team Magenta", color: "#FF3D8B" },
-  B: { id: "B", name: "Team Cyan", color: "#3DE0FF" },
+  A: { id: "A", get name() { return t("team.A"); }, color: "#FF3D8B" },
+  B: { id: "B", get name() { return t("team.B"); }, color: "#3DE0FF" },
 };
 export const TEAM_IDS: TeamId[] = ["A", "B"];
 
@@ -72,16 +90,16 @@ export interface ModeInfo {
   needs: string;
 }
 export const MODES: ModeInfo[] = [
-  { id: "classic", name: "Classic", tagline: "Queue it up, singers take turns.", color: "#A98BFF", needs: "Any mics" },
-  { id: "passmic", name: "Pass the Mic", tagline: "Two teams. Swap singers every few lines.", color: "#FF3D8B", needs: "1 mic, 2+ singers" },
-  { id: "blind", name: "Blind Round", tagline: "Notes vanish. Sing from memory for bonus points.", color: "#3DE0FF", needs: "Any mics" },
-  { id: "race", name: "First to 5,000", tagline: "First to the target stops the song.", color: "#FFC53D", needs: "Any mics" },
-  { id: "wheel", name: "Song Wheel", tagline: "Spin for the next song and singer.", color: "#7CF0A9", needs: "Any mics" },
+  modeEntry("classic", "#A98BFF", "mode.anyMics"),
+  modeEntry("passmic", "#FF3D8B", "mode.passmic.needs"),
+  modeEntry("blind", "#3DE0FF", "mode.anyMics"),
+  modeEntry("race", "#FFC53D", "mode.anyMics"),
+  modeEntry("wheel", "#7CF0A9", "mode.anyMics"),
 ];
 export const modeInfo = (m: PartyMode | undefined) => MODES.find((x) => x.id === (m ?? "classic")) ?? MODES[0];
 
 export function raceName(target: number) {
-  return `First to ${target.toLocaleString("en-US")}`;
+  return t("mode.raceName", { n: fmtNumber(target) });
 }
 
 export function usesTeams(r: Pick<RoundRules, "mode" | "teams"> | undefined): boolean {

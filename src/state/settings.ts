@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { Difficulty } from "../score/types";
 import { platform, getAudioEngine } from "../ui/deps";
+import { t, setLanguage, getLangSetting, type LangSetting } from "../i18n";
 
 export interface Settings {
   playerName: string;
@@ -17,14 +18,16 @@ export interface Settings {
   firstRunDone: boolean;
   /** global UI scale for TV distance (sing screen scales by itself) */
   uiScale: UiScale;
+  /** UI language: "auto" follows the OS / browser language */
+  language: LangSetting;
 }
 
 export type UiScale = "s" | "m" | "l" | "xl";
 export const UI_SCALES: { value: UiScale; label: string; factor: number; hint: string }[] = [
-  { value: "s", label: "S", factor: 0.85, hint: "Desk / laptop" },
-  { value: "m", label: "M", factor: 1, hint: "Living room" },
-  { value: "l", label: "L", factor: 1.18, hint: "Across the room" },
-  { value: "xl", label: "XL", factor: 1.36, hint: "Big room / far sofa" },
+  { value: "s", label: "S", factor: 0.85, get hint() { return t("scale.s"); } },
+  { value: "m", label: "M", factor: 1, get hint() { return t("scale.m"); } },
+  { value: "l", label: "L", factor: 1.18, get hint() { return t("scale.l"); } },
+  { value: "xl", label: "XL", factor: 1.36, get hint() { return t("scale.xl"); } },
 ];
 export function uiScaleFactor(v: UiScale | undefined): number {
   return UI_SCALES.find((s) => s.value === v)?.factor ?? 1;
@@ -41,6 +44,7 @@ export const DEFAULT_SETTINGS: Settings = {
   fullscreen: false,
   firstRunDone: false,
   uiScale: "m",
+  language: getLangSetting(),
 };
 
 export { DEFAULT_LATENCY_MS } from "../audio";
@@ -78,9 +82,11 @@ export const useSettings = create<SettingsState>((set, get) => ({
       micLatency: engineLatencies(),
       loaded: true,
     } as Partial<SettingsState>);
+    setLanguage(get().language);
   },
   set(key, value) {
     set({ [key]: value } as Partial<SettingsState>);
+    if (key === "language") setLanguage(value as LangSetting);
     void platform.setSetting(key, value).catch(() => undefined);
     // the sing screen reads its guide volume (0..1) from this key
     if (key === "guideVolume") void platform.setSetting("stage.guideVolume", (value as number) / 100).catch(() => undefined);

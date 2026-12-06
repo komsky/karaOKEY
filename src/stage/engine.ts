@@ -14,6 +14,7 @@ import { BeatTracker, coverColors, deriveTheme, type Theme } from "./theme";
 import { ThemeBackground } from "./themeBg";
 import { VideoBackground, videoGap } from "./videoBg";
 import { clearPerformance, setLastPerformance, voiceBuffer, voiceOf, type Performance } from "./replay";
+import { t as tx, fmtNumber, type MsgKey } from "../i18n";
 
 /** Replay mode: re-render a recorded performance (no mics, no scores saved). */
 export interface ReplaySpec {
@@ -306,8 +307,8 @@ export class StageEngine {
     this.buildHud();
     const prog = el("div", "kst-progress", this.hud);
     this.progressFill = el("div", "kst-progress-fill", prog);
-    this.skipHint = el("div", "kst-skip", this.hud, "Press Enter to skip to results");
-    this.meterLabel = el("div", "kst-meter-label", this.hud, "CROWD");
+    this.skipHint = el("div", "kst-skip", this.hud, tx("stage.skip"));
+    this.meterLabel = el("div", "kst-meter-label", this.hud, tx("stage.crowd"));
     this.practiceEl = el("div", "kst-practice", this.hud);
     if (opts.practice) {
       this.practice = this.practiceUsed = true;
@@ -316,7 +317,7 @@ export class StageEngine {
     this.intro = this.buildIntro();
     // countdown lives inside the intro card
     const cdWrap = el("div", "kst-intro-cdwrap", this.intro.querySelector(".kst-intro-text") as HTMLElement);
-    el("span", "kst-intro-cdlabel", cdWrap, "Get ready");
+    el("span", "kst-intro-cdlabel", cdWrap, tx("stage.getReady"));
     this.countdownEl = el("div", "kst-countdown", cdWrap);
 
     this.ro = new ResizeObserver(() => this.layout());
@@ -407,7 +408,7 @@ export class StageEngine {
       el("div", "kst-card-name", card, `${setup.name}`);
       const scoreEl = el("div", "kst-card-score", card, "0");
       const meta = el("div", "kst-card-meta", card);
-      el("span", "kst-card-diff", meta, setup.difficulty);
+      el("span", "kst-card-diff", meta, tx(`diff.${setup.difficulty}` as MsgKey));
       const comboEl = el("span", "kst-combo", meta, "");
       const popup = el("div", "kst-popup", this.hud);
       popup.style.setProperty("--pc", setup.color);
@@ -453,10 +454,10 @@ export class StageEngine {
     el("div", "kst-intro-artist", txt, h.artist);
     const who = el("div", "kst-intro-who", txt);
     this.setups.forEach((p, i) => {
-      if (i) el("span", "kst-intro-vs", who, this.lanes.length > 1 ? "&" : "vs");
+      if (i) el("span", "kst-intro-vs", who, this.lanes.length > 1 ? "&" : tx("common.vs"));
       const s = el("span", "kst-intro-player", who, p.name);
       s.style.setProperty("--pc", p.color);
-      el("span", "kst-intro-diff", s, p.difficulty);
+      el("span", "kst-intro-diff", s, tx(`diff.${p.difficulty}` as MsgKey));
     });
     return intro;
   }
@@ -498,7 +499,7 @@ export class StageEngine {
           player.setMixer({ guide: this.hasGuide ? this.guide : 0 });
         } catch (e) {
           console.error("[stage] audio load failed", e);
-          this.cb.onToast("Couldn't load the song audio. Playing silently.");
+          this.cb.onToast(tx("stage.noAudio"));
           player?.dispose();
           player = null;
           this.hasGuide = false;
@@ -552,13 +553,13 @@ export class StageEngine {
           p.unsub = mic.onFrame((f) => this.handleFrame(p, this.demo && this.pitchShift ? shiftFrame(f, this.pitchShift) : f));
         } catch (e) {
           console.error("[stage] mic failed", e);
-          this.cb.onToast(`No microphone for ${p.setup.name}`);
+          this.cb.onToast(tx("stage.noMic", { name: p.setup.name }));
         }
       }
       this.beginCountdown();
     } catch (e) {
       console.error("[stage] start failed", e);
-      this.cb.onToast("Something went wrong starting the song.");
+      this.cb.onToast(tx("stage.startFailed"));
     }
   }
 
@@ -659,23 +660,23 @@ export class StageEngine {
   }
   adjustGuide(delta: number) {
     if (!this.hasGuide) {
-      this.cb.onToast("This song has no guide vocal");
+      this.cb.onToast(tx("stage.noGuide"));
       return;
     }
     this.guideMuted = false;
     this.guide = clamp(Math.round((this.guide + delta) * 20) / 20, 0, 1);
     this.player?.setMixer({ guide: this.guide });
-    this.cb.onToast(`Guide vocal ${Math.round(this.guide * 100)}%`);
+    this.cb.onToast(tx("stage.guide", { pct: Math.round(this.guide * 100) }));
     platform.setSetting("stage.guideVolume", this.guide).catch(() => {});
   }
   toggleGuideMute() {
     if (!this.hasGuide) {
-      this.cb.onToast("This song has no guide vocal");
+      this.cb.onToast(tx("stage.noGuide"));
       return;
     }
     this.guideMuted = !this.guideMuted;
     this.player?.setMixer({ guide: this.guideMuted ? 0 : this.guide });
-    this.cb.onToast(this.guideMuted ? "Guide vocal muted" : `Guide vocal ${Math.round(this.guide * 100)}%`);
+    this.cb.onToast(this.guideMuted ? tx("stage.guideMuted") : tx("stage.guide", { pct: Math.round(this.guide * 100) }));
   }
   // ---------------------------------------------------------------- practice
   get practiceState(): PracticeState {
@@ -722,7 +723,7 @@ export class StageEngine {
     }
     this.practiceChanged();
     if (!was) {
-      this.cb.onToast("Practice mode: L loop line · S speed · scores not saved");
+      this.cb.onToast(tx("stage.practiceMode"));
       this.prefetchSlow();
     }
   }
@@ -733,23 +734,23 @@ export class StageEngine {
   /** L: loop the current line on/off */
   toggleLoop() {
     if (!this.practice) {
-      this.cb.onToast("Pause → Practice this line to loop and slow down");
+      this.cb.onToast(tx("stage.practiceHint"));
       return;
     }
     if (this.loop) {
       this.loop = null;
-      this.cb.onToast("Loop off");
+      this.cb.onToast(tx("stage.loopOff"));
     } else {
       this.setLoop(this.loopLineNow());
       if (this.songTime() > this.loop!.end) this.jumpTo(this.loop!.start);
-      this.cb.onToast(`Looping line ${this.loop!.line + 1}`);
+      this.cb.onToast(tx("stage.looping", { n: this.loop!.line + 1 }));
     }
     this.practiceChanged();
   }
   /** S: cycle speed 100% / 75% / 50% */
   cycleSpeed() {
     if (!this.practice) {
-      this.cb.onToast("Pause → Practice this line to loop and slow down");
+      this.cb.onToast(tx("stage.practiceHint"));
       return;
     }
     const i = PRACTICE_RATES.indexOf(this.rate);
@@ -783,7 +784,7 @@ export class StageEngine {
     this.preparing = null;
     this.setRate(r);
     const st = Math.round(this.pitchShift);
-    this.cb.onToast(`Speed ${Math.round(r * 100)}%` + (st ? ` · music ${st} semitones (targets follow)` : r !== 1 && this.realAudio ? " · same key" : ""));
+    this.cb.onToast(tx("stage.speed", { pct: Math.round(r * 100) }) + (st ? tx("stage.speedSemis", { st }) : r !== 1 && this.realAudio ? tx("stage.sameKey") : ""));
     this.practiceChanged();
   }
   private setRate(r: number) {
@@ -996,7 +997,7 @@ export class StageEngine {
     const h = this.entry.song.header;
     const card = el("div", "kst-end", this.root);
     const inner = el("div", "kst-end-inner", card);
-    el("div", "kst-end-kicker", inner, this.practiceUsed ? "Practice complete" : "Song complete");
+    el("div", "kst-end-kicker", inner, this.practiceUsed ? tx("stage.practiceComplete") : tx("stage.songComplete"));
     el("div", "kst-end-title", inner, h.title);
     el("div", "kst-end-artist", inner, h.artist);
     const row = el("div", "kst-end-row", inner);
@@ -1005,7 +1006,7 @@ export class StageEngine {
       chip.style.setProperty("--pc", s.color);
       chip.style.animationDelay = 250 + i * 140 + "ms";
       el("span", "kst-end-name", chip, s.name);
-      el("span", "kst-end-score", chip, (results[i]?.total ?? 0).toLocaleString("en-US"));
+      el("span", "kst-end-score", chip, fmtNumber(results[i]?.total ?? 0));
     });
     void card.offsetWidth;
     card.classList.add("kst-show");
@@ -1288,16 +1289,16 @@ export class StageEngine {
     e.textContent = "";
     e.classList.toggle("kst-show", this.practice);
     if (!this.practice) return;
-    el("span", "kst-practice-tag", e, "PRACTICE");
-    el("span", "kst-practice-item" + (this.loop ? " kst-on" : ""), e, this.loop ? `⟳ Line ${this.loop.line + 1}` : "⟳ Loop off");
-    el("span", "kst-practice-item" + (this.rate !== 1 ? " kst-on" : ""), e, `${Math.round(this.rate * 100)}% speed`);
+    el("span", "kst-practice-tag", e, tx("stage.practiceTag"));
+    el("span", "kst-practice-item" + (this.loop ? " kst-on" : ""), e, this.loop ? `⟳ ${tx("stage.line", { n: this.loop.line + 1 })}` : `⟳ ${tx("stage.loopOff")}`);
+    el("span", "kst-practice-item" + (this.rate !== 1 ? " kst-on" : ""), e, tx("stage.pctSpeed", { pct: Math.round(this.rate * 100) }));
     if (this.preparing !== null) {
-      const pr = el("span", "kst-practice-item kst-prep", e, `Preparing slow version… ${Math.round(this.preparing * 100)}%`);
+      const pr = el("span", "kst-practice-item kst-prep", e, tx("stage.preparing", { pct: Math.round(this.preparing * 100) }));
       pr.style.setProperty("--p", String(this.preparing));
     }
     const st = Math.round(this.pitchShift);
-    if (st) el("span", "kst-practice-item", e, `key ${st > 0 ? "+" : "−"}${Math.abs(st)}`);
-    el("span", "kst-practice-keys", e, "L loop · S speed");
+    if (st) el("span", "kst-practice-item", e, tx("stage.key", { st: `${st > 0 ? "+" : "−"}${Math.abs(st)}` }));
+    el("span", "kst-practice-keys", e, tx("stage.practiceKeys"));
   }
 
   private fps(dt: number) {
@@ -1796,7 +1797,7 @@ export class StageEngine {
 
   // ---------------------------------------------------------------- DOM HUD
   private popup(p: PRt, r: LineResult) {
-    const text: Record<string, string> = { perfect: "Perfect line!", great: "Great!", good: "Good", ok: "OK", miss: "" };
+    const text: Record<string, string> = { perfect: tx("pop.perfect"), great: tx("pop.great"), good: tx("pop.good"), ok: tx("pop.ok"), miss: "" };
     const t = text[r.rating] ?? "";
     if (!t) return;
     const e = p.popup;
@@ -1951,11 +1952,11 @@ export class StageEngine {
       const iv = Math.round(p.shown);
       if (iv !== p.shownInt) {
         p.shownInt = iv;
-        p.scoreEl.textContent = iv.toLocaleString("en-US");
+        p.scoreEl.textContent = fmtNumber(iv);
       }
       if (st.combo !== p.lastCombo) {
         p.lastCombo = st.combo;
-        p.comboEl.textContent = st.combo >= 2 ? `×${st.combo} combo` : "";
+        p.comboEl.textContent = st.combo >= 2 ? tx("stage.combo", { n: st.combo }) : "";
         p.comboEl.className = "kst-combo";
         if (st.combo >= 2) {
           void p.comboEl.offsetWidth;

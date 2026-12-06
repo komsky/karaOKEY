@@ -73,8 +73,9 @@ import {
 import { ROWS_PER_SEMI, SPEC_HI, f0ForSpans, spectroPalette, type Spectrogram } from "./spectrogram";
 import { computeOnsets, computePeaks, snapTo, type Peaks } from "./waveform";
 import { createPlayer, decodeMono, getPlatform } from "./deps";
-import { SHORTCUTS } from "./shortcuts";
+import { shortcuts } from "./shortcuts";
 import "./editor.css";
+import { t as tr, useT, hasKey, type MsgKey } from "../i18n";
 
 export interface EditorScreenProps {
   entry: SongEntry;
@@ -185,6 +186,7 @@ function sectionLabels(lines: Line[], entry: SongEntry): (string | undefined)[] 
 }
 
 export function EditorScreen(props: EditorScreenProps) {
+  useT(); // re-render on language change
   const { entry, onClose } = props;
 
   /* ---------------------------------------------------------------- model */
@@ -963,7 +965,7 @@ export function EditorScreen(props: EditorScreenProps) {
     if (!pf) return;
     const song = H.present.song;
     try {
-      setBusy("Saving…");
+      setBusy(tr("ed.saving"));
       // keep ms edits that are finer than one UltraStar beat, and show exactly the times the file holds
       const out = snapToSaved(ensureBeatResolution(song));
       writeUltraStar(out); // validates the chart serialises before touching disk
@@ -982,11 +984,11 @@ export function EditorScreen(props: EditorScreenProps) {
       } else savedSong.current = song;
       lastSaved.current = saved;
       bump();
-      flash("Saved", "ok");
+      flash(tr("ed.saved"), "ok");
       return saved;
     } catch (e) {
       console.error(e);
-      flash(`Save failed: ${e instanceof Error ? e.message : String(e)}`, "err");
+      flash(tr("ed.saveFailed", { error: e instanceof Error ? e.message : String(e) }), "err");
     } finally {
       setBusy(null);
     }
@@ -999,16 +1001,16 @@ export function EditorScreen(props: EditorScreenProps) {
     const saved = H.present.song !== savedSong.current || !lastSaved.current ? await doSave() : lastSaved.current;
     if (!saved) return;
     try {
-      setBusy(`Re-pitching ${lines.length || "all"} line(s)…`);
+      setBusy(lines.length ? tr("ed.repitchingN", { count: lines.length }) : tr("ed.repitchingAll"));
       const res = await pf.repitch(saved, lines.length ? lines : undefined);
       const song = withWordConfidence(res.song, res.analysis?.words);
       H.push({ ...H.present, song, sel: [] });
       savedSong.current = song;
       lastSaved.current = res;
       bump();
-      flash("Pitches updated from the vocal", "ok");
+      flash(tr("ed.repitched"), "ok");
     } catch (e) {
-      flash(`Re-pitch failed: ${e instanceof Error ? e.message : String(e)}`, "err");
+      flash(tr("ed.repitchFailed", { error: e instanceof Error ? e.message : String(e) }), "err");
     } finally {
       setBusy(null);
     }
@@ -1055,7 +1057,7 @@ export function EditorScreen(props: EditorScreenProps) {
   const toggleTap = useCallback(() => {
     setTapMode((on) => {
       tapRef.current = null;
-      if (!on) flash("Tap-along: Space down = syllable start, Space up = end");
+      if (!on) flash(tr("ed.tapHint"));
       return !on;
     });
   }, [flash]);
@@ -1092,7 +1094,7 @@ export function EditorScreen(props: EditorScreenProps) {
     commit(next);
     rangeRef.current = displayRange(next.song, S.track);
     const name = next.song.tracks[to]?.name || `P${to + 1}`;
-    flash(`${idx.length > 1 ? `${idx.length} lines` : `Line ${idx[0] + 1}`} copied to ${name}: both sing`, "ok");
+    flash(tr("ed.copied", { what: idx.length > 1 ? tr("common.lines", { count: idx.length }) : tr("stage.line", { n: idx[0] + 1 }), name }), "ok");
   }, [H, commit, flash]);
 
   const toggleSpectro = useCallback(() => {
@@ -1110,11 +1112,11 @@ export function EditorScreen(props: EditorScreenProps) {
       : (linesOf(S.song, S.track)[focusRef.current]?.notes.map((_, i) => ({ line: focusRef.current, note: i })) ?? []);
     if (!refs.length) return;
     let curve: F0Curve | null = live.current.f0;
-    let source = "analysis f0";
+    let source = tr("ed.srcAnalysis");
     if (!curve) {
       const smp = samplesRef.current;
       if (!smp) {
-        flash("No reference vocal to read the melody from", "err");
+        flash(tr("ed.noRefVocal"), "err");
         return;
       }
       const spans = refs
@@ -1122,22 +1124,22 @@ export function EditorScreen(props: EditorScreenProps) {
         .filter((n): n is NonNullable<typeof n> => !!n)
         .map((n) => ({ start: n.start, end: n.start + n.duration }));
       curve = f0ForSpans(smp.samples, smp.sampleRate, spans);
-      source = "vocal (pitchy)";
+      source = tr("ed.srcVocal");
     }
     const { state, changed } = snapPitchToF0(S, refs, curve);
     commit({ ...state, sel: S.sel.length ? state.sel : S.sel });
-    flash(changed ? `Snapped ${changed} of ${refs.length} note(s) to the melody (${source})` : `Pitches already match the melody (${source})`, "ok");
+    flash(changed ? tr("ed.snappedMelody", { changed, count: refs.length, source }) : tr("ed.melodyMatches", { source }), "ok");
   }, [H, commit, flash]);
   const snapOnsets = useCallback(() => {
     const S = H.present;
     if (!S.sel.length) return;
     if (!onsetsRef.current.length) {
-      flash("No vocal onsets detected yet", "err");
+      flash(tr("ed.noOnsets"), "err");
       return;
     }
     const { state, changed } = snapStartsToOnsets(S, S.sel, onsetsRef.current, 0.12);
     commit(state);
-    flash(`Snapped ${changed} of ${S.sel.length} start(s) to vocal onsets`, "ok");
+    flash(tr("ed.snappedOnsets", { changed, count: S.sel.length }), "ok");
   }, [H, commit, flash]);
 
   /* ---------------------------------------------------------------- review uncertain */
@@ -1167,7 +1169,7 @@ export function EditorScreen(props: EditorScreenProps) {
     const S = H.present;
     const q = reviewQueue(S.song, S.track);
     if (!q.length) {
-      flash("No uncertain notes to review", "ok");
+      flash(tr("ed.noUncertainReview"), "ok");
       return;
     }
     setTapMode(false);
@@ -1188,7 +1190,7 @@ export function EditorScreen(props: EditorScreenProps) {
       }
       const nx = nextUncertain(S.song, S.track, cur ?? null);
       const p = reviewProgress(S.song, S.track, total);
-      if (!nx || (accept && sameRef(nx, cur))) exitReview(`Review complete: ${p.done} of ${p.total} reviewed`);
+      if (!nx || (accept && sameRef(nx, cur))) exitReview(tr("ed.reviewComplete", { done: p.done, total: p.total }));
       else reviewGo(nx, S.song);
     },
     [H, commit, exitReview, reviewGo],
@@ -1314,8 +1316,8 @@ export function EditorScreen(props: EditorScreenProps) {
       const o = otherTrack(S.song, S.track);
       if (o !== null) {
         toTrack(o);
-        flash(`Editing ${S.song.tracks[o].name || `P${o + 1}`}`);
-      } else flash("Solo song: press D to copy a line to P2 (both sing)");
+        flash(tr("ed.editing", { name: S.song.tracks[o].name || `P${o + 1}` }));
+      } else flash(tr("ed.soloSong"));
     } else if (ctrl || e.altKey) handled = false;
     else if (lowered === "d") copyToOther();
     else if (lowered === "v") toggleSpectro();
@@ -1333,7 +1335,7 @@ export function EditorScreen(props: EditorScreenProps) {
         revealRef(r);
         const n = getNote(S.song, S.track, r)!;
         if (!isPlaying()) seek(Math.max(0, n.start - 0.5));
-      } else flash("No uncertain notes left", "ok");
+      } else flash(tr("ed.noUncertainLeft"), "ok");
     } else if (lowered === "s" && S.sel.length) {
       const t = now();
       commit(splitNote(S, S.sel[0], t));
@@ -1458,10 +1460,10 @@ export function EditorScreen(props: EditorScreenProps) {
           <span className="ke-logo">
             Karao<b>KEY</b>
           </span>
-          <span className="ke-crumb">Timing editor</span>
+          <span className="ke-crumb">{tr("ed.crumb")}</span>
         </div>
         <div className="ke-title">
-          <div className="ke-song">{st.song.header.title || "Untitled"}</div>
+          <div className="ke-song">{st.song.header.title || tr("ed.untitled")}</div>
           <div className="ke-artist">{st.song.header.artist}</div>
         </div>
         {st.song.tracks.length > 1 && (
@@ -1471,7 +1473,7 @@ export function EditorScreen(props: EditorScreenProps) {
                 key={i}
                 className={`${i === st.track ? "on" : ""} trk${i % 2}`}
                 onClick={() => toTrack(i)}
-                title="Switch singer (Tab)"
+                title={tr("ed.switchSinger")}
               >
                 {t.name || `P${i + 1}`}
               </button>
@@ -1481,48 +1483,48 @@ export function EditorScreen(props: EditorScreenProps) {
         <button
           className={`ke-chip ${uncertainCount ? "amber" : "ok"}`}
           onClick={() => keyDown.current(new KeyboardEvent("keydown", { key: "u" }))}
-          title="Jump to next uncertain note (U)"
+          title={tr("ed.jumpUncertain")}
         >
           <i className="dot" />
-          {uncertainCount ? `${uncertainCount} uncertain` : "All notes trusted"}
+          {uncertainCount ? tr("ed.uncertain", { count: uncertainCount }) : tr("ed.allTrusted")}
         </button>
         {uncertainCount > 0 && !review && (
-          <button className="ke-btn sm" onClick={startReview} title="Step through uncertain notes one by one (Shift+U)">
-            ▶ Review
+          <button className="ke-btn sm" onClick={startReview} title={tr("ed.reviewTitle")}>
+            ▶ {tr("ed.review")}
           </button>
         )}
         <div className="ke-spacer" />
         <div className="ke-group">
-          <button className="ke-btn icon" onClick={undo} disabled={!H.canUndo} title="Undo (Ctrl+Z)">
+          <button className="ke-btn icon" onClick={undo} disabled={!H.canUndo} title={tr("ed.undo")}>
             ↶
           </button>
-          <button className="ke-btn icon" onClick={redo} disabled={!H.canRedo} title="Redo (Ctrl+Shift+Z)">
+          <button className="ke-btn icon" onClick={redo} disabled={!H.canRedo} title={tr("ed.redo")}>
             ↷
           </button>
         </div>
-        <button className="ke-btn" onClick={() => setShiftOpen(true)} title="Shift every note by an offset">
-          Shift all…
+        <button className="ke-btn" onClick={() => setShiftOpen(true)} title={tr("ed.shiftAllTitle")}>
+          {tr("ed.shiftAll")}
         </button>
         {pfKind === "tauri" && (
-          <button className="ke-btn" onClick={() => void doRepitch()} title="Re-detect pitches of the lines you changed">
-            Re-pitch lines
+          <button className="ke-btn" onClick={() => void doRepitch()} title={tr("ed.repitchTitle")}>
+            {tr("ed.repitch")}
           </button>
         )}
-        <button className="ke-btn icon" onClick={() => setHelp(true)} title="Keyboard shortcuts (?)">
+        <button className="ke-btn icon" onClick={() => setHelp(true)} title={tr("ed.shortcutsTitle")}>
           ?
         </button>
-        <button className="ke-btn primary" onClick={() => void doSave()} disabled={!dirty || !!busy} title="Save (Ctrl+S)">
-          {dirty ? "Save" : "Saved"}
+        <button className="ke-btn primary" onClick={() => void doSave()} disabled={!dirty || !!busy} title={tr("ed.saveTitle")}>
+          {dirty ? tr("common.save") : tr("ed.saved")}
         </button>
-        <button className="ke-btn" onClick={requestClose} title="Close editor">
-          Close
+        <button className="ke-btn" onClick={requestClose} title={tr("ed.closeTitle")}>
+          {tr("common.close")}
         </button>
       </header>
 
       <div className="ke-body">
         <aside className="ke-side" ref={sideRef}>
           <div className="ke-side-head">
-            <span>Lines</span>
+            <span>{tr("ed.lines")}</span>
             <span className="ke-mute">{lines.length}</span>
           </div>
           {lines.map((l, i) => {
@@ -1538,7 +1540,7 @@ export function EditorScreen(props: EditorScreenProps) {
                   <span className="ke-ln">{i + 1}</span>
                   <span className="ke-lt">{lineText(l) || "…"}</span>
                   <span className="ke-lm">
-                    {unsure && <i className="ke-amber" title="Has low-confidence notes" />}
+                    {unsure && <i className="ke-amber" title={tr("ed.lowConf")} />}
                     {fmtTime(l.start, 1)}
                   </span>
                 </button>
@@ -1582,71 +1584,71 @@ export function EditorScreen(props: EditorScreenProps) {
             {repeats.length > 0 && lastEdited !== null && !review && (
               <div className="ke-banner">
                 <span>
-                  Line {lastEdited + 1} repeats {repeats.length}× ({repeats.map((r) => r + 1).join(", ")})
+                  {tr("ed.repeats", { n: lastEdited + 1, count: repeats.length, list: repeats.map((r) => r + 1).join(", ") })}
                 </span>
                 <button
                   className="ke-btn primary sm"
                   onClick={() => {
                     commit(applyToRepeats(H.present, lastEdited, repeats));
-                    flash(`Timing copied to ${repeats.length} repeated line(s)`, "ok");
+                    flash(tr("ed.timingCopied", { count: repeats.length }), "ok");
                     setLastEdited(null);
                   }}
                 >
-                  Apply timing to repeats
+                  {tr("ed.applyRepeats")}
                 </button>
                 <button className="ke-btn ghost sm" onClick={() => setLastEdited(null)}>
-                  Dismiss
+                  {tr("ed.dismiss")}
                 </button>
               </div>
             )}
             {review && (
               <div className="ke-review" data-testid="editor-review">
                 <div className="ke-review-top">
-                  <b>Review uncertain</b>
+                  <b>{tr("ed.reviewUncertain")}</b>
                   <span className="ke-review-count">
-                    {reviewDone} of {review.total} reviewed
+                    {tr("ed.reviewed", { done: reviewDone, total: review.total })}
                   </span>
                   <button className="ke-btn ghost sm" onClick={() => exitReview()}>
-                    Exit
+                    {tr("ed.exit")}
                   </button>
                 </div>
                 <div className="ke-review-bar">
                   <i style={{ width: `${(100 * reviewDone) / Math.max(1, review.total)}%` }} />
                 </div>
                 <div className="ke-review-keys">
-                  <kbd>Enter</kbd> accept · <kbd>←</kbd>
-                  <kbd>→</kbd> nudge · <kbd>Shift</kbd>+<kbd>←</kbd>
-                  <kbd>→</kbd> length · <kbd>↑</kbd>
-                  <kbd>↓</kbd> pitch · <kbd>M</kbd> snap pitch · <kbd>Tab</kbd> skip · <kbd>Esc</kbd> exit
+                  <kbd>Enter</kbd> {tr("ed.rkAccept")} · <kbd>←</kbd>
+                  <kbd>→</kbd> {tr("ed.rkNudge")} · <kbd>Shift</kbd>+<kbd>←</kbd>
+                  <kbd>→</kbd> {tr("ed.rkLength")} · <kbd>↑</kbd>
+                  <kbd>↓</kbd> {tr("ed.rkPitch")} · <kbd>M</kbd> {tr("ed.rkSnap")} · <kbd>Tab</kbd> {tr("ed.rkSkip")} · <kbd>Esc</kbd> {tr("ed.rkExit")}
                 </div>
               </div>
             )}
             {tapMode && (
               <div className="ke-tapbadge">
-                TAP-ALONG · hold <kbd>Space</kbd> for each syllable · <kbd>Esc</kbd> stop
+                {tr("ed.tapBadge1")} <kbd>{tr("ed.keySpace")}</kbd> {tr("ed.tapBadge2")} · <kbd>Esc</kbd> {tr("ed.tapStop")}
               </div>
             )}
           </div>
 
           <div className="ke-lower">
             <section className="ke-insp">
-              <div className="ke-panel-title">Selection</div>
+              <div className="ke-panel-title">{tr("ed.selection")}</div>
               {one ? (
                 <div className="ke-fields">
-                  <Field label="Syllable">
-                    <button className="ke-syl" onClick={() => startEdit()} title="Edit text (Enter)">
+                  <Field label={tr("ed.syllable")}>
+                    <button className="ke-syl" onClick={() => startEdit()} title={tr("ed.editText")}>
                       {one.text.replace(/ /g, "·") || "∅"}
                     </button>
                   </Field>
-                  <Field label="Start" testId="editor-selection-start">
+                  <Field label={tr("ed.start")} testId="editor-selection-start">
                     {one.start.toFixed(3)} s
                   </Field>
-                  <Field label="Length">{Math.round(one.duration * 1000)} ms</Field>
-                  <Field label="Pitch">{noteName(one.pitch)}</Field>
-                  <Field label="Type">
-                    <span className={`ke-kind k-${one.kind}`}>{one.kind}</span>
+                  <Field label={tr("ed.length")}>{Math.round(one.duration * 1000)} ms</Field>
+                  <Field label={tr("ed.pitch")}>{noteName(one.pitch)}</Field>
+                  <Field label={tr("ed.type")}>
+                    <span className={`ke-kind k-${one.kind}`}>{hasKey(`ed.kind.${one.kind}`) ? tr(`ed.kind.${one.kind}` as MsgKey) : one.kind}</span>
                   </Field>
-                  <Field label="Confidence">
+                  <Field label={tr("ed.confidence")}>
                     {one.confidence === undefined ? (
                       <span className="ke-mute">—</span>
                     ) : (
@@ -1656,52 +1658,52 @@ export function EditorScreen(props: EditorScreenProps) {
                 </div>
               ) : selNotes.length ? (
                 <div className="ke-fields">
-                  <Field label="Selected">{selNotes.length} notes</Field>
-                  <Field label="Span">
+                  <Field label={tr("ed.selected")}>{tr("ed.notes", { count: selNotes.length })}</Field>
+                  <Field label={tr("ed.span")}>
                     {fmtTime(Math.min(...selNotes.map((n) => n.start)), 2)} – {fmtTime(Math.max(...selNotes.map((n) => n.start + n.duration)), 2)}
                   </Field>
                 </div>
               ) : (
                 <div className="ke-hint">
-                  Click a note, drag a box, or press <kbd>U</kbd> for the next uncertain note. <kbd>?</kbd> shows all keys.
+                  {tr("ed.hint1")} <kbd>U</kbd> {tr("ed.hint2")} <kbd>?</kbd> {tr("ed.hint3")}
                 </div>
               )}
               <div className="ke-actions">
                 <button className="ke-btn sm" disabled={!sel.length} onClick={() => kind("golden")} title="G">
-                  <i className="sw gold" /> Golden
+                  <i className="sw gold" /> {tr("ed.kind.golden")}
                 </button>
                 <button className="ke-btn sm" disabled={!sel.length} onClick={() => kind("freestyle")} title="F">
-                  <i className="sw free" /> Freestyle
+                  <i className="sw free" /> {tr("ed.kind.freestyle")}
                 </button>
                 <button className="ke-btn sm" disabled={!sel.length} onClick={() => kind("rap")} title="R">
-                  <i className="sw rap" /> Rap
+                  <i className="sw rap" /> {tr("ed.kind.rap")}
                 </button>
                 <button className="ke-btn sm" disabled={!sel.length} onClick={() => commit(splitNote(H.present, sel[0], now()))} title="S">
-                  Split
+                  {tr("ed.split")}
                 </button>
                 <button className="ke-btn sm" disabled={!sel.length} onClick={() => commit(joinNext(H.present, sel[0]))} title="J">
-                  Join
+                  {tr("ed.join")}
                 </button>
                 <button className="ke-btn sm" disabled={!sel.length} onClick={() => commit(toggleBreakBefore(H.present, sel[0]))} title="B">
-                  Line break
+                  {tr("ed.lineBreak")}
                 </button>
                 <button className="ke-btn sm" disabled={!sel.length} onClick={playNote} title="P">
-                  ▶ Note
+                  ▶ {tr("ed.note")}
                 </button>
-                <button className="ke-btn sm" onClick={snapMelody} title="Set pitch from the reference melody (M)">
-                  ♪ Snap pitch
+                <button className="ke-btn sm" onClick={snapMelody} title={tr("ed.snapPitchTitle")}>
+                  ♪ {tr("ed.snapPitch")}
                 </button>
-                <button className="ke-btn sm" disabled={!sel.length} onClick={snapOnsets} title="Snap note starts to vocal onsets (Shift+O)">
-                  ⌖ Snap starts
+                <button className="ke-btn sm" disabled={!sel.length} onClick={snapOnsets} title={tr("ed.snapStartsTitle")}>
+                  ⌖ {tr("ed.snapStarts")}
                 </button>
-                <button className="ke-btn sm" onClick={copyToOther} title="Copy the line to the other singer: both sing (D)">
-                  ⇄ To {st.song.tracks.length > 1 ? st.song.tracks[otherTrack(st.song, st.track)!].name || "P2" : "P2"}
+                <button className="ke-btn sm" onClick={copyToOther} title={tr("ed.copyTitle")}>
+                  ⇄ {tr("ed.copyTo", { name: st.song.tracks.length > 1 ? st.song.tracks[otherTrack(st.song, st.track)!].name || "P2" : "P2" })}
                 </button>
               </div>
             </section>
             <section className="ke-preview">
               <div className="ke-panel-title">
-                Live preview <span className="ke-mute">· line {focusLine + 1}</span>
+                {tr("ed.livePreview")} <span className="ke-mute">· {tr("ed.lineN", { n: focusLine + 1 })}</span>
               </div>
               <div className="ke-preview-box">
                 <canvas ref={previewRef} />
@@ -1712,7 +1714,7 @@ export function EditorScreen(props: EditorScreenProps) {
       </div>
 
       <footer className="ke-transport">
-        <button className="ke-play" onClick={togglePlay} title="Play / pause (Space)">
+        <button className="ke-play" onClick={togglePlay} title={tr("ed.playTitle")}>
           {playing ? "❚❚" : "▶"}
         </button>
         <div className="ke-time">
@@ -1720,7 +1722,7 @@ export function EditorScreen(props: EditorScreenProps) {
           <small>/ {fmtTime(songEnd, 0)}</small>
         </div>
         <div className="ke-group labelled">
-          <label>Speed</label>
+          <label>{tr("pause.speed")}</label>
           {SPEEDS.map((s) => (
             <button key={s} className={`ke-btn sm ${speed === s ? "on" : ""}`} onClick={() => setSpeed(s)}>
               {s}×
@@ -1728,29 +1730,29 @@ export function EditorScreen(props: EditorScreenProps) {
           ))}
         </div>
         <div className="ke-group">
-          <button className={`ke-btn sm toggle ${loop ? "on" : ""}`} onClick={toggleLoop} title="Loop current line (L)">
-            ⟲ Loop line
+          <button className={`ke-btn sm toggle ${loop ? "on" : ""}`} onClick={toggleLoop} title={tr("ed.loopTitle")}>
+            ⟲ {tr("ed.loopLine")}
           </button>
-          <button className={`ke-btn sm toggle ${snap ? "on" : ""}`} onClick={() => setSnap((s) => !s)} title="Snap to vocal onsets (O, hold Alt while dragging to bypass)">
-            ⌖ Onset snap
+          <button className={`ke-btn sm toggle ${snap ? "on" : ""}`} onClick={() => setSnap((s) => !s)} title={tr("ed.onsetTitle")}>
+            ⌖ {tr("ed.onsetSnap")}
           </button>
-          <button className={`ke-btn sm toggle tap ${tapMode ? "on" : ""}`} onClick={toggleTap} title="Tap-along mode (T)">
-            ◉ Tap-along
+          <button className={`ke-btn sm toggle tap ${tapMode ? "on" : ""}`} onClick={toggleTap} title={tr("ed.tapTitle")}>
+            ◉ {tr("ed.tap")}
           </button>
           <button
             className={`ke-btn sm toggle ${showSpectro ? "on" : ""}`}
             onClick={toggleSpectro}
             disabled={specState === "none"}
-            title="Spectrogram of the vocal behind the piano roll (V)"
+            title={tr("ed.spectroTitle")}
           >
-            ▤ Spectrogram{showSpectro && specState === "computing" ? "…" : ""}
+            ▤ {tr("ed.spectro")}{showSpectro && specState === "computing" ? "…" : ""}
           </button>
         </div>
         <div className="ke-spacer" />
-        <Slider label="Guide vocal" value={guideVol} onChange={setGuideVol} color="var(--ke-p2)" />
-        <Slider label="Backing" value={backingVol} onChange={setBackingVol} color="var(--ke-p1)" />
+        <Slider label={tr("ed.guide")} value={guideVol} onChange={setGuideVol} color="var(--ke-p2)" />
+        <Slider label={tr("ed.backing")} value={backingVol} onChange={setBackingVol} color="var(--ke-p1)" />
         <div className="ke-status">
-          {busy ?? (audioState === "loading" ? "Loading audio…" : audioState === "none" ? "No audio" : dirty ? "Unsaved changes" : "All changes saved")}
+          {busy ?? (audioState === "loading" ? tr("ed.loadingAudio") : audioState === "none" ? tr("ed.noAudio") : dirty ? tr("ed.unsaved") : tr("ed.allSaved"))}
         </div>
       </footer>
 
@@ -1759,9 +1761,9 @@ export function EditorScreen(props: EditorScreenProps) {
       {help && (
         <div className="ke-modal-bg" onClick={() => setHelp(false)}>
           <div className="ke-modal wide" onClick={(e) => e.stopPropagation()}>
-            <h2>Keyboard shortcuts</h2>
+            <h2>{tr("ed.shortcuts")}</h2>
             <div className="ke-keys">
-              {SHORTCUTS.map((g) => (
+              {shortcuts().map((g) => (
                 <div key={g.group} className="ke-keygroup">
                   <h3>{g.group}</h3>
                   {g.keys.map(([k, d]) => (
@@ -1779,7 +1781,7 @@ export function EditorScreen(props: EditorScreenProps) {
             </div>
             <div className="ke-modal-foot">
               <button className="ke-btn primary" onClick={() => setHelp(false)}>
-                Got it
+                {tr("ed.gotIt")}
               </button>
             </div>
           </div>
@@ -1789,8 +1791,8 @@ export function EditorScreen(props: EditorScreenProps) {
       {shiftOpen && (
         <div className="ke-modal-bg" onClick={() => setShiftOpen(false)}>
           <div className="ke-modal" onClick={(e) => e.stopPropagation()}>
-            <h2>Shift whole song</h2>
-            <p className="ke-mute">Moves every note of every track. Positive = later.</p>
+            <h2>{tr("ed.shiftTitle")}</h2>
+            <p className="ke-mute">{tr("ed.shiftBody")}</p>
             <div className="ke-shift">
               {[-100, -10].map((d) => (
                 <button key={d} className="ke-btn" onClick={() => setShiftMs((m) => m + d)}>
@@ -1819,18 +1821,18 @@ export function EditorScreen(props: EditorScreenProps) {
             </div>
             <div className="ke-modal-foot">
               <button className="ke-btn ghost" onClick={() => setShiftOpen(false)}>
-                Cancel
+                {tr("common.cancel")}
               </button>
               <button
                 className="ke-btn primary"
                 disabled={!shiftMs}
                 onClick={() => {
                   commit(shiftAll(H.present, shiftMs));
-                  flash(`Shifted ${shiftMs > 0 ? "+" : ""}${shiftMs} ms`, "ok");
+                  flash(tr("ed.shifted", { ms: `${shiftMs > 0 ? "+" : ""}${shiftMs}` }), "ok");
                   setShiftOpen(false);
                 }}
               >
-                Apply
+                {tr("ed.apply")}
               </button>
             </div>
           </div>
@@ -1840,11 +1842,11 @@ export function EditorScreen(props: EditorScreenProps) {
       {confirmClose && (
         <div className="ke-modal-bg">
           <div className="ke-modal">
-            <h2>Unsaved changes</h2>
-            <p className="ke-mute">Save your timing fixes before leaving the editor?</p>
+            <h2>{tr("ed.unsavedTitle")}</h2>
+            <p className="ke-mute">{tr("ed.unsavedBody")}</p>
             <div className="ke-modal-foot">
               <button className="ke-btn ghost" onClick={() => setConfirmClose(false)}>
-                Keep editing
+                {tr("ed.keepEditing")}
               </button>
               <button
                 className="ke-btn danger"
@@ -1854,7 +1856,7 @@ export function EditorScreen(props: EditorScreenProps) {
                   onClose(lastSaved.current);
                 }}
               >
-                Discard
+                {tr("ed.discard")}
               </button>
               <button
                 className="ke-btn primary"
@@ -1868,7 +1870,7 @@ export function EditorScreen(props: EditorScreenProps) {
                   }
                 }}
               >
-                Save &amp; close
+                {tr("ed.saveClose")}
               </button>
             </div>
           </div>

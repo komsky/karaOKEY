@@ -9,9 +9,11 @@ import { fmtDuration, matchFiles, titleSimilarity } from "./match";
 import { LANGS, type Lang } from "./SunoForm";
 import { addSrcs, baseName, parseLinks, pickAudioPaths, stripExt, sunoIdOf, SUNO_RE, useAudioDetails, useSunoInfo, type AudioSrc, type InfoState } from "./sources";
 import "./import-pairs.css";
+import { useT } from "../../../i18n";
 
 export function FilesForm({ desktop }: { desktop: boolean }) {
   const [files, setFiles] = useState<AudioSrc[]>([]);
+  const t = useT();
   /** link typed/pasted into one file's box ("" = cleared on purpose) */
   const [manual, setManual] = useState<Record<string, string>>({});
   /** links pasted in bulk, matched to files by title + length */
@@ -65,7 +67,7 @@ export function FilesForm({ desktop }: { desktop: boolean }) {
       delete n[key];
       return n;
     });
-    toast(`${valid.length} Suno links: matching them to your files by title`, "info");
+    toast(t("files.pastedLinks", { n: valid.length }), "info");
     return true;
   };
 
@@ -99,19 +101,16 @@ export function FilesForm({ desktop }: { desktop: boolean }) {
 
   return (
     <div className="import__fields">
-      <DropZone desktop={desktop} onAdd={(s) => setFiles((p) => addSrcs(p, s))} label={count ? "Add more files" : "Pick audio files"}>
+      <DropZone desktop={desktop} onAdd={(s) => setFiles((p) => addSrcs(p, s))} label={count ? t("files.addMore") : t("files.pick")}>
         {count === 0 ? (
-          <>MP3, WAV, FLAC or OGG, or drop them here. Pick several to batch import.</>
+          <>{t("files.formats")}</>
         ) : (
-          <>
-            {count} {count === 1 ? "file" : "files"}. Got them from Suno? Add each song's link and the lyrics, title and cover come from
-            Suno.
-          </>
+          <>{t("files.count", { count })}</>
         )}
       </DropZone>
 
       {count > 0 && (
-        <ul className="pairs pairs--files" aria-label="Audio files">
+        <ul className="pairs pairs--files" aria-label={t("imp.audioFiles")}>
           {files.map((f) => {
             const link = linkOf(f);
             const i = link ? infoOf(link) : undefined;
@@ -123,13 +122,13 @@ export function FilesForm({ desktop }: { desktop: boolean }) {
                 </div>
                 <div className="pair__song">
                   <b className="pair__title">{f.fileName}</b>
-                  <span className="muted">{fmtDuration(f.durationSec) || (f.durationSec === undefined ? "reading..." : "")}</span>
+                  <span className="muted">{fmtDuration(f.durationSec) || (f.durationSec === undefined ? t("files.reading") : "")}</span>
                 </div>
                 <div className="pair__audio">
                   <input
                     className="k-input pair__link"
-                    aria-label={`Suno link for ${f.fileName} (optional)`}
-                    placeholder="Suno link (optional)"
+                    aria-label={t("files.linkFor", { name: f.fileName })}
+                    placeholder={t("files.linkPlaceholder")}
                     value={link}
                     onChange={(e) => setManual((m) => ({ ...m, [f.key]: e.target.value }))}
                     onPaste={(e) => {
@@ -138,7 +137,7 @@ export function FilesForm({ desktop }: { desktop: boolean }) {
                   />
                   <LinkStatus link={link} info={i} file={f} fromPool={fromPool} batch={count > 1} />
                 </div>
-                <button type="button" className="pair__remove" aria-label={`Remove ${f.fileName}`} onClick={() => setFiles((p) => p.filter((x) => x.key !== f.key))}>
+                <button type="button" className="pair__remove" aria-label={t("suno.removeFile", { name: f.fileName })} onClick={() => setFiles((p) => p.filter((x) => x.key !== f.key))}>
                   <IconClose />
                 </button>
               </li>
@@ -148,28 +147,28 @@ export function FilesForm({ desktop }: { desktop: boolean }) {
       )}
       {count > 1 && (
         <p className="muted pairs__tip">
-          Tip: paste all the Suno links into any link box at once; each goes to the file with the matching title and length.
-          {leftover.length > 0 && <span className="warn-text"> {leftover.length} pasted link(s) matched no file.</span>}
+          {t("files.tip")}
+          {leftover.length > 0 && <span className="warn-text"> {t("files.leftover", { count: leftover.length })}</span>}
         </p>
       )}
 
       {single && !singleLink && (
         <>
           <div className="import__two">
-            <Field label="Title" value={title} placeholder="From the file" onChange={(e) => setTitle(e.target.value)} />
-            <Field label="Artist" value={artist} placeholder="Optional" onChange={(e) => setArtist(e.target.value)} />
+            <Field label={t("files.title")} value={title} placeholder={t("files.fromFile")} onChange={(e) => setTitle(e.target.value)} />
+            <Field label={t("files.artist")} value={artist} placeholder={t("files.optional")} onChange={(e) => setArtist(e.target.value)} />
           </div>
           <Field
-            label="Lyrics (paste from Suno, [Verse] / [Chorus] tags are fine)"
+            label={t("files.lyrics")}
             multiline
             rows={6}
             value={lyrics}
             onChange={(e) => setLyrics(e.target.value)}
-            placeholder={"[Verse 1]\nFirst line of the song..."}
+            placeholder={t("files.lyricsPlaceholder")}
           />
         </>
       )}
-      {single && singleLink && <p className="muted">Title, artist, lyrics, cover and style come from Suno; the audio from your file.</p>}
+      {single && singleLink && <p className="muted">{t("files.fromSuno")}</p>}
       {single && desktop && (
         <div className="import__pick">
           <Button
@@ -179,25 +178,25 @@ export function FilesForm({ desktop }: { desktop: boolean }) {
               if (p[0]) setVocals(p[0]);
             }}
           >
-            {vocals ? "Change vocal stem" : "Add vocal stem (optional)"}
+            {vocals ? t("files.changeStem") : t("files.addStem")}
           </Button>
-          <span className="muted">{vocals ? baseName(vocals) : "Suno's vocal stem skips the separation step and improves timing."}</span>
+          <span className="muted">{vocals ? baseName(vocals) : t("files.stemHint")}</span>
         </div>
       )}
 
       <div className="k-field">
-        <span className="k-field__label">Language</span>
-        <Tabs label="Language" value={lang} onChange={setLang} options={LANGS} size="sm" />
+        <span className="k-field__label">{t("suno.language")}</span>
+        <Tabs label={t("suno.language")} value={lang} onChange={setLang} options={LANGS} size="sm" />
       </div>
       <div className="row pairs__go">
         <Button variant="primary" size="lg" icon={<IconSparkle />} disabled={!desktop || importable.length === 0} onClick={start}>
-          Import {importable.length > 1 ? `${importable.length} songs` : "song"}
+          {importable.length > 1 ? t("suno.importN", { songs: t("common.songs", { count: importable.length }) }) : t("suno.import1")}
         </Button>
         {count > 0 && missing > 0 && (
           <span className="warn-text">
             {single
-              ? "Add the song's Suno link or paste its lyrics"
-              : `${missing} ${missing === 1 ? "file needs its" : "files need their"} Suno link (or import ${missing === 1 ? "it" : "them"} one by one with lyrics)`}
+              ? t("files.needOne")
+              : t("files.needMany", { count: missing })}
           </span>
         )}
       </div>
@@ -206,21 +205,22 @@ export function FilesForm({ desktop }: { desktop: boolean }) {
 }
 
 function LinkStatus({ link, info, file, fromPool, batch }: { link: string; info: InfoState; file: AudioSrc; fromPool: boolean; batch: boolean }) {
+  const t = useT();
   if (!link)
     return batch ? (
       <small className="warn-text pair__hint">
-        <IconAlert /> Needs its Suno link: the lyrics come from there
+        <IconAlert /> {t("files.needsLink")}
       </small>
     ) : (
-      <small className="muted pair__hint">Optional: lyrics, title and cover then come from Suno</small>
+      <small className="muted pair__hint">{t("files.optionalLink")}</small>
     );
   if (!SUNO_RE.test(link))
     return (
       <small className="warn-text pair__hint">
-        <IconAlert /> Not a Suno song link
+        <IconAlert /> {t("files.notSuno")}
       </small>
     );
-  if (info === "loading" || info === undefined) return <small className="muted pair__hint">Looking up the song on Suno...</small>;
+  if (info === "loading" || info === undefined) return <small className="muted pair__hint">{t("files.lookingUp")}</small>;
   if (info.error)
     return (
       <small className="warn-text pair__hint">
@@ -234,11 +234,11 @@ function LinkStatus({ link, info, file, fromPool, batch }: { link: string; info:
   return ok && (diff === undefined || diff <= 3) ? (
     <small className="ok-text pair__hint">
       <IconCheck /> {what}
-      {fromPool ? " · matched" : ""}
+      {fromPool ? ` · ${t("files.matched")}` : ""}
     </small>
   ) : (
     <small className="warn-text pair__hint">
-      <IconAlert /> Suno says "{what}"{diff !== undefined && diff > 3 ? `, ${Math.round(diff)} s different` : ""}: is it the same song?
+      <IconAlert /> {t("files.sunoSays", { what, diff: diff !== undefined && diff > 3 ? t("files.diffSec", { s: Math.round(diff) }) : "" })}
     </small>
   );
 }

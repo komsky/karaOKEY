@@ -5,6 +5,7 @@
 import type { Line, Note, Song } from "../chart/types";
 import { isUncertain, linesOf, refKey, type NoteRef } from "./model";
 import type { Peaks } from "./waveform";
+import { t as tr } from "../i18n";
 
 export const C = {
   stage: "#0E0B1F",
@@ -610,7 +611,7 @@ export function drawEditor(ctx: CanvasRenderingContext2D, d: DrawData): void {
   } else {
     ctx.fillStyle = C.mute;
     ctx.font = `500 ${Math.round(rem * 0.8)}px ${FONT_UI}`;
-    ctx.fillText("Loading waveform…", L.gutter + rem, mid);
+    ctx.fillText(tr("ed.loadingWave"), L.gutter + rem, mid);
   }
   if (d.snap && d.onsets.length) {
     ctx.fillStyle = "rgba(255,197,61,0.85)";
@@ -939,7 +940,7 @@ export function drawPreview(
     ctx.font = `500 ${rem}px ${FONT_UI}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("No line", w / 2, h / 2);
+    ctx.fillText(tr("ed.noLine"), w / 2, h / 2);
     ctx.textAlign = "left";
     return;
   }

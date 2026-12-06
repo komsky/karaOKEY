@@ -2,16 +2,25 @@ import { useEffect, useRef, useState } from "react";
 import type { SingScreenProps } from "./types";
 import { StageEngine, isDemoUrl, type Phase, type PracticeState } from "./engine";
 import "./stage.css";
+import { t, useT, type MsgKey } from "../i18n";
 
 type Item = "Resume" | "Practice this line" | "Loop" | "Speed" | "Restart" | "Quit";
 
 function menuFor(ps: PracticeState): Item[] {
   return ps.practice ? ["Resume", "Loop", "Speed", "Restart", "Quit"] : ["Resume", "Practice this line", "Restart", "Quit"];
 }
+const ITEM_KEY: Record<Item, MsgKey> = {
+  Resume: "pause.resume",
+  "Practice this line": "pause.practiceLine",
+  Loop: "pause.loop",
+  Speed: "pause.speed",
+  Restart: "pause.restart",
+  Quit: "pause.quit",
+};
 function itemLabel(it: Item, ps: PracticeState): string {
-  if (it === "Loop") return ps.loop ? "Loop this line: On" : "Loop this line: Off";
-  if (it === "Speed") return `Speed: ${Math.round(ps.rate * 100)}%` + (ps.preparing !== undefined ? ` (preparing ${Math.round(ps.preparing * 100)}%)` : "");
-  return it;
+  if (it === "Loop") return ps.loop ? t("pause.loopOn") : t("pause.loopOff");
+  if (it === "Speed") return t("pause.speedPct", { pct: Math.round(ps.rate * 100) }) + (ps.preparing !== undefined ? t("pause.preparing", { pct: Math.round(ps.preparing * 100) }) : "");
+  return t(ITEM_KEY[it]);
 }
 
 /**
@@ -21,6 +30,7 @@ function itemLabel(it: Item, ps: PracticeState): string {
  * Practice mode (`practice` prop, or pause menu "Practice this line"): L loop line, S speed 100/75/50%.
  */
 export function SingScreen({ entry, players, onFinish, onQuit, demo, practice, hideNotes, onProgress, finishNow, theme }: SingScreenProps) {
+  useT(); // re-render labels on language change
   const rootRef = useRef<HTMLDivElement>(null);
   const engRef = useRef<StageEngine | null>(null);
   const cbs = useRef({ onFinish, onQuit, onProgress });
@@ -68,8 +78,8 @@ export function SingScreen({ entry, players, onFinish, onQuit, demo, practice, h
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 2400);
-    return () => clearTimeout(t);
+    const tm = setTimeout(() => setToast(null), 2400);
+    return () => clearTimeout(tm);
   }, [toast]);
 
   useEffect(() => {
@@ -133,36 +143,36 @@ export function SingScreen({ entry, players, onFinish, onQuit, demo, practice, h
   // show the mouse cursor briefly after movement
   useEffect(() => {
     if (!cursor) return;
-    const t = setTimeout(() => setCursor(false), 2500);
-    return () => clearTimeout(t);
+    const tm = setTimeout(() => setCursor(false), 2500);
+    return () => clearTimeout(tm);
   }, [cursor]);
 
   return (
     <div className={"kst-wrap" + (cursor || phase === "paused" ? " kst-cursor" : "")} onMouseMove={() => !cursor && setCursor(true)}>
       <div ref={rootRef} className="kst-root" />
-      {phase === "loading" && <div className="kst-loading">Warming up the stage…</div>}
+      {phase === "loading" && <div className="kst-loading">{t("stage.loading")}</div>}
       {phase !== "paused" && phase !== "outro" && phase !== "done" && (
-        <button className="kst-pausebtn" aria-label="Pause" onClick={() => engRef.current?.pause()}>
+        <button className="kst-pausebtn" aria-label={t("pause.pause")} onClick={() => engRef.current?.pause()}>
           II
         </button>
       )}
       {phase === "paused" && (
         <div className="kst-overlay">
           <div className="kst-menu" role="menu">
-            <h2>{ps.practice ? "Practice" : "Paused"}</h2>
+            <h2>{ps.practice ? t("sheet.practice") : t("pause.paused")}</h2>
             {menu.map((m, i) => (
               <button key={m} role="menuitem" className={i === sel ? "kst-sel" : ""} onMouseEnter={() => setSel(i)} onClick={() => choose(i)}>
                 {itemLabel(m, ps)}
               </button>
             ))}
             <div className="kst-menu-hint">
-              ↑ ↓ choose · Enter select · Esc resume
+              {t("pause.hint1")}
               <br />
-              In song: ↑ ↓ guide vocal · M mute guide
+              {t("pause.hint2")}
               {ps.practice && (
                 <>
                   <br />
-                  Practice: L loop line · S speed · scores not saved
+                  {t("pause.hint3")}
                 </>
               )}
             </div>

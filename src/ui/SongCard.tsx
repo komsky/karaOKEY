@@ -7,22 +7,27 @@ import { fmtDuration, isDuet, useSongDuration } from "../state/library";
 import { useScores } from "../state/scores";
 import { BestBadge } from "./Scores";
 import { schedulePreview, stopPreview, usePreview } from "./preview";
+import { useT, type MsgKey } from "../i18n";
+
+const STATUS_KEY: Record<SongEntry["status"], MsgKey> = { ready: "status.ready", "needs-review": "status.needsReview", importing: "status.importing", failed: "status.failed" };
 
 export function StatusBadge({ entry }: { entry: SongEntry }) {
+  const t = useT();
   switch (entry.status) {
     case "ready":
-      return <Badge tone="ok">Ready</Badge>;
+      return <Badge tone="ok">{t("status.ready")}</Badge>;
     case "needs-review":
-      return <Badge tone="amber">Needs review</Badge>;
+      return <Badge tone="amber">{t("status.needsReview")}</Badge>;
     case "importing":
-      return <Badge tone="p2">Importing</Badge>;
+      return <Badge tone="p2">{t("status.importing")}</Badge>;
     case "failed":
-      return <Badge tone="danger">Failed</Badge>;
+      return <Badge tone="danger">{t("status.failed")}</Badge>;
   }
 }
 
 export const SongCard = memo(function SongCard({ entry, onOpen, autoFocusNav }: { entry: SongEntry; onOpen: (e: SongEntry) => void; autoFocusNav?: boolean }) {
   const previewing = usePreview((s) => s.id === entry.id);
+  const t = useT();
   const h = entry.song.header;
   const dur = useSongDuration(entry);
   const best = useScores((s) => s.bySong[entry.id]?.[0]?.score);
@@ -37,14 +42,14 @@ export const SongCard = memo(function SongCard({ entry, onOpen, autoFocusNav }: 
       onBlur={stopPreview}
       onMouseEnter={() => schedulePreview(entry, 900)}
       onMouseLeave={stopPreview}
-      aria-label={`${h.title} by ${h.artist}, ${entry.status === "needs-review" ? "needs review" : entry.status}${best ? `, best score ${best}` : ""}`}
+      aria-label={t("card.aria", { title: h.title, artist: h.artist, status: t(STATUS_KEY[entry.status]).toLowerCase(), best: best ? t("card.ariaBest", { score: best }) : "" })}
     >
       <div className="song-card__art">
         <Cover entry={entry} />
         <div className="song-card__shade" />
         <div className="song-card__badges">
           <StatusBadge entry={entry} />
-          {isDuet(entry) && <Badge tone="p2">Duet</Badge>}
+          {isDuet(entry) && <Badge tone="p2">{t("common.duet")}</Badge>}
         </div>
         <div className="song-card__eq" aria-hidden="true">
           <i />

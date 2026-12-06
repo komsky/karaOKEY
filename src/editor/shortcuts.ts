@@ -1,79 +1,108 @@
 /** Keyboard cheat-sheet (shown on "?"). Keep in sync with keyDown in EditorScreen.tsx. */
-export const SHORTCUTS: { group: string; keys: [string, string][] }[] = [
+import { t, translate, type MsgKey } from "../i18n";
+
+type Row = [keys: string, desc: MsgKey];
+/** words inside key labels that get translated ("Space", "Wheel", ...) */
+const KEY_WORDS: Record<string, MsgKey> = {
+  Space: "ed.keySpace",
+  Wheel: "ed.keyWheel",
+  Map: "ed.keyMap",
+  "Line bar": "ed.keyLineBar",
+  drag: "ed.keyDrag",
+};
+
+const RAW: { group: MsgKey; keys: Row[] }[] = [
   {
-    group: "Playback",
+    group: "sc.playback",
     keys: [
-      ["Space", "Play / pause (tap in tap-along mode)"],
-      ["P", "Play selected note(s) only"],
-      ["L", "Loop current line"],
-      ["[ / ]", "Speed down / up (0.5× · 0.75× · 1×)"],
-      ["Home", "Back to start"],
-      ["T", "Tap-along: hold Space per syllable"],
-      ["Esc", "Stop tap-along / clear selection"],
+      ["Space", "sc.play"],
+      ["P", "sc.playSel"],
+      ["L", "sc.loop"],
+      ["[ / ]", "sc.speed"],
+      ["Home", "sc.home"],
+      ["T", "sc.tap"],
+      ["Esc", "sc.esc"],
     ],
   },
   {
-    group: "Navigate",
+    group: "sc.navigate",
     keys: [
-      ["← / →", "Previous / next note"],
-      ["↑ / ↓", "Previous / next line"],
-      ["U", "Next uncertain note (confidence < 50%)"],
-      ["Tab", "Duet: switch singer (P1 / P2)"],
-      ["V", "Spectrogram of the vocal behind the piano roll"],
-      ["Map", "Click / drag the overview strip to jump"],
-      ["Ctrl+A", "Select all notes in line"],
-      ["Ctrl+Wheel", "Zoom (or + / -)"],
-      ["Wheel", "Scroll time; drag the ruler too"],
+      ["← / →", "sc.prevNextNote"],
+      ["↑ / ↓", "sc.prevNextLine"],
+      ["U", "sc.nextUncertain"],
+      ["Tab", "sc.duetSwitch"],
+      ["V", "sc.spectro"],
+      ["Map", "sc.map"],
+      ["Ctrl+A", "sc.selectAll"],
+      ["Ctrl+Wheel", "sc.zoom"],
+      ["Wheel", "sc.scroll"],
     ],
   },
   {
-    group: "Timing",
+    group: "sc.timing",
     keys: [
-      ["Shift+← / Shift+→", "Nudge 10 ms (add Alt: 1 ms)"],
-      ["Ctrl+← / Ctrl+→", "Move start edge 10 ms"],
-      ["Alt+← / Alt+→", "Move end edge 10 ms"],
-      ["O", "Toggle snap to vocal onsets (Alt-drag bypasses)"],
-      ["S", "Split note at playhead"],
-      ["J", "Join with next note"],
-      ["B", "Line break before note (toggle)"],
-      [", / .", "Move line break one note earlier / later"],
-      ["Line bar", "Drag a line's bar or grip on the ruler: move the whole line"],
-      ["Shift+drag", "Line grip: stretch / compress the line's notes"],
-      ["Shift+O", "Snap selected note starts to vocal onsets"],
+      ["Shift+← / Shift+→", "sc.nudge"],
+      ["Ctrl+← / Ctrl+→", "sc.startEdge"],
+      ["Alt+← / Alt+→", "sc.endEdge"],
+      ["O", "sc.onsetSnap"],
+      ["S", "sc.split"],
+      ["J", "sc.join"],
+      ["B", "sc.lineBreak"],
+      [", / .", "sc.moveBreak"],
+      ["Line bar", "sc.lineBar"],
+      ["Shift+drag", "sc.stretch"],
+      ["Shift+O", "sc.snapStarts"],
     ],
   },
   {
-    group: "Notes",
+    group: "sc.notes",
     keys: [
-      ["Ctrl+↑ / Ctrl+↓", "Pitch up / down a semitone"],
-      ["M", "Snap pitch to the reference melody (selection or line)"],
-      ["D", "Copy line to the other singer (both sing)"],
-      ["G", "Golden"],
-      ["F", "Freestyle"],
-      ["R", "Rap"],
-      ["N", "Normal"],
-      ["Enter", "Edit syllable text (Tab = next)"],
-      ["Del", "Delete note"],
+      ["Ctrl+↑ / Ctrl+↓", "sc.pitch"],
+      ["M", "sc.snapMelody"],
+      ["D", "sc.copyOther"],
+      ["G", "ed.kind.golden"],
+      ["F", "ed.kind.freestyle"],
+      ["R", "ed.kind.rap"],
+      ["N", "ed.kind.normal"],
+      ["Enter", "sc.editText"],
+      ["Del", "sc.delete"],
     ],
   },
   {
-    group: "Review uncertain (Shift+U)",
+    group: "sc.review",
     keys: [
-      ["Enter", "Accept note, go to the next one"],
-      ["← / →", "Nudge 10 ms (Shift: length)"],
-      ["↑ / ↓", "Pitch up / down"],
-      ["Tab", "Skip"],
-      ["Space", "Pause / replay the 2 s loop"],
-      ["Esc", "Exit review"],
+      ["Enter", "sc.rvAccept"],
+      ["← / →", "sc.rvNudge"],
+      ["↑ / ↓", "sc.rvPitch"],
+      ["Tab", "sc.rvSkip"],
+      ["Space", "sc.rvLoop"],
+      ["Esc", "sc.rvExit"],
     ],
   },
   {
-    group: "File",
+    group: "sc.file",
     keys: [
-      ["Ctrl+Z", "Undo"],
-      ["Ctrl+Shift+Z", "Redo (or Ctrl+Y)"],
-      ["Ctrl+S", "Save"],
-      ["?", "This cheat-sheet"],
+      ["Ctrl+Z", "sc.undo"],
+      ["Ctrl+Shift+Z", "sc.redo"],
+      ["Ctrl+S", "common.save"],
+      ["?", "sc.cheat"],
     ],
   },
 ];
+
+function keyLabel(k: string): string {
+  let out = k;
+  for (const [w, key] of Object.entries(KEY_WORDS)) out = out.replace(new RegExp(`\\b${w}\\b`, "g"), t(key));
+  return out;
+}
+
+/** The cheat-sheet in the current UI language. */
+export function shortcuts(): { group: string; keys: [string, string][] }[] {
+  return RAW.map((g) => ({ group: t(g.group), keys: g.keys.map(([k, d]) => [keyLabel(k), t(d)] as [string, string]) }));
+}
+
+/** English cheat-sheet (kept for existing imports). */
+export const SHORTCUTS: { group: string; keys: [string, string][] }[] = RAW.map((g) => ({
+  group: translate("en", g.group),
+  keys: g.keys.map(([k, d]) => [k, translate("en", d)] as [string, string]),
+}));

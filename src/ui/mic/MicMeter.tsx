@@ -3,18 +3,20 @@ import type { MicStream } from "./useMicStream";
 import { dbToLevel } from "./notes";
 import { IconAlert, IconCheck, IconMic } from "../Icons";
 import { cx } from "../components";
+import { t, useT } from "../../i18n";
 
 export type MicHealth = "waiting" | "ok" | "quiet" | "flat";
 
 const HEALTH_TEXT: Record<MicHealth, string> = {
-  waiting: "Say something or sing a note...",
-  ok: "Hearing you loud and clear",
-  quiet: "Very quiet. Move closer, or turn up the mic gain knob.",
-  flat: "No sound at all from this mic.",
+  get waiting() { return t("meter.waiting"); },
+  get ok() { return t("meter.ok"); },
+  get quiet() { return t("meter.quiet"); },
+  get flat() { return t("meter.flat"); },
 };
 
 /** Big live input level meter with peak hold and a plain-words verdict. */
 export function MicMeter({ stream, onHealth, compact }: { stream: MicStream; onHealth?: (h: MicHealth) => void; compact?: boolean }) {
+  useT(); // re-render on language change
   const barRef = useRef<HTMLDivElement>(null);
   const dbRef = useRef<HTMLSpanElement>(null);
   const [health, setHealth] = useState<MicHealth>("waiting");
@@ -93,7 +95,7 @@ export function MicMeter({ stream, onHealth, compact }: { stream: MicStream; onH
           className="mic-meter__bar"
           ref={barRef}
           role="meter"
-          aria-label="Mic input level"
+          aria-label={t("meter.level")}
           aria-valuemin={0}
           aria-valuemax={100}
         >
@@ -106,7 +108,7 @@ export function MicMeter({ stream, onHealth, compact }: { stream: MicStream; onH
         </span>
       </div>
       <div className="mic-meter__verdict" role="status" aria-live="polite">
-        {stream.status === "opening" && <span className="muted">Opening the mic...</span>}
+        {stream.status === "opening" && <span className="muted">{t("meter.opening")}</span>}
         {stream.status === "error" && (
           <span className="mic-warn">
             <IconAlert /> {stream.error}

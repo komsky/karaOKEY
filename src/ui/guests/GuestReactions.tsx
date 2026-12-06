@@ -8,6 +8,7 @@ import { useParty } from "../../state/party";
 import { useGuests } from "./store";
 import { REACTION_META, ReactionIcon } from "./icons";
 import "./guests.css";
+import { useT } from "../../i18n";
 
 const TTL = 4200;
 
@@ -16,11 +17,12 @@ export function GuestReactions() {
   const reactions = useGuests((s) => s.reactions);
   const skip = useGuests((s) => s.skip);
   const current = useParty((s) => s.current);
+  const t = useT();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!reactions.length) return;
-    const t = setInterval(() => setNow(Date.now()), 500);
-    return () => clearInterval(t);
+    const iv = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(iv);
   }, [reactions.length]);
   if (!running) return null;
   const live = reactions.filter((r) => now - r.at < TTL);
@@ -35,7 +37,7 @@ export function GuestReactions() {
       ))}
       {votes > 0 && (
         <div className="greact__skip" role="status">
-          {votes} {votes === 1 ? "guest wants" : "guests want"} to skip
+          {t("guest.skipVotes", { count: votes })}
         </div>
       )}
     </div>

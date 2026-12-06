@@ -6,12 +6,13 @@ import { useSettings } from "../state/settings";
 import { platform } from "./deps";
 import { cx } from "./components";
 import { IconExpand, IconImport, IconLibrary, IconParty, IconSettings } from "./Icons";
+import { useT, type MsgKey } from "../i18n";
 
-const TABS: { name: RouteName; label: string; icon: React.ReactNode }[] = [
-  { name: "library", label: "Library", icon: <IconLibrary /> },
-  { name: "party", label: "Party", icon: <IconParty /> },
-  { name: "import", label: "Add songs", icon: <IconImport /> },
-  { name: "settings", label: "Settings", icon: <IconSettings /> },
+const TABS: { name: RouteName; label: MsgKey; icon: React.ReactNode }[] = [
+  { name: "library", label: "nav.library", icon: <IconLibrary /> },
+  { name: "party", label: "nav.party", icon: <IconParty /> },
+  { name: "import", label: "nav.import", icon: <IconImport /> },
+  { name: "settings", label: "nav.settings", icon: <IconSettings /> },
 ];
 
 export function Logo() {
@@ -62,6 +63,7 @@ function useFocusContentOnBack(route: RouteName) {
 
 export function TopBar() {
   const route = useRouter((s) => s.route.name);
+  const t = useT();
   useFocusContentOnBack(route);
   const tab = useRouter((s) => s.tab);
   const players = useParty((s) => s.players.length);
@@ -71,20 +73,20 @@ export function TopBar() {
   return (
     <header className="topbar">
       <Logo />
-      <nav className="topbar__nav" aria-label="Main">
-        {TABS.map((t) => (
+      <nav className="topbar__nav" aria-label={t("nav.main")}>
+        {TABS.map((x) => (
           <button
-            key={t.name}
+            key={x.name}
             type="button"
-            className={cx("topbar__tab", active === t.name && "is-active")}
-            aria-current={active === t.name ? "page" : undefined}
+            className={cx("topbar__tab", active === x.name && "is-active")}
+            aria-current={active === x.name ? "page" : undefined}
             onClick={() => {
-              if (t.name !== route) viaTab = true;
-              tab({ name: t.name } as never);
+              if (x.name !== route) viaTab = true;
+              tab({ name: x.name } as never);
             }}
           >
-            {t.icon}
-            {t.label}
+            {x.icon}
+            {t(x.label)}
           </button>
         ))}
       </nav>
@@ -92,14 +94,14 @@ export function TopBar() {
         {(players > 0 || queued > 0) && (
           <button type="button" className="party-chip" onClick={() => tab({ name: "party" })}>
             <span className="party-chip__dot" />
-            Party night · {players} {players === 1 ? "singer" : "singers"} · {queued} queued
+            {t("nav.partyChip", { singers: t("common.singers", { count: players }), queued: t("nav.queued", { count: queued }) })}
           </button>
         )}
         <button
           type="button"
           className="topbar__icon"
-          aria-label={fullscreen ? "Exit fullscreen (F11)" : "Fullscreen (F11)"}
-          title="Fullscreen (F11)"
+          aria-label={fullscreen ? t("nav.exitFullscreen") : t("nav.fullscreen")}
+          title={t("nav.fullscreen")}
           onClick={async () => {
             const on = !useSettings.getState().fullscreen;
             useSettings.getState().set("fullscreen", on);

@@ -4,6 +4,7 @@ import type { PlayerSetup } from "./types";
 import { StageEngine } from "./engine";
 import type { Performance } from "./replay";
 import "./stage.css";
+import { useT } from "../i18n";
 
 export interface ReplayViewProps {
   entry: SongEntry;
@@ -69,23 +70,24 @@ export function ReplayView({ entry, players, perf, from, to, label, onClose }: R
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ended]);
 
+  const t = useT();
   const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
   return (
-    <div className="kst-wrap kst-cursor krp-wrap" role="dialog" aria-label={`Replay: ${label}`} data-testid="replay">
+    <div className="kst-wrap kst-cursor krp-wrap" role="dialog" aria-label={t("replay.aria", { label })} data-testid="replay">
       <div ref={rootRef} className="kst-root" />
       <div className="krp-badge" aria-hidden="true">
-        <i className="krp-dot" /> REPLAY · {label} · {mmss(from)}–{mmss(to)}
+        <i className="krp-dot" /> {t("replay.badge")} · {label} · {mmss(from)}–{mmss(to)}
       </div>
       <button className="krp-close" onClick={() => close.current()}>
-        Close <span className="krs-key">Esc</span>
+        {t("common.close")} <span className="krs-key">Esc</span>
       </button>
       {ended && (
         <div className="krp-end">
           <button className="krp-btn krp-primary" autoFocus onClick={again}>
-            Watch again <span className="krs-key">Enter</span>
+            {t("replay.again")} <span className="krs-key">Enter</span>
           </button>
           <button className="krp-btn" onClick={() => close.current()}>
-            Back to results <span className="krs-key">Esc</span>
+            {t("replay.back")} <span className="krs-key">Esc</span>
           </button>
         </div>
       )}

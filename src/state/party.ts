@@ -22,6 +22,7 @@ import {
   type RoundRules,
   type TeamId,
 } from "../party/logic";
+import { t as tr } from "../i18n";
 
 export type { PartyMode, ModeOptions, RoundRules, TeamId };
 
@@ -367,7 +368,7 @@ export function teamSetups(rules: RoundRules, players: PartyPlayer[]): PlayerSet
   }
   const all = [...teams.A, ...teams.B];
   const lead = find(all[0]);
-  return [{ name: "Pass the mic", color: SHARED_MIC_COLOR, difficulty: all.length ? easiest(all) : "easy", micDeviceId: lead?.micDeviceId, channel: lead?.channel ?? 0, trackIndex: 0 }];
+  return [{ name: tr("party.passTheMic"), color: SHARED_MIC_COLOR, difficulty: all.length ? easiest(all) : "easy", micDeviceId: lead?.micDeviceId, channel: lead?.channel ?? 0, trackIndex: 0 }];
 }
 
 /** History entry for a team round: per-singer shares of each mic's score, plus team totals. */
@@ -392,7 +393,7 @@ function teamRecord(
       const mic = rules.mics === 2 && t === "B" && teams.A.length ? 1 : 0;
       perfs.push({
         playerId: id,
-        name: p?.name ?? "Singer",
+        name: p?.name ?? tr("party.singer"),
         color: p?.color ?? TEAMS[t].color,
         total: perPlayer.get(id) ?? 0,
         maxCombo: results[mic]?.maxCombo ?? 0,

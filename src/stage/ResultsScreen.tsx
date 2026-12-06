@@ -6,6 +6,7 @@ import { ratingTitle as scoreRatingTitle, platform } from "./deps";
 import { ReplayView } from "./ReplayView";
 import { RECORD_SETTING, bestMoment, getPerformance, savePerformance } from "./replay";
 import "./results.css";
+import { useT, fmtNumber, fmtOrdinal, localizeRating, localizeLineRating } from "../i18n";
 
 const RATING_COLOR: Record<LineRating, string> = {
   perfect: "#FFC53D",
@@ -16,7 +17,8 @@ const RATING_COLOR: Record<LineRating, string> = {
 };
 
 function useRatingTitle(): (t: number) => string {
-  return scoreRatingTitle;
+  useT();
+  return (n) => localizeRating(scoreRatingTitle(n));
 }
 
 function CountUp({ value, delay, duration = 2200 }: { value: number; delay: number; duration?: number }) {
@@ -27,7 +29,7 @@ function CountUp({ value, delay, duration = 2200 }: { value: number; delay: numb
     const step = (now: number) => {
       const k = Math.min(1, Math.max(0, (now - t0) / duration));
       const e = 1 - Math.pow(1 - k, 3);
-      if (ref.current) ref.current.textContent = Math.round(value * e).toLocaleString("en-US");
+      if (ref.current) ref.current.textContent = fmtNumber(Math.round(value * e));
       if (k < 1) raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
@@ -38,8 +40,9 @@ function CountUp({ value, delay, duration = 2200 }: { value: number; delay: numb
 
 function Stars({ value, delay }: { value: number; delay: number }) {
   // value 0..5 in half steps
+  const t = useT();
   return (
-    <div className="krs-stars" aria-label={`${value} of 5 stars`}>
+    <div className="krs-stars" aria-label={t("scores.stars", { n: value })}>
       {[0, 1, 2, 3, 4].map((i) => {
         const fill = Math.max(0, Math.min(1, value - i));
         return (
@@ -66,6 +69,7 @@ function Stars({ value, delay }: { value: number; delay: number }) {
 
 export function ResultsScreen({ entry, players, results, onContinue }: ResultsScreenProps) {
   const ratingTitle = useRatingTitle();
+  const t = useT();
   const cont = useRef(onContinue);
   cont.current = onContinue;
   const [ready, setReady] = useState(false);
@@ -84,8 +88,8 @@ export function ResultsScreen({ entry, players, results, onContinue }: ResultsSc
   const replayRef = useRef(replay);
   replayRef.current = replay;
   const openBest = useRef<() => void>(() => {});
-  openBest.current = () => best && setReplay({ from: best.from, to: best.to, label: "Best moment" });
-  const [saved, setSaved] = useState<string | null>(null);
+  openBest.current = () => best && setReplay({ from: best.from, to: best.to, label: t("res.bestMoment") });
+  const [saved, setSaved] = useState<{ text: string; ok?: boolean } | null>(null);
 
   // save to disk / browser storage only when "Record performances" is on (privacy: off by default)
   useEffect(() => {
@@ -94,13 +98,13 @@ export function ResultsScreen({ entry, players, results, onContinue }: ResultsSc
     void (async () => {
       const on = await platform.getSetting<boolean>(RECORD_SETTING, false).catch(() => false);
       if (!on || !live || !perf.takes.some((t) => t.voice)) return;
-      setSaved("Saving recording…");
+      setSaved({ text: t("res.saving") });
       try {
         const n = await savePerformance(entry, perf);
-        if (live) setSaved(n ? `Saved ${n} recording${n === 1 ? "" : "s"} · Settings › Recordings` : null);
+        if (live) setSaved(n ? { text: t("res.saved", { count: n }), ok: true } : null);
       } catch (e) {
         console.warn("[results] saving the recording failed", e);
-        if (live) setSaved("Couldn't save the recording");
+        if (live) setSaved({ text: t("res.saveFailed") });
       }
     })();
     return () => {
@@ -145,26 +149,26 @@ export function ResultsScreen({ entry, players, results, onContinue }: ResultsSc
   const multi = players.length > 1;
   const tie = multi && rows.ranked[0]?.res?.total === rows.ranked[1]?.res?.total;
   const headline = !winner
-    ? "Results"
+    ? t("res.results")
     : multi
       ? tie
-        ? "It's a tie!"
-        : `${winner.p.name} takes it!`
+        ? t("res.tie")
+        : t("res.takesIt", { name: winner.p.name })
       : (winner.res?.total ?? 0) >= 7510
-        ? `Amazing, ${winner.p.name}!`
+        ? t("res.amazing", { name: winner.p.name })
         : (winner.res?.total ?? 0) >= 4010
-          ? `Nice one, ${winner.p.name}!`
-          : `Good effort, ${winner.p.name}!`;
+          ? t("res.niceOne", { name: winner.p.name })
+          : t("res.goodEffort", { name: winner.p.name });
 
   return (
     <div className="krs-wrap">
       <div className="krs-bg" />
       <header className="krs-head">
         <div className="krs-kicker">
-          {results.some((r) => (r as StageResult)?.stage?.practice) ? "PRACTICE (NOT SAVED)" : "RESULTS"} · {h.title} — {h.artist}
+          {results.some((r) => (r as StageResult)?.stage?.practice) ? t("res.kickerPractice") : t("res.kicker")} · {h.title} — {h.artist}
         </div>
         <h1 className="krs-title">{headline}</h1>
-        {saved && <div className={"krs-saved" + (saved.startsWith("Saved") ? " krs-saved-ok" : "")}>{saved}</div>}
+        {saved && <div className={"krs-saved" + (saved.ok ? " krs-saved-ok" : "")}>{saved.text}</div>}
       </header>
       <main className={"krs-podium" + (multi ? " krs-multi" : "")}>
         {rows.order.map(({ p, i, res }) => {
@@ -180,33 +184,33 @@ export function ResultsScreen({ entry, players, results, onContinue }: ResultsSc
               <div className="krs-name">{p.name}</div>
               <div className="krs-rating">{ratingTitle ? ratingTitle(total) : " "}</div>
               <div className="krs-block">
-                {multi && <div className="krs-rank">{rank === 0 && !tie ? "1st" : rank === 0 ? "1st" : `${rank + 1}${rank === 1 ? "nd" : rank === 2 ? "rd" : "th"}`}</div>}
+                {multi && <div className="krs-rank">{fmtOrdinal(rank + 1)}</div>}
                 <div className="krs-score">
                   <CountUp value={total} delay={delay} />
                 </div>
                 <Stars value={stars} delay={delay + 2200} />
                 <div className="krs-chips">
                   <span className="krs-chip">
-                    <b>{res?.maxCombo ?? 0}</b> max combo
+                    <b>{res?.maxCombo ?? 0}</b> {t("res.maxCombo")}
                   </span>
                   <span className="krs-chip">
-                    <b>{perfect}</b> perfect {perfect === 1 ? "line" : "lines"}
+                    <b>{perfect}</b> {t("res.perfectLines", { count: perfect })}
                   </span>
                   {st && st.goldenTotal > 0 && (
                     <span className="krs-chip krs-chip-gold">
                       <b>
                         {st.goldenHit}/{st.goldenTotal}
                       </b>{" "}
-                      golden
+                      {t("res.golden")}
                     </span>
                   )}
                 </div>
                 {lines.length > 0 && (
-                  <div className="krs-lines" aria-label="Accuracy per line">
+                  <div className="krs-lines" aria-label={t("res.accuracy")}>
                     {lines.map((l, k) => (
                       <i
                         key={k}
-                        title={`Line ${l.lineIndex + 1}: ${l.rating}`}
+                        title={`${t("stage.line", { n: l.lineIndex + 1 })}: ${localizeLineRating(l.rating)}`}
                         style={{
                           height: `${Math.max(8, Math.round(l.perfection * 100))}%`,
                           background: RATING_COLOR[l.rating] ?? "#555",
@@ -221,13 +225,13 @@ export function ResultsScreen({ entry, players, results, onContinue }: ResultsSc
                     {(["perfect", "great", "good", "ok", "miss"] as LineRating[]).map((r) => (
                       <span key={r}>
                         <i style={{ background: RATING_COLOR[r] }} />
-                        {r === "ok" ? "OK" : r[0].toUpperCase() + r.slice(1)}
+                        {localizeLineRating(r)}
                       </span>
                     ))}
                   </div>
                 )}
                 <div className="krs-breakdown">
-                  Notes {Math.round(res?.notes ?? 0).toLocaleString("en-US")} · Line bonus {Math.round(res?.lineBonus ?? 0).toLocaleString("en-US")}
+                  {t("res.breakdown", { notes: fmtNumber(Math.round(res?.notes ?? 0)), bonus: fmtNumber(Math.round(res?.lineBonus ?? 0)) })}
                 </div>
               </div>
             </section>
@@ -237,15 +241,15 @@ export function ResultsScreen({ entry, players, results, onContinue }: ResultsSc
       <footer className="krs-foot">
         {best && (
           <button className={"krs-replay" + (ready ? " krs-ready" : "")} data-replay-btn="best" onClick={() => openBest.current()}>
-            <i className="krs-replay-ico" aria-hidden="true" /> Replay best moment <span className="krs-key">R</span>
+            <i className="krs-replay-ico" aria-hidden="true" /> {t("res.replayBest")} <span className="krs-key">R</span>
           </button>
         )}
         <button className={"krs-continue" + (ready ? " krs-ready" : "")} onClick={() => onContinue()} autoFocus>
-          Continue <span className="krs-key">Enter</span>
+          {t("res.continue")} <span className="krs-key">Enter</span>
         </button>
         {full && (
-          <button className={"krs-replay" + (ready ? " krs-ready" : "")} data-replay-btn="full" onClick={() => setReplay({ ...full, label: "Full performance" })}>
-            <i className="krs-replay-ico" aria-hidden="true" /> Play full performance
+          <button className={"krs-replay" + (ready ? " krs-ready" : "")} data-replay-btn="full" onClick={() => setReplay({ ...full, label: t("res.fullPerf") })}>
+            <i className="krs-replay-ico" aria-hidden="true" /> {t("res.playFull")}
           </button>
         )}
       </footer>

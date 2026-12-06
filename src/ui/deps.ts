@@ -3,7 +3,10 @@
  */
 export { platform } from "../platform";
 export { getAudioEngine } from "../audio";
-export { ratingTitle } from "../score";
+import { ratingTitle as rawRatingTitle } from "../score";
+import { localizeRating } from "../i18n";
+/** rating title in the UI language */
+export const ratingTitle = (total: number): string => localizeRating(rawRatingTitle(total));
 export { SingScreen, ResultsScreen } from "../stage";
 export type { PlayerSetup } from "../stage";
 export { EditorScreen } from "../editor";

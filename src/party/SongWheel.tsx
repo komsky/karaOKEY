@@ -7,6 +7,7 @@ import { Cover } from "../ui/Cover";
 import { IconMic, IconSparkle } from "../ui/Icons";
 import { wheelCandidates, wheelRotation } from "./logic";
 import "./modes.css";
+import { useT } from "../i18n";
 
 const SLICE_COLORS = ["#FF3D8B", "#3DE0FF", "#A98BFF", "#FFC53D", "#7CF0A9", "#FF8A3D"];
 const MAX_SLICES = 10;
@@ -41,6 +42,7 @@ function WheelBody({ onClose, onPicked }: { onClose: () => void; onPicked: () =>
   const players = useParty((s) => s.players);
   const opts = useParty((s) => s.opts);
   const enqueueFront = useParty((s) => s.enqueueFront);
+  const t = useT();
 
   const pool = useMemo(() => {
     const ready = songs.filter((e) => e.status !== "importing" && e.status !== "failed");
@@ -56,7 +58,7 @@ function WheelBody({ onClose, onPicked }: { onClose: () => void; onPicked: () =>
   const [singer, setSinger] = useState<PartyPlayer | null>(null);
   const [tickName, setTickName] = useState<PartyPlayer | null>(null);
   const timers = useRef<number[]>([]);
-  useEffect(() => () => timers.current.forEach((t) => clearTimeout(t)), []);
+  useEffect(() => () => timers.current.forEach((x) => clearTimeout(x)), []);
   const later = (fn: () => void, ms: number) => timers.current.push(window.setTimeout(fn, ms));
 
   const spin = () => {
@@ -126,7 +128,7 @@ function WheelBody({ onClose, onPicked }: { onClose: () => void; onPicked: () =>
   const R = 100;
   const slice = 360 / n;
   return (
-    <Modal open onClose={onClose} title="Song wheel" wide className="wheelmodal">
+    <Modal open onClose={onClose} title={t("wheel.title")} wide className="wheelmodal">
       <div className="wheel" data-phase={phase} ref={rootRef}>
         <div className="wheel__stage">
           <div className="wheel__pointer" aria-hidden="true" />
@@ -161,16 +163,16 @@ function WheelBody({ onClose, onPicked }: { onClose: () => void; onPicked: () =>
         <div className="wheel__side">
           {!won || phase === "spinning" ? (
             <>
-              <p className="eyebrow eyebrow--gold">{phase === "spinning" ? "Round and round…" : "Feeling lucky?"}</p>
-              <h3 className="wheel__h">{phase === "spinning" ? "Where will it stop?" : `${pool.length} ${pool.length === 1 ? "song" : "songs"} on the wheel`}</h3>
-              <p className="muted">{opts.wheelFresh ? "Only songs nobody has sung tonight." : "Any song in the library."}</p>
+              <p className="eyebrow eyebrow--gold">{phase === "spinning" ? t("wheel.roundAndRound") : t("wheel.lucky")}</p>
+              <h3 className="wheel__h">{phase === "spinning" ? t("wheel.whereStop") : t("wheel.onWheel", { songs: t("common.songs", { count: pool.length }) })}</h3>
+              <p className="muted">{opts.wheelFresh ? t("wheel.fresh") : t("wheel.any")}</p>
               <Button variant="gold" size="xl" icon={<IconSparkle />} onClick={spin} disabled={phase === "spinning" || !slots.length} autoFocusNav>
-                {phase === "spinning" ? "Spinning…" : "Spin!"}
+                {phase === "spinning" ? t("wheel.spinning") : t("wheel.spin")}
               </Button>
             </>
           ) : (
             <div className="wheel__result" aria-live="polite">
-              <p className="eyebrow eyebrow--gold">The wheel has spoken</p>
+              <p className="eyebrow eyebrow--gold">{t("wheel.spoken")}</p>
               <div className="wheel__song">
                 <span className="wheel__art">
                   <Cover entry={won} />
@@ -182,7 +184,7 @@ function WheelBody({ onClose, onPicked }: { onClose: () => void; onPicked: () =>
               </div>
               {(phase === "singer" || singer) && (
                 <div className="wheel__singer" data-final={singer ? "" : undefined}>
-                  <span className="muted">Sung by</span>
+                  <span className="muted">{t("wheel.sungBy")}</span>
                   {(singer ?? tickName) && (
                     <span className="wheel__who" data-singer={(singer ?? tickName)!.name} key={(singer ?? tickName)!.id + (singer ? "!" : "")} style={{ ["--c" as string]: (singer ?? tickName)!.color }}>
                       <Avatar name={(singer ?? tickName)!.name} color={(singer ?? tickName)!.color} />
@@ -193,10 +195,10 @@ function WheelBody({ onClose, onPicked }: { onClose: () => void; onPicked: () =>
               )}
               <div className="row">
                 <Button variant="primary" size="xl" icon={<IconMic />} onClick={go} disabled={phase !== "done"} autoFocusNav>
-                  Sing it
+                  {t("wheel.singIt")}
                 </Button>
                 <Button size="lg" onClick={spin} disabled={phase !== "done"}>
-                  Spin again
+                  {t("wheel.again")}
                 </Button>
               </div>
             </div>

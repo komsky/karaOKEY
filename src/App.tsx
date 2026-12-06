@@ -24,6 +24,7 @@ import { toast } from "./state/toasts";
 import { useControllerInput } from "./input";
 import "./ui/ui.css";
 import "./ui/app.css";
+import { t } from "./i18n";
 
 /**
  * Show the first-run wizard? Automated browsers (Playwright screenshots of other screens) skip it
@@ -85,8 +86,8 @@ export default function App() {
     // drop UltraStar folders/files anywhere on the window
     const unDrop = listenForSongDrops(
       (n) => {
-        if (n > 0) toast(`Added ${n} ${n === 1 ? "song" : "songs"}`, "ok");
-        else toast("No UltraStar songs found in what you dropped", "warn");
+        if (n > 0) toast(t("imp.added", { songs: t("common.songs", { count: n }) }), "ok");
+        else toast(t("imp.noneDropped"), "warn");
         void useLibraryStore.getState().refresh();
       },
       (e) => toast(String((e as Error)?.message ?? e), "error"),

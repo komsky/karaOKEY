@@ -15,11 +15,13 @@ import { SongWheel } from "./SongWheel";
 import { TEAMS, TEAM_IDS, modeInfo, raceName, splitTeams, teamTotals, type TeamId } from "./logic";
 import "./party.css";
 import "./modes.css";
+import { useT, fmtNumber, fmtList, type MsgKey } from "../i18n";
 
-const MODE_LABEL: Record<SingMode, string> = { solo: "Solo", duel: "Duel", duet: "Duet" };
+const MODE_LABEL: Record<SingMode, MsgKey> = { solo: "sing.solo", duel: "sheet.modeDuel", duet: "common.duet" };
 
 export function PartyLobby() {
   const { players, queue, history, addPlayer, newNight, mode, opts } = useParty();
+  const t = useT();
   const [wheel, setWheel] = useState(false);
   const teamMode = mode === "passmic" || (mode === "race" && opts.raceTeams);
   const teamNight = useMemo(() => teamTotals(history), [history]);
@@ -39,30 +41,30 @@ export function PartyLobby() {
     <div className="screen party">
       <div className="screen__head">
         <div className="screen__title">
-          <span className="eyebrow eyebrow--gold">Party mode · {modeName}</span>
-          <h1>Tonight's stage</h1>
+          <span className="eyebrow eyebrow--gold">{t("lobby.eyebrow", { mode: modeName })}</span>
+          <h1>{t("lobby.title")}</h1>
           <p className="lede">
             {history.length > 0
-              ? `${history.length} ${history.length === 1 ? "song" : "songs"} sung so far. Keep the mic warm.`
-              : "Add your singers, line up the songs, and let the night roll."}
+              ? t("lobby.sungSoFar", { count: history.length })
+              : t("lobby.lede")}
           </p>
         </div>
         <div className="row">
           {history.length > 0 && (
             <Button variant="ghost" icon={<IconTrophy />} onClick={() => go({ name: "leaderboard" })}>
-              Leaderboard
+              {t("lobby.leaderboard")}
             </Button>
           )}
           <Button variant="ghost" onClick={() => setConfirmReset(true)}>
-            New night
+            {t("lobby.newNight")}
           </Button>
           <Button variant="primary" size="xl" icon={<IconPlay />} disabled={!canStart} onClick={start} autoFocusNav={canStart}>
-            Start the show
+            {t("lobby.start")}
           </Button>
         </div>
       </div>
 
-      <ModePicker onSpin={() => (players.length ? setWheel(true) : toast("Add a singer first", "warn"))} />
+      <ModePicker onSpin={() => (players.length ? setWheel(true) : toast(t("lobby.addSingerFirst"), "warn"))} />
 
       <GuestPanel />
 
@@ -71,7 +73,7 @@ export function PartyLobby() {
         <Card className="party__panel">
           <div className="party__panelhead">
             <h2 className="section-title">
-              <IconUsers /> Singers
+              <IconUsers /> {t("sheet.singers")}
             </h2>
             <span className="muted">{players.length}</span>
           </div>
@@ -84,13 +86,13 @@ export function PartyLobby() {
                 className="singer"
                 style={{ ["--c" as string]: p.color }}
                 onClick={() => setEditPlayer(p.id)}
-                aria-label={`${p.name}, ${p.difficulty}. Edit`}
+                aria-label={t("lobby.singerAria", { name: p.name, difficulty: t(DIFF_KEY[p.difficulty]) })}
               >
                 <Avatar name={p.name} color={p.color} />
                 <span className="singer__main">
                   <span className="singer__name">{p.name}</span>
                   <span className="singer__sub">
-                    {cap(p.difficulty)} · {p.channel === 1 ? "Right channel" : "Left / mono"}
+                    {t(DIFF_KEY[p.difficulty])} · {p.channel === 1 ? t("lobby.rightChannel") : t("mic.chLeft")}
                   </span>
                 </span>
                 <IconEdit className="singer__edit" />
@@ -111,7 +113,7 @@ export function PartyLobby() {
                 setEditPlayer(p.id);
               }}
             >
-              <IconPlus /> Add singer
+              <IconPlus /> {t("lobby.addSinger")}
             </button>
           </div>
         </Card>
@@ -120,7 +122,7 @@ export function PartyLobby() {
         <Card className="party__panel party__panel--queue">
           <div className="party__panelhead">
             <h2 className="section-title">
-              <IconQueue /> Song queue
+              <IconQueue /> {t("lobby.queue")}
             </h2>
             <span className="muted">{queue.length}</span>
           </div>
@@ -128,7 +130,7 @@ export function PartyLobby() {
             <PendingRequests />
             {queue.length === 0 && (
               <p className="muted party__hint">
-                {mode === "wheel" ? "No queue needed: the wheel picks the songs. Add some anyway if you have requests." : "No songs yet. Add a few from the library; the singers rotate automatically."}
+                {mode === "wheel" ? t("lobby.wheelNoQueue") : t("lobby.noSongs")}
               </p>
             )}
             {queue.map((q, i) => (
@@ -138,9 +140,9 @@ export function PartyLobby() {
               type="button"
               className="party__add"
               data-autofocus={!canStart && players.length > 0 ? "" : undefined}
-              onClick={() => (players.length ? setPicking(true) : toast("Add a singer first", "warn"))}
+              onClick={() => (players.length ? setPicking(true) : toast(t("lobby.addSingerFirst"), "warn"))}
             >
-              <IconPlus /> Add songs
+              <IconPlus /> {t("nav.import")}
             </button>
           </div>
         </Card>
@@ -149,17 +151,17 @@ export function PartyLobby() {
         <Card className="party__panel party__panel--board">
           <div className="party__panelhead">
             <h2 className="section-title">
-              <IconTrophy /> Night leaderboard
+              <IconTrophy /> {t("lobby.nightBoard")}
             </h2>
           </div>
           {teamNight.rounds > 0 && (
-            <div className="teamtally" aria-label="Team totals">
+            <div className="teamtally" aria-label={t("lobby.teamTotals")}>
               {TEAM_IDS.map((id) => (
                 <div key={id} className="teamtally__team" style={{ ["--tc" as string]: TEAMS[id].color }}>
                   <span className="teamtally__name">{TEAMS[id].name}</span>
-                  <span className="teamtally__pts">{teamNight.total[id].toLocaleString("en-US")}</span>
+                  <span className="teamtally__pts">{fmtNumber(teamNight.total[id])}</span>
                   <span className="muted">
-                    {teamNight.wins[id]} {teamNight.wins[id] === 1 ? "round" : "rounds"}
+                    {t("lobby.rounds", { count: teamNight.wins[id] })}
                   </span>
                 </div>
               ))}
@@ -170,7 +172,7 @@ export function PartyLobby() {
               <div className="party__trophy">
                 <IconTrophy size="3.4rem" />
               </div>
-              <p className="muted">Scores add up across the night. The MVP gets the crown.</p>
+              <p className="muted">{t("lobby.boardEmpty")}</p>
             </div>
           ) : (
             <ol className="miniboard">
@@ -179,14 +181,14 @@ export function PartyLobby() {
                   <span className="miniboard__rank">{i + 1}</span>
                   <Avatar name={r.name} color={r.color} size="sm" />
                   <span className="miniboard__name">{r.name}</span>
-                  <span className="miniboard__pts">{r.total.toLocaleString()}</span>
+                  <span className="miniboard__pts">{fmtNumber(r.total)}</span>
                 </li>
               ))}
             </ol>
           )}
           {board.length > 0 && (
             <Button variant="ghost" size="sm" onClick={() => go({ name: "leaderboard" })}>
-              Full leaderboard
+              {t("lobby.fullBoard")}
             </Button>
           )}
         </Card>
@@ -196,21 +198,21 @@ export function PartyLobby() {
       <QueueItemEditor id={editItem} onClose={() => setEditItem(null)} />
       <SongPicker open={picking} onClose={() => setPicking(false)} />
       <SongWheel open={wheel} onClose={() => setWheel(false)} onPicked={() => go({ name: "nextUp" })} />
-      <Modal open={confirmReset} onClose={() => setConfirmReset(false)} title="Start a new night?">
-        <p className="muted">This clears the queue and the leaderboard. Singers stay.</p>
+      <Modal open={confirmReset} onClose={() => setConfirmReset(false)} title={t("lobby.resetTitle")}>
+        <p className="muted">{t("lobby.resetBody")}</p>
         <div className="row" style={{ marginTop: "1.4rem" }}>
           <Button
             variant="danger"
             onClick={() => {
               newNight();
               setConfirmReset(false);
-              toast("Fresh night, fresh scores", "ok");
+              toast(t("lobby.resetToast"), "ok");
             }}
           >
-            Clear scores and queue
+            {t("lobby.resetConfirm")}
           </Button>
           <Button variant="ghost" autoFocusNav onClick={() => setConfirmReset(false)}>
-            Keep going
+            {t("lobby.keepGoing")}
           </Button>
         </div>
       </Modal>
@@ -218,14 +220,13 @@ export function PartyLobby() {
   );
 }
 
-function cap(s: string) {
-  return s[0].toUpperCase() + s.slice(1);
-}
+const DIFF_KEY: Record<string, MsgKey> = { easy: "diff.easy", normal: "diff.normal", hard: "diff.hard" };
 
 function TeamLists({ onEdit }: { onEdit: (id: string) => void }) {
   const players = useParty((s) => s.players);
   const teamOf = useParty((s) => s.teamOf);
   const setTeam = useParty((s) => s.setTeam);
+  const tr = useT();
   const lineup = splitTeams(
     players.map((p) => p.id),
     teamOf,
@@ -241,19 +242,19 @@ function TeamLists({ onEdit }: { onEdit: (id: string) => void }) {
               {TEAMS[t].name}
               <span className="muted">{lineup[t].length}</span>
             </div>
-            {lineup[t].length === 0 && <p className="muted teamlist__empty">Nobody yet</p>}
+            {lineup[t].length === 0 && <p className="muted teamlist__empty">{tr("lobby.nobodyYet")}</p>}
             {lineup[t].map((id) => {
               const p = players.find((x) => x.id === id)!;
               return (
                 <div key={id} className="teamlist__row">
-                  <button type="button" className="singer" style={{ ["--c" as string]: p.color }} onClick={() => onEdit(p.id)} aria-label={`${p.name}, ${p.difficulty}. Edit`}>
+                  <button type="button" className="singer" style={{ ["--c" as string]: p.color }} onClick={() => onEdit(p.id)} aria-label={tr("lobby.singerAria", { name: p.name, difficulty: tr(DIFF_KEY[p.difficulty]) })}>
                     <Avatar name={p.name} color={p.color} />
                     <span className="singer__main">
                       <span className="singer__name">{p.name}</span>
-                      <span className="singer__sub">{cap(p.difficulty)}</span>
+                      <span className="singer__sub">{tr(DIFF_KEY[p.difficulty])}</span>
                     </span>
                   </button>
-                  <Button size="sm" variant="ghost" aria-label={`Move ${p.name} to ${TEAMS[other].name}`} onClick={() => setTeam(id, other)}>
+                  <Button size="sm" variant="ghost" aria-label={tr("lobby.moveTo", { name: p.name, team: TEAMS[other].name })} onClick={() => setTeam(id, other)}>
                     {t === "A" ? "→" : "←"}
                   </Button>
                 </div>
@@ -269,36 +270,37 @@ function TeamLists({ onEdit }: { onEdit: (id: string) => void }) {
 function QueueRow({ item, index, last, players, onEdit, teams }: { item: QueueItem; index: number; last: boolean; players: PartyPlayer[]; onEdit: () => void; teams?: boolean }) {
   const entry = useLibraryStore((s) => s.songs.find((x) => x.id === item.songId));
   const { move, dequeue } = useParty();
+  const t = useT();
   const singers = item.playerIds.map((id) => players.find((p) => p.id === id)).filter(Boolean) as PartyPlayer[];
   if (!entry) return null;
   return (
     <div className={cx("qrow", index === 0 && "is-next")}>
-      <button type="button" className="qrow__main" onClick={onEdit} aria-label={`${entry.song.header.title}, ${singers.map((s) => s.name).join(" and ")}. Edit singers`}>
+      <button type="button" className="qrow__main" onClick={onEdit} aria-label={t("lobby.queueAria", { title: entry.song.header.title, singers: fmtList(singers.map((s) => s.name)) })}>
         <span className="qrow__art">
           <Cover entry={entry} />
         </span>
         <span className="qrow__info">
           <span className="qrow__title">{entry.song.header.title}</span>
           <span className="qrow__singers">
-            {teams && <span className="muted">Teams take turns</span>}
-            {!teams && singers.length === 0 && <span className="warn-text">Pick singers</span>}
+            {teams && <span className="muted">{t("lobby.teamsTurns")}</span>}
+            {!teams && singers.length === 0 && <span className="warn-text">{t("lobby.pickSingers")}</span>}
             {!teams && singers.map((s, i) => (
               <span key={s.id} className="qrow__singer" style={{ color: s.color }}>
-                {i > 0 && <span className="muted">{item.mode === "duel" ? " vs " : " & "}</span>}
+                {i > 0 && <span className="muted">{item.mode === "duel" ? ` ${t("common.vs")} ` : " & "}</span>}
                 {s.name}
               </span>
             ))}
-            {!teams && <span className="muted"> · {MODE_LABEL[item.mode]}</span>}
-            {item.requestedBy && <span className="qrow__req"> · requested by {item.requestedBy}</span>}
+            {!teams && <span className="muted"> · {t(MODE_LABEL[item.mode])}</span>}
+            {item.requestedBy && <span className="qrow__req"> · {t("lobby.requestedBy", { name: item.requestedBy })}</span>}
           </span>
         </span>
-        {index === 0 && <span className="qrow__next">NEXT</span>}
-        {entry.status === "needs-review" && index !== 0 && <Badge tone="amber">Review</Badge>}
+        {index === 0 && <span className="qrow__next">{t("lobby.next")}</span>}
+        {entry.status === "needs-review" && index !== 0 && <Badge tone="amber">{t("lobby.review")}</Badge>}
       </button>
       <div className="qrow__tools">
-        <Button size="sm" variant="ghost" aria-label="Move up" icon={<IconUp />} disabled={index === 0} onClick={() => move(item.id, -1)} />
-        <Button size="sm" variant="ghost" aria-label="Move down" icon={<IconDown />} disabled={last} onClick={() => move(item.id, 1)} />
-        <Button size="sm" variant="ghost" aria-label="Remove from queue" icon={<IconTrash />} onClick={() => dequeue(item.id)} />
+        <Button size="sm" variant="ghost" aria-label={t("lobby.moveUp")} icon={<IconUp />} disabled={index === 0} onClick={() => move(item.id, -1)} />
+        <Button size="sm" variant="ghost" aria-label={t("lobby.moveDown")} icon={<IconDown />} disabled={last} onClick={() => move(item.id, 1)} />
+        <Button size="sm" variant="ghost" aria-label={t("lobby.removeFromQueue")} icon={<IconTrash />} onClick={() => dequeue(item.id)} />
       </div>
     </div>
   );
@@ -308,14 +310,15 @@ function PlayerEditor({ id, onClose }: { id: string | null; onClose: () => void 
   const player = useParty((s) => s.players.find((p) => p.id === id));
   const { updatePlayer, removePlayer } = useParty();
   const { mics } = useMics();
+  const t = useT();
   return (
-    <Modal open={!!player} onClose={onClose} title={player ? `Singer: ${player.name || "..."}` : ""}>
+    <Modal open={!!player} onClose={onClose} title={player ? t("lobby.singerTitle", { name: player.name || "..." }) : ""}>
       {player && (
         <div className="editor-form">
-          <Field label="Name" value={player.name} maxLength={20} onChange={(e) => updatePlayer(player.id, { name: e.target.value })} data-autofocus="" />
+          <Field label={t("lobby.name")} value={player.name} maxLength={20} onChange={(e) => updatePlayer(player.id, { name: e.target.value })} data-autofocus="" />
           <div className="k-field">
-            <span className="k-field__label">Color</span>
-            <div className="swatches" role="radiogroup" aria-label="Color">
+            <span className="k-field__label">{t("lobby.color")}</span>
+            <div className="swatches" role="radiogroup" aria-label={t("lobby.color")}>
               {PLAYER_COLORS.map((c) => (
                 <button
                   key={c}
@@ -331,22 +334,22 @@ function PlayerEditor({ id, onClose }: { id: string | null; onClose: () => void 
             </div>
           </div>
           <div className="k-field">
-            <span className="k-field__label">Difficulty</span>
-            <Tabs label="Difficulty" value={player.difficulty} onChange={(v) => updatePlayer(player.id, { difficulty: v })} options={DIFFICULTY_OPTIONS} color={player.color} />
+            <span className="k-field__label">{t("lobby.difficulty")}</span>
+            <Tabs label={t("lobby.difficulty")} value={player.difficulty} onChange={(v) => updatePlayer(player.id, { difficulty: v })} options={DIFFICULTY_OPTIONS} color={player.color} />
           </div>
           <Select
-            label="Microphone"
+            label={t("mic.microphone")}
             value={player.micDeviceId ?? "default"}
             options={micOptions(mics)}
             onChange={(v) => updatePlayer(player.id, { micDeviceId: v === "default" ? undefined : v })}
           />
           <div className="k-field">
-            <span className="k-field__label">Mic channel</span>
-            <Tabs label="Mic channel" value={String(player.channel)} onChange={(v) => updatePlayer(player.id, { channel: Number(v) })} options={CHANNEL_OPTIONS} size="sm" color={player.color} />
+            <span className="k-field__label">{t("lobby.micChannel")}</span>
+            <Tabs label={t("lobby.micChannel")} value={String(player.channel)} onChange={(v) => updatePlayer(player.id, { channel: Number(v) })} options={CHANNEL_OPTIONS} size="sm" color={player.color} />
           </div>
           <div className="row" style={{ marginTop: "0.6rem" }}>
             <Button variant="primary" onClick={onClose}>
-              Done
+              {t("common.done")}
             </Button>
             <div className="grow" />
             <Button
@@ -357,7 +360,7 @@ function PlayerEditor({ id, onClose }: { id: string | null; onClose: () => void 
                 onClose();
               }}
             >
-              Remove singer
+              {t("lobby.removeSinger")}
             </Button>
           </div>
         </div>
@@ -370,6 +373,7 @@ function QueueItemEditor({ id, onClose }: { id: string | null; onClose: () => vo
   const item = useParty((s) => s.queue.find((q) => q.id === id));
   const players = useParty((s) => s.players);
   const updateItem = useParty((s) => s.updateItem);
+  const t = useT();
   const entry = useLibraryStore((s) => (item ? s.songs.find((x) => x.id === item.songId) : undefined));
   if (!item || !entry) return <Modal open={false} onClose={onClose}>{null}</Modal>;
   const slots = item.mode === "solo" ? 1 : 2;
@@ -385,18 +389,18 @@ function QueueItemEditor({ id, onClose }: { id: string | null; onClose: () => vo
     <Modal open onClose={onClose} title={entry.song.header.title}>
       <div className="editor-form">
         <Tabs
-          label="Mode"
+          label={t("sheet.mode")}
           value={item.mode}
           onChange={(m) => updateItem(item.id, { mode: m })}
           options={[
-            { value: "solo", label: "Solo", icon: <IconMic /> },
-            { value: "duel", label: "Duel", icon: <IconSwords /> },
-            { value: "duet", label: "Duet", icon: <IconDuet />, disabled: !isDuet(entry) },
+            { value: "solo", label: t("sing.solo"), icon: <IconMic /> },
+            { value: "duel", label: t("sheet.modeDuel"), icon: <IconSwords /> },
+            { value: "duet", label: t("common.duet"), icon: <IconDuet />, disabled: !isDuet(entry) },
           ]}
         />
         {Array.from({ length: slots }, (_, slot) => (
           <div className="k-field" key={slot}>
-            <span className="k-field__label">{slots === 1 ? "Singer" : item.mode === "duet" ? `Part ${slot + 1} (${entry.song.tracks[slot]?.name ?? "P" + (slot + 1)})` : `Singer ${slot + 1}`}</span>
+            <span className="k-field__label">{slots === 1 ? t("wiz.sumSinger") : item.mode === "duet" ? t("lobby.part", { n: slot + 1, name: entry.song.tracks[slot]?.name ?? "P" + (slot + 1) }) : t("player.default", { n: slot + 1 })}</span>
             <div className="row">
               {players.map((p) => (
                 <button
@@ -416,7 +420,7 @@ function QueueItemEditor({ id, onClose }: { id: string | null; onClose: () => vo
         ))}
         <div className="row">
           <Button variant="primary" onClick={onClose}>
-            Done
+            {t("common.done")}
           </Button>
         </div>
       </div>
@@ -428,6 +432,7 @@ function SongPicker({ open, onClose }: { open: boolean; onClose: () => void }) {
   const songs = useLibraryStore((s) => s.songs);
   const enqueue = useParty((s) => s.enqueue);
   const [q, setQ] = useState("");
+  const t = useT();
   const [mode, setMode] = useState<SingMode>("solo");
   const shown = useMemo(() => {
     const n = q.trim().toLocaleLowerCase();
@@ -437,22 +442,22 @@ function SongPicker({ open, onClose }: { open: boolean; onClose: () => void }) {
       .sort((a, b) => a.song.header.title.localeCompare(b.song.header.title));
   }, [songs, q]);
   return (
-    <Modal open={open} onClose={onClose} title="Add songs to the queue" wide>
+    <Modal open={open} onClose={onClose} title={t("lobby.pickerTitle")} wide>
       <div className="picker">
         <div className="row">
           <div className="search grow">
             <IconSearch className="search__icon" />
-            <input className="k-input search__input" type="search" placeholder="Search" aria-label="Search songs" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input className="k-input search__input" type="search" placeholder={t("lobby.search")} aria-label={t("lib.searchAria")} value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           <Tabs
-            label="Mode for added songs"
+            label={t("lobby.pickerMode")}
             value={mode}
             onChange={setMode}
             size="sm"
             options={[
-              { value: "solo", label: "Solo" },
-              { value: "duel", label: "Duel" },
-              { value: "duet", label: "Duet" },
+              { value: "solo", label: t("sing.solo") },
+              { value: "duel", label: t("sheet.modeDuel") },
+              { value: "duet", label: t("common.duet") },
             ]}
           />
         </div>
@@ -466,7 +471,7 @@ function SongPicker({ open, onClose }: { open: boolean; onClose: () => void }) {
               onClick={() => {
                 const m = mode === "duet" && !isDuet(e) ? "duel" : mode;
                 enqueue(e.id, m);
-                toast(`Queued "${e.song.header.title}"`, "ok", 1800);
+                toast(t("lobby.queuedToast", { title: e.song.header.title }), "ok", 1800);
               }}
             >
               <span className="picker__art">
@@ -479,7 +484,7 @@ function SongPicker({ open, onClose }: { open: boolean; onClose: () => void }) {
                 </span>
                 <span className="row">
                   <StatusBadge entry={e} />
-                  {isDuet(e) && <Badge tone="p2">Duet</Badge>}
+                  {isDuet(e) && <Badge tone="p2">{t("common.duet")}</Badge>}
                 </span>
               </span>
               <IconPlus className="picker__plus" />
@@ -487,9 +492,9 @@ function SongPicker({ open, onClose }: { open: boolean; onClose: () => void }) {
           ))}
         </div>
         <div className="row">
-          <span className="muted grow">Enter adds the focused song. Add as many as you like.</span>
+          <span className="muted grow">{t("lobby.pickerHint")}</span>
           <Button variant="primary" onClick={onClose}>
-            Done
+            {t("common.done")}
           </Button>
         </div>
       </div>

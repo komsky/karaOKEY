@@ -25,6 +25,7 @@ import {
   type Turn,
 } from "./logic";
 import "./modes.css";
+import { useT, fmtNumber } from "../i18n";
 
 interface Props {
   entry: SongEntry;
@@ -91,8 +92,9 @@ export function PartySingScreen({ entry, players, onFinish, onQuit, practice }: 
 }
 
 function ModeChip({ rules }: { rules: RoundRules }) {
+  const t = useT();
   const m = modeInfo(rules.mode);
-  const label = rules.mode === "race" ? raceName(rules.target ?? 5000) : rules.mode === "blind" ? `Blind round ×${rules.blind?.bonus ?? 1.5}` : m.name;
+  const label = rules.mode === "race" ? raceName(rules.target ?? 5000) : rules.mode === "blind" ? t("psing.blindRound", { bonus: rules.blind?.bonus ?? 1.5 }) : m.name;
   return (
     <div className="pl-chip" style={{ ["--mc" as string]: m.color }}>
       {label}
@@ -120,21 +122,22 @@ function micsNow(turns: Turn[], mics: number, t: number, roster: PartyPlayer[]):
 }
 
 function TeamBar({ team, lineup, now, race }: { team: Record<TeamId, number>; lineup: TeamLineup; now: MicNow[]; race?: number }) {
+  const t = useT();
   return (
-    <div className="pl-teams" role="group" aria-label="Team scores">
+    <div className="pl-teams" role="group" aria-label={t("psing.teamScores")}>
       {TEAM_IDS.map((id) => {
         if (!lineup[id].length) return null;
         const m = now.find((x) => x.team === id);
         return (
           <div key={id} className={"pl-team" + (m ? " is-singing" : "")} style={{ ["--tc" as string]: TEAMS[id].color }} data-team={id}>
             <span className="pl-team__name">{TEAMS[id].name}</span>
-            <span className="pl-team__pts">{team[id].toLocaleString("en-US")}</span>
+            <span className="pl-team__pts">{fmtNumber(team[id])}</span>
             {race ? (
               <span className="pl-team__race" aria-hidden="true">
                 <span style={{ transform: `scaleX(${Math.min(1, team[id] / race)})` }} />
               </span>
             ) : null}
-            <span className="pl-team__who">{m?.player ? <>On the mic: <b>{m.player.name}</b></> : "Waiting for the mic"}</span>
+            <span className="pl-team__who">{m?.player ? <>{t("psing.onMic")} <b>{m.player.name}</b></> : t("psing.waiting")}</span>
           </div>
         );
       })}
@@ -144,6 +147,7 @@ function TeamBar({ team, lineup, now, race }: { team: Record<TeamId, number>; li
 
 function PassBanner({ now }: { now: MicNow[] }) {
   const passes = now.filter((m) => m.next);
+  const t = useT();
   if (!passes.length) return null;
   const inSec = Math.min(...passes.map((p) => p.inSec ?? 0));
   const key = passes.map((p) => p.next!.id).join();
@@ -153,7 +157,7 @@ function PassBanner({ now }: { now: MicNow[] }) {
         {Math.max(1, Math.ceil(inSec))}
       </span>
       <span className="pl-pass__text">
-        <span className="pl-pass__kicker">{passes.length > 1 ? "Pass the mics to" : "Pass the mic to"}</span>
+        <span className="pl-pass__kicker">{passes.length > 1 ? t("psing.passMics") : t("psing.passMic")}</span>
         <span className="pl-pass__names">
           {passes.map((p, i) => (
             <span key={p.next!.id} style={{ color: TEAMS[p.nextTeam!].color }}>
@@ -170,11 +174,12 @@ function PassBanner({ now }: { now: MicNow[] }) {
 
 function FirstUp({ now }: { now: MicNow[] }) {
   const p = now.filter((m) => m.player);
+  const t = useT();
   if (!p.length) return null;
   return (
     <div className="pl-pass pl-pass--first" role="status" style={{ ["--tc" as string]: TEAMS[p[0].team].color }}>
       <span className="pl-pass__text">
-        <span className="pl-pass__kicker">First on the mic</span>
+        <span className="pl-pass__kicker">{t("psing.firstOnMic")}</span>
         <span className="pl-pass__names">
           {p.map((m, i) => (
             <span key={m.player!.id} style={{ color: TEAMS[m.team].color }}>
@@ -191,43 +196,46 @@ function FirstUp({ now }: { now: MicNow[] }) {
 function BlindCue({ windows, whole, t }: { windows?: { start: number; end: number }[]; whole: boolean; t: number }) {
   const inside = whole || windows?.find((w) => t >= w.start && t < w.end);
   const soon = !inside && windows?.find((w) => t >= w.start - 2.5 && t < w.start);
+  const tr = useT();
   if (inside)
     return (
       <div className="pl-blind is-on" role="status">
-        <span className="pl-blind__big">Blind</span>
-        <span className="pl-blind__small">Notes hidden · sing from memory</span>
+        <span className="pl-blind__big">{tr("psing.blind")}</span>
+        <span className="pl-blind__small">{tr("psing.notesHidden")}</span>
       </div>
     );
   if (soon)
     return (
       <div className="pl-blind is-soon" role="status">
         <span className="pl-blind__big">{Math.max(1, Math.ceil(soon.start - t))}</span>
-        <span className="pl-blind__small">Lights out…</span>
+        <span className="pl-blind__small">{tr("psing.lightsOut")}</span>
       </div>
     );
   return null;
 }
 
 function RaceBars({ contenders, target }: { contenders: Contender[]; target: number }) {
+  const t = useT();
   return (
-    <div className="pl-race" role="group" aria-label={`Race to ${target}`}>
+    <div className="pl-race" role="group" aria-label={t("psing.raceTo", { n: fmtNumber(target) })}>
       {contenders.map((c) => (
         <div key={c.id} className="pl-race__row" style={{ ["--tc" as string]: c.color }}>
           <span className="pl-race__name">{c.name}</span>
           <span className="pl-race__bar">
             <span style={{ transform: `scaleX(${Math.min(1, c.score / target)})` }} />
           </span>
-          <span className="pl-race__pts">{c.score.toLocaleString("en-US")}</span>
+          <span className="pl-race__pts">{fmtNumber(c.score)}</span>
         </div>
       ))}
       <span className="pl-race__flag">
-        <IconTrophy /> {target.toLocaleString("en-US")}
+        <IconTrophy /> {fmtNumber(target)}
       </span>
     </div>
   );
 }
 
 function Victory({ winner, target }: { winner: Contender; target: number }) {
+  const t = useT();
   return (
     <div className="pl-win" role="alert" style={{ ["--tc" as string]: winner.color }}>
       <div className="pl-win__rays" aria-hidden="true" />
@@ -235,7 +243,7 @@ function Victory({ winner, target }: { winner: Contender; target: number }) {
         <IconTrophy size="7vmin" />
         <span className="pl-win__kicker">{raceName(target)}</span>
         <span className="pl-win__name">{winner.name}</span>
-        <span className="pl-win__pts">{winner.score.toLocaleString("en-US")} points · wins the race!</span>
+        <span className="pl-win__pts">{t("psing.winsRace", { n: fmtNumber(winner.score) })}</span>
       </div>
       <div className="pl-win__confetti" aria-hidden="true">
         {Array.from({ length: 28 }, (_, i) => (

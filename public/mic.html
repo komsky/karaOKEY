@@ -40,6 +40,7 @@
   .logo b { color: var(--p1); }
   .pill { margin-left: auto; font-size: 0.75rem; font-weight: 700; padding: 0.2rem 0.6rem; border-radius: 99rem; background: var(--card); color: var(--mute); white-space: nowrap; }
   .pill.ok { color: var(--ok); } .pill.bad { color: var(--gold); }
+  .langbtn { border: 1px solid rgba(255, 255, 255, 0.14); background: transparent; color: inherit; font: inherit; font-size: 0.75rem; font-weight: 700; padding: 0.2rem 0.55rem; border-radius: 99rem; cursor: pointer; }
   section { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 1rem; }
   h1 { font: 700 2.3rem/1.05 var(--display); margin: 0; letter-spacing: -0.03em; }
   h1 span { background: linear-gradient(90deg, var(--p1), var(--gold)); -webkit-background-clip: text; background-clip: text; color: transparent; }
@@ -78,34 +79,35 @@
   <header>
     <div class="logo">Kara<b>OK</b>EY</div>
     <span id="status" class="pill" role="status" aria-live="polite">Connecting</span>
+    <button id="lang" class="langbtn" type="button" aria-label="Language">PL</button>
   </header>
 
-  <section id="join" aria-label="Join as a singer">
-    <h1>Your phone is <span>the mic</span></h1>
-    <p>Sing into your phone; the TV scores you. Keep this page open while you sing.</p>
-    <label class="lbl" for="name">Your name</label>
-    <input id="name" class="input" maxlength="20" autocomplete="nickname" placeholder="e.g. Anna" />
+  <section id="join" aria-label="Join as a singer" data-i18n-attr="aria-label:joinAria">
+    <h1 data-i18n-html="joinTitle">Your phone is <span>the mic</span></h1>
+    <p data-i18n="joinLede">Sing into your phone; the TV scores you. Keep this page open while you sing.</p>
+    <label class="lbl" for="name" data-i18n="yourName">Your name</label>
+    <input id="name" class="input" maxlength="20" autocomplete="nickname" placeholder="e.g. Anna" data-i18n-attr="placeholder:namePh" />
     <button id="joinBtn" class="btn big" disabled>Join as singer</button>
     <p id="joinErr" class="err hidden" role="alert"></p>
   </section>
 
-  <section id="pick" class="hidden" aria-label="Pick your player">
-    <h2>Which singer are you?</h2>
-    <p>Pick your spot on the TV, or join as a new singer.</p>
-    <ul id="slots" class="slots" aria-label="Player slots"></ul>
+  <section id="pick" class="hidden" aria-label="Pick your player" data-i18n-attr="aria-label:pickAria">
+    <h2 data-i18n="pickTitle">Which singer are you?</h2>
+    <p data-i18n="pickLede">Pick your spot on the TV, or join as a new singer.</p>
+    <ul id="slots" class="slots" aria-label="Player slots" data-i18n-attr="aria-label:slots"></ul>
   </section>
 
-  <section id="live" class="hidden" aria-label="Singing">
+  <section id="live" class="hidden" aria-label="Singing" data-i18n-attr="aria-label:singing">
     <p class="who" id="who"></p>
-    <div id="note" class="note off" aria-label="Current note">–</div>
+    <div id="note" class="note off" aria-label="Current note" data-i18n-attr="aria-label:curNote">–</div>
     <div id="hz" class="hz"></div>
-    <div class="meter" role="meter" aria-label="Mic level" aria-valuemin="-60" aria-valuemax="0" id="meterWrap"><i id="meter"></i></div>
+    <div class="meter" role="meter" aria-label="Mic level" data-i18n-attr="aria-label:micLevel" aria-valuemin="-60" aria-valuemax="0" id="meterWrap"><i id="meter"></i></div>
     <div class="stats">
-      <div class="stat"><span>Wi-Fi delay</span><b id="rtt">–</b></div>
-      <div class="stat"><span>Sent</span><b id="sent">0</b></div>
+      <div class="stat"><span data-i18n="wifiDelay">Wi-Fi delay</span><b id="rtt">–</b></div>
+      <div class="stat"><span data-i18n="sent">Sent</span><b id="sent">0</b></div>
     </div>
-    <p class="tip">Hold the phone like a mic, about a hand away from your mouth. The screen stays on while this page is open.</p>
-    <button id="leaveBtn" class="btn">Stop singing</button>
+    <p class="tip" data-i18n="tip">Hold the phone like a mic, about a hand away from your mouth. The screen stays on while this page is open.</p>
+    <button id="leaveBtn" class="btn" data-i18n="stop">Stop singing</button>
   </section>
 </div>
 
@@ -811,6 +813,63 @@ window.Pitchy = { PitchDetector: PitchDetector };
   const SERVER = !!window.KARAOKEY_SERVER;
   const store = SERVER ? localStorage : sessionStorage;
   const $ = (id) => document.getElementById(id);
+  /* ---------------- i18n (phone's own language, EN/PL toggle; kept in sync with src/i18n) */
+  const I18N = {
+    en: {
+      title: "KaraOKEY · Sing with your phone", langAria: "Language", connecting: "Connecting", connected: "Connected", rejected: "Rejected",
+      tvClosed: "TV closed guest access", reconnecting: "Reconnecting", unsupported: "Unsupported browser", micStopped: "Mic stopped", stopped: "Stopped",
+      joinAria: "Join as a singer", joinTitle: "Your phone is <span>the mic</span>", joinLede: "Sing into your phone; the TV scores you. Keep this page open while you sing.",
+      yourName: "Your name", namePh: "e.g. Anna", joinAs: "Join as singer", joinAsN: "Join as singer {name}", pickAria: "Pick your player",
+      pickTitle: "Which singer are you?", pickLede: "Pick your spot on the TV, or join as a new singer.", slots: "Player slots", singing: "Singing",
+      curNote: "Current note", micLevel: "Mic level", wifiDelay: "Wi-Fi delay", sent: "Sent",
+      tip: "Hold the phone like a mic, about a hand away from your mouth. The screen stays on while this page is open.", stop: "Stop singing",
+      singingAs: "Singing as ", player: "Player {n}", hasPhone: "has a phone mic", newSinger: "+ New singer: {name}", newSingerAria: "New singer {name}",
+      blocked: "Mic access was blocked. Allow the microphone for this page in your browser settings, then try again.",
+      needHttps: "Open the secure link (https://...) shown on the TV: phones only share the mic with secure pages.",
+      needSecure: "This page needs the secure link (https://...) shown on the TV.",
+    },
+    pl: {
+      title: "KaraOKEY · Śpiewaj przez telefon", langAria: "Język", connecting: "Łączę", connected: "Połączono", rejected: "Odrzucono",
+      tvClosed: "Telewizor zamknął dostęp dla gości", reconnecting: "Łączę ponownie", unsupported: "Nieobsługiwana przeglądarka", micStopped: "Mikrofon zatrzymany", stopped: "Zatrzymano",
+      joinAria: "Dołącz jako śpiewak", joinTitle: "Twój telefon to <span>mikrofon</span>", joinLede: "Śpiewaj do telefonu, a telewizor przyzna punkty. Nie zamykaj tej strony podczas śpiewania.",
+      yourName: "Twoje imię", namePh: "np. Anna", joinAs: "Dołącz jako śpiewak", joinAsN: "Dołącz jako {name}", pickAria: "Wybierz gracza",
+      pickTitle: "Którym śpiewakiem jesteś?", pickLede: "Wybierz swoje miejsce na telewizorze albo dołącz jako nowy śpiewak.", slots: "Miejsca graczy", singing: "Śpiewanie",
+      curNote: "Bieżąca nuta", micLevel: "Poziom mikrofonu", wifiDelay: "Opóźnienie Wi-Fi", sent: "Wysłano",
+      tip: "Trzymaj telefon jak mikrofon, mniej więcej dłoń od ust. Ekran nie zgaśnie, dopóki ta strona jest otwarta.", stop: "Przestań śpiewać",
+      singingAs: "Śpiewasz jako ", player: "Gracz {n}", hasPhone: "ma mikrofon w telefonie", newSinger: "+ Nowy śpiewak: {name}", newSingerAria: "Nowy śpiewak {name}",
+      blocked: "Dostęp do mikrofonu został zablokowany. Zezwól tej stronie na mikrofon w ustawieniach przeglądarki i spróbuj ponownie.",
+      needHttps: "Otwórz bezpieczny link (https://...) pokazany na telewizorze: telefony udostępniają mikrofon tylko bezpiecznym stronom.",
+      needSecure: "Ta strona wymaga bezpiecznego linku (https://...) pokazanego na telewizorze.",
+    },
+  };
+  let LANG = (() => {
+    try {
+      const v = localStorage.getItem("karaokey.phoneLang");
+      if (v === "en" || v === "pl") return v;
+    } catch (e) {}
+    return /^pl\b/i.test(navigator.language || "") ? "pl" : "en";
+  })();
+  /** translate a key; unknown keys (e.g. a server error message) pass through */
+  function T(k, vars) {
+    const s = (I18N[LANG] && I18N[LANG][k]) || I18N.en[k] || k;
+    return vars ? s.replace(/\{(\w+)\}/g, (m, n) => (vars[n] === undefined ? m : String(vars[n]))) : s;
+  }
+  let statusKey = "connecting";
+  function applyStatic() {
+    document.documentElement.lang = LANG;
+    document.title = T("title");
+    for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = T(el.dataset.i18n);
+    for (const el of document.querySelectorAll("[data-i18n-html]")) el.innerHTML = T(el.dataset.i18nHtml);
+    for (const el of document.querySelectorAll("[data-i18n-attr]"))
+      for (const pair of el.dataset.i18nAttr.split(",")) {
+        const [a, k] = pair.split(":");
+        el.setAttribute(a, T(k));
+      }
+    const lb = $("lang");
+    lb.textContent = LANG === "pl" ? "EN" : "PL";
+    lb.setAttribute("aria-label", T("langAria") + ": " + (LANG === "pl" ? "English" : "Polski"));
+    $("status").textContent = T(statusKey);
+  }
   const NAMES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
   const BATCH_MS = 66; // ~15 batches/s
   const WINDOW = 2048;
@@ -829,9 +888,10 @@ window.Pitchy = { PitchDetector: PitchDetector };
   let sent = 0;
   let pending = [];
 
-  function setStatus(text, cls) {
+  function setStatus(key, cls) {
     const s = $("status");
-    s.textContent = text;
+    statusKey = key;
+    s.textContent = T(key);
     s.className = "pill " + (cls || "");
   }
   function show(id) {
@@ -871,11 +931,11 @@ window.Pitchy = { PitchDetector: PitchDetector };
     } else if (m.type === "mic-status") {
       if (typeof m.rttMs === "number") $("rtt").textContent = Math.round(m.rttMs) + " ms";
       if (m.player) $("who").innerHTML = "";
-      if (m.player) $("who").append("Singing as ", Object.assign(document.createElement("b"), { textContent: m.player }), m.slotLabel ? " · " + m.slotLabel : "");
+      if (m.player) $("who").append(T("singingAs"), Object.assign(document.createElement("b"), { textContent: m.player }), m.slotLabel ? " · " + m.slotLabel : "");
     } else if (m.type === "ack" && m.for === "mic-hello") {
-      if (m.ok === false) setStatus(m.error || "Rejected", "bad");
-      else setStatus("Connected", "ok");
-    } else if (m.type === "closed") setStatus("TV closed guest access", "bad");
+      if (m.ok === false) setStatus(m.error || "rejected", "bad");
+      else setStatus("connected", "ok");
+    } else if (m.type === "closed") setStatus("tvClosed", "bad");
   }
 
   function connectWs() {
@@ -888,7 +948,7 @@ window.Pitchy = { PitchDetector: PitchDetector };
     ws.onopen = () => {
       wsOpen = true;
       backoff = 400;
-      setStatus("Connected", "ok");
+      setStatus("connected", "ok");
       if (joined) hello();
     };
     ws.onmessage = (e) => {
@@ -902,7 +962,7 @@ window.Pitchy = { PitchDetector: PitchDetector };
       const was = wsOpen;
       wsOpen = false;
       ws = null;
-      setStatus("Reconnecting", "bad");
+      setStatus("reconnecting", "bad");
       if (was) backoff = 400;
       retry();
     };
@@ -917,7 +977,7 @@ window.Pitchy = { PitchDetector: PitchDetector };
 
   function connect() {
     if (SERVER) return connectWs();
-    if (typeof BroadcastChannel === "undefined") return setStatus("Unsupported browser", "bad");
+    if (typeof BroadcastChannel === "undefined") return setStatus("unsupported", "bad");
     bc = new BroadcastChannel("karaokey-mics");
     bc.onmessage = (e) => {
       const m = e.data;
@@ -931,7 +991,7 @@ window.Pitchy = { PitchDetector: PitchDetector };
       if (m && m.dir === "h2g" && m.type === "state") onMessage(m);
     };
     guestBc.postMessage({ dir: "g2h", type: "hello", guestId: phoneId });
-    setStatus("Connected", "ok");
+    setStatus("connected", "ok");
     addEventListener("pagehide", () => bc.postMessage({ dir: "p2h", type: "mic-bye", phoneId }));
   }
 
@@ -992,7 +1052,7 @@ window.Pitchy = { PitchDetector: PitchDetector };
 
   async function startAudio() {
     if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
-      throw new Error("This page needs the secure link (https://...) shown on the TV.");
+      throw new Error(T("needSecure"));
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
     const AC = window.AudioContext || window.webkitAudioContext;
     ctx = new AC();
@@ -1027,7 +1087,7 @@ window.Pitchy = { PitchDetector: PitchDetector };
       pending.push({ tPhone: Math.round(tPhone * 10) / 10, hz: Math.round(r.hz * 100) / 100, clarity: Math.round(r.clarity * 1000) / 1000, db: Math.max(-120, Math.round(r.db * 10) / 10) });
       if (pending.length > 96) pending.splice(0, pending.length - 96);
     };
-    stream.getAudioTracks().forEach((t) => (t.onended = () => setStatus("Mic stopped", "bad")));
+    stream.getAudioTracks().forEach((t) => (t.onended = () => setStatus("micStopped", "bad")));
   }
 
   // heartbeat: a host that restarted (or missed the hello) learns about this phone again
@@ -1093,7 +1153,7 @@ window.Pitchy = { PitchDetector: PitchDetector };
   function updateJoin() {
     const n = $("name").value.trim();
     $("joinBtn").disabled = !n;
-    $("joinBtn").textContent = n ? "Join as singer " + n : "Join as singer";
+    $("joinBtn").textContent = n ? T("joinAsN", { name: n }) : T("joinAs");
   }
   $("name").value = name;
   $("name").addEventListener("input", updateJoin);
@@ -1116,7 +1176,7 @@ window.Pitchy = { PitchDetector: PitchDetector };
     } catch (e) {
       const n = e && e.name;
       $("joinErr").textContent =
-        n === "NotAllowedError" ? "Mic access was blocked. Allow the microphone for this page in your browser settings, then try again." : String((e && e.message) || e);
+        n === "NotAllowedError" ? T("blocked") : String((e && e.message) || e);
       $("joinErr").classList.remove("hidden");
       updateJoin();
     }
@@ -1132,10 +1192,10 @@ window.Pitchy = { PitchDetector: PitchDetector };
       dot.className = "dot";
       if (p.color) dot.style.background = p.color;
       const txt = document.createElement("span");
-      txt.append("Player " + (i + 1) + " · " + p.name);
-      if (p.phone) txt.append(Object.assign(document.createElement("small"), { textContent: "has a phone mic" }));
+      txt.append(T("player", { n: i + 1 }) + " · " + p.name);
+      if (p.phone) txt.append(Object.assign(document.createElement("small"), { textContent: T("hasPhone") }));
       b.append(dot, txt);
-      b.setAttribute("aria-label", "Player " + (i + 1) + ", " + p.name);
+      b.setAttribute("aria-label", T("player", { n: i + 1 }) + ", " + p.name);
       b.onclick = () => pick(i);
       const li = document.createElement("li");
       li.append(b);
@@ -1143,8 +1203,8 @@ window.Pitchy = { PitchDetector: PitchDetector };
     });
     const b = document.createElement("button");
     b.className = "slot new";
-    b.textContent = "+ New singer: " + name;
-    b.setAttribute("aria-label", "New singer " + name);
+    b.textContent = T("newSinger", { name });
+    b.setAttribute("aria-label", T("newSingerAria", { name }));
     b.onclick = () => pick(-1);
     const li = document.createElement("li");
     li.append(b);
@@ -1153,9 +1213,9 @@ window.Pitchy = { PitchDetector: PitchDetector };
 
   function pick(i) {
     slot = i;
-    const label = i >= 0 && players[i] ? "Player " + (i + 1) : "";
+    const label = i >= 0 && players[i] ? T("player", { n: i + 1 }) : "";
     $("who").textContent = "";
-    $("who").append("Singing as ", Object.assign(document.createElement("b"), { textContent: i >= 0 && players[i] ? players[i].name : name }), label ? " · " + label : "");
+    $("who").append(T("singingAs"), Object.assign(document.createElement("b"), { textContent: i >= 0 && players[i] ? players[i].name : name }), label ? " · " + label : "");
     hello();
     show("live");
     requestAnimationFrame(draw);
@@ -1170,15 +1230,28 @@ window.Pitchy = { PitchDetector: PitchDetector };
     ctx = null;
     stream = null;
     if (lock) lock.release().catch(() => {});
-    setStatus("Stopped", "bad");
+    setStatus("stopped", "bad");
     show("join");
     updateJoin();
   });
 
   if (!window.isSecureContext && SERVER) {
-    $("joinErr").textContent = "Open the secure link (https://...) shown on the TV: phones only share the mic with secure pages.";
+    $("joinErr").textContent = T("needHttps");
     $("joinErr").classList.remove("hidden");
   }
+  $("lang").addEventListener("click", () => {
+    LANG = LANG === "pl" ? "en" : "pl";
+    try {
+      localStorage.setItem("karaokey.phoneLang", LANG);
+    } catch (e) {}
+    applyStatic();
+    updateJoin();
+    if (!$("pick").classList.contains("hidden")) renderSlots();
+    const w = $("who").firstChild;
+    if (w && w.nodeType === 3 && w.data) w.data = T("singingAs");
+  });
+  applyStatic();
+  updateJoin();
   connect();
 })();
 </script>

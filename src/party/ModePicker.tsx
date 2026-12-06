@@ -3,6 +3,7 @@ import { useParty } from "../state/party";
 import { Button, Tabs, Toggle, cx } from "../ui/components";
 import { IconSparkle } from "../ui/Icons";
 import { MODES, modeInfo, raceName, type PartyMode } from "./logic";
+import { useT, fmtNumber } from "../i18n";
 
 /** Bold 64x64 line art per mode (no emoji), drawn in the mode's colour. */
 export function ModeArt({ mode, size = "4.2rem" }: { mode: PartyMode; size?: string }) {
@@ -68,9 +69,10 @@ export function ModePicker({ onSpin }: { onSpin: () => void }) {
   const mode = useParty((s) => s.mode);
   const opts = useParty((s) => s.opts);
   const setMode = useParty((s) => s.setMode);
+  const t = useT();
   return (
-    <section className="modes" aria-label="Game mode">
-      <div className="modes__cards" role="radiogroup" aria-label="Tonight's game">
+    <section className="modes" aria-label={t("mode.gameMode")}>
+      <div className="modes__cards" role="radiogroup" aria-label={t("mode.tonightsGame")}>
         {MODES.map((m) => {
           const on = m.id === mode;
           const name = m.id === "race" ? raceName(opts.target) : m.name;
@@ -93,7 +95,7 @@ export function ModePicker({ onSpin }: { onSpin: () => void }) {
               <span className="mode__tag">{m.tagline}</span>
               <span className="mode__foot">
                 <span className="mode__needs">{m.needs}</span>
-                {on && <span className="mode__on">Tonight</span>}
+                {on && <span className="mode__on">{t("mode.tonight")}</span>}
               </span>
             </button>
           );
@@ -110,42 +112,43 @@ function ModeOptions({ onSpin }: { onSpin: () => void }) {
   const setOpts = useParty((s) => s.setOpts);
   const shuffle = useParty((s) => s.shuffleTeams);
   const players = useParty((s) => s.players);
+  const t = useT();
   const c = modeInfo(mode).color;
   let body: ReactNode;
   switch (mode) {
     case "classic":
-      body = <p className="modes__hint">Singers rotate automatically: whoever sang least recently is up next. Queue a Duel for head-to-head.</p>;
+      body = <p className="modes__hint">{t("mode.classic.hint")}</p>;
       break;
     case "passmic":
       body = (
         <>
-          <Opt label="Pass every">
+          <Opt label={t("mode.passEvery")}>
             <Tabs
-              label="Pass every"
+              label={t("mode.passEvery")}
               color={c}
               value={String(opts.linesPerTurn)}
               onChange={(v) => setOpts({ linesPerTurn: Number(v) })}
               options={[
-                { value: "1", label: "Line" },
-                { value: "2", label: "2 lines" },
-                { value: "4", label: "4 lines" },
+                { value: "1", label: t("mode.line") },
+                { value: "2", label: t("common.lines", { count: 2 }) },
+                { value: "4", label: t("common.lines", { count: 4 }) },
               ]}
             />
           </Opt>
-          <Opt label="Mics">
+          <Opt label={t("mode.mics")}>
             <Tabs
-              label="Mics"
+              label={t("mode.mics")}
               color={c}
               value={String(opts.mics)}
               onChange={(v) => setOpts({ mics: v === "2" ? 2 : 1 })}
               options={[
-                { value: "1", label: "1 mic, teams alternate" },
-                { value: "2", label: "1 mic per team" },
+                { value: "1", label: t("mode.oneMic") },
+                { value: "2", label: t("mode.micPerTeam") },
               ]}
             />
           </Opt>
           <Button variant="ghost" icon={<IconSparkle />} onClick={shuffle} disabled={players.length < 2}>
-            Shuffle teams
+            {t("mode.shuffle")}
           </Button>
         </>
       );
@@ -153,21 +156,21 @@ function ModeOptions({ onSpin }: { onSpin: () => void }) {
     case "blind":
       body = (
         <>
-          <Opt label="Hide notes">
+          <Opt label={t("mode.hideNotes")}>
             <Tabs
-              label="Hide notes"
+              label={t("mode.hideNotes")}
               color={c}
               value={opts.blindScope}
               onChange={(v) => setOpts({ blindScope: v })}
               options={[
-                { value: "sections", label: "Random sections" },
-                { value: "song", label: "Whole song" },
+                { value: "sections", label: t("mode.randomSections") },
+                { value: "song", label: t("mode.wholeSong") },
               ]}
             />
           </Opt>
-          <Opt label="Bonus">
+          <Opt label={t("mode.bonus")}>
             <Tabs
-              label="Blind bonus"
+              label={t("mode.blindBonus")}
               color={c}
               value={String(opts.blindBonus)}
               onChange={(v) => setOpts({ blindBonus: Number(v) })}
@@ -177,35 +180,35 @@ function ModeOptions({ onSpin }: { onSpin: () => void }) {
               ]}
             />
           </Opt>
-          <p className="modes__hint">Lyrics and your pitch trail stay. Hit notes light up after you sing them.</p>
+          <p className="modes__hint">{t("mode.blind.hint")}</p>
         </>
       );
       break;
     case "race":
       body = (
         <>
-          <Opt label="Target">
+          <Opt label={t("mode.target")}>
             <Tabs
-              label="Target score"
+              label={t("mode.targetScore")}
               color={c}
               value={String(opts.target)}
               onChange={(v) => setOpts({ target: Number(v) })}
-              options={[2500, 5000, 7500].map((n) => ({ value: String(n), label: n.toLocaleString("en-US") }))}
+              options={[2500, 5000, 7500].map((n) => ({ value: String(n), label: fmtNumber(n) }))}
             />
           </Opt>
-          <Opt label="Play as">
+          <Opt label={t("mode.playAs")}>
             <Tabs
-              label="Play as"
+              label={t("mode.playAs")}
               color={c}
               value={opts.raceTeams ? "teams" : "singers"}
               onChange={(v) => setOpts({ raceTeams: v === "teams" })}
               options={[
-                { value: "singers", label: "Singers" },
-                { value: "teams", label: "Teams (pass the mic)" },
+                { value: "singers", label: t("sheet.singers") },
+                { value: "teams", label: t("mode.teamsPass") },
               ]}
             />
           </Opt>
-          <p className="modes__hint">{opts.raceTeams && opts.mics === 1 ? "Teams split one mic, so each sings half: 2,500 is a fair race." : "The song stops the moment someone hits the target."}</p>
+          <p className="modes__hint">{opts.raceTeams && opts.mics === 1 ? t("mode.race.teamsHint", { n: fmtNumber(2500) }) : t("mode.race.hint")}</p>
         </>
       );
       break;
@@ -213,11 +216,11 @@ function ModeOptions({ onSpin }: { onSpin: () => void }) {
       body = (
         <>
           <div className="modes__toggles">
-            <Toggle label="Only songs not sung tonight" checked={opts.wheelFresh} onChange={(v) => setOpts({ wheelFresh: v })} />
-            <Toggle label="Wheel picks the singer too" checked={opts.wheelSinger} onChange={(v) => setOpts({ wheelSinger: v })} />
+            <Toggle label={t("mode.wheelFresh")} checked={opts.wheelFresh} onChange={(v) => setOpts({ wheelFresh: v })} />
+            <Toggle label={t("mode.wheelSinger")} checked={opts.wheelSinger} onChange={(v) => setOpts({ wheelSinger: v })} />
           </div>
           <Button variant="gold" size="lg" onClick={onSpin}>
-            Spin the wheel
+            {t("mode.spinWheel")}
           </Button>
         </>
       );

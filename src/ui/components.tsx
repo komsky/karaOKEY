@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { focusFirst, useEscape } from "./nav";
 import { useToasts } from "../state/toasts";
 import { IconAlert, IconCheck, IconClose } from "./Icons";
+import { useT } from "../i18n";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
@@ -73,13 +74,14 @@ export function Modal({
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const prevFocus = useRef<HTMLElement | null>(null);
+  const t = useT();
   useEscape(onClose, open);
   useEffect(() => {
     if (!open) return;
     prevFocus.current = document.activeElement as HTMLElement;
-    const t = setTimeout(() => ref.current && focusFirst(ref.current), 30);
+    const tm = setTimeout(() => ref.current && focusFirst(ref.current), 30);
     return () => {
-      clearTimeout(t);
+      clearTimeout(tm);
       const p = prevFocus.current;
       if (p && document.contains(p)) setTimeout(() => p.focus({ preventScroll: true }), 0);
     };
@@ -98,7 +100,7 @@ export function Modal({
         {title && (
           <div className="k-modal__head">
             <h2 id={titleId}>{title}</h2>
-            <Button variant="ghost" aria-label="Close" icon={<IconClose />} onClick={onClose} />
+            <Button variant="ghost" aria-label={t("common.close")} icon={<IconClose />} onClick={onClose} />
           </div>
         )}
         {children}
@@ -217,6 +219,7 @@ export function Select<T extends string>({
   hideLabel?: boolean;
 }) {
   const id = useId();
+  const t = useT();
   const [open, setOpen] = useState(false);
   const idx = Math.max(0, options.findIndex((o) => o.value === value));
   const cur = options[idx];
@@ -232,7 +235,7 @@ export function Select<T extends string>({
         type="button"
         className="k-select"
         aria-labelledby={hideLabel ? undefined : id}
-        aria-label={hideLabel ? `${label}: ${cur?.label ?? "none"}` : undefined}
+        aria-label={hideLabel ? `${label}: ${cur?.label ?? t("common.none").toLowerCase()}` : undefined}
         aria-haspopup="listbox"
         onClick={() => setOpen(true)}
         onKeyDown={(e) => {
@@ -243,7 +246,7 @@ export function Select<T extends string>({
         }}
       >
         <span className="k-select__chev" aria-hidden="true">&lsaquo;</span>
-        <span className="k-select__value">{cur?.label ?? "None"}</span>
+        <span className="k-select__value">{cur?.label ?? t("common.none")}</span>
         <span className="k-select__chev" aria-hidden="true">&rsaquo;</span>
       </button>
       <Modal open={open} onClose={() => setOpen(false)} title={label}>
@@ -315,10 +318,10 @@ export function ToastHost() {
   const toasts = useToasts((s) => s.toasts);
   return (
     <div className="k-toasts" role="status" aria-live="polite">
-      {toasts.map((t) => (
-        <div key={t.id} className={cx("k-toast", `k-toast--${t.kind}`)}>
-          <span className="k-toast__icon">{t.kind === "ok" ? <IconCheck /> : t.kind === "info" ? <IconCheck /> : <IconAlert />}</span>
-          {t.text}
+      {toasts.map((x) => (
+        <div key={x.id} className={cx("k-toast", `k-toast--${x.kind}`)}>
+          <span className="k-toast__icon">{x.kind === "ok" ? <IconCheck /> : x.kind === "info" ? <IconCheck /> : <IconAlert />}</span>
+          {x.text}
         </div>
       ))}
     </div>

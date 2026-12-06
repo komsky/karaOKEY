@@ -12,6 +12,7 @@ import { IconImport, IconLink, IconSearch, IconPlay, IconParty, IconClose } from
 import { usePreview } from "../preview";
 import { focusEl } from "../nav";
 import "./library.css";
+import { useT } from "../../i18n";
 
 type SortKey = "recent" | "title" | "artist" | "ready";
 
@@ -36,6 +37,7 @@ function sortSongs(list: SongEntry[], key: SortKey) {
 
 export function LibraryScreen() {
   const { songs, loading, error, refresh } = useLibraryStore();
+  const t = useT();
   const go = useRouter((s) => s.go);
   const tab = useRouter((s) => s.tab);
   const partyQueue = useParty((s) => s.queue.length);
@@ -77,8 +79,8 @@ export function LibraryScreen() {
           <input
             className="k-input search__input"
             type="search"
-            placeholder="Search songs or artists"
-            aria-label="Search songs"
+            placeholder={t("lib.searchPlaceholder")}
+            aria-label={t("lib.searchAria")}
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
@@ -89,65 +91,65 @@ export function LibraryScreen() {
             }}
           />
           {q && (
-            <button type="button" className="search__clear" aria-label="Clear search" onClick={() => setQ("")}>
+            <button type="button" className="search__clear" aria-label={t("lib.clearSearch")} onClick={() => setQ("")}>
               <IconClose />
             </button>
           )}
         </div>
         <Tabs
-          label="Sort"
+          label={t("lib.sort")}
           value={sort}
           onChange={setSort}
           size="sm"
           color="var(--p2)"
           options={[
-            { value: "recent", label: "Recent" },
-            { value: "title", label: "Title" },
-            { value: "artist", label: "Artist" },
-            { value: "ready", label: "Ready first" },
+            { value: "recent", label: t("lib.sortRecent") },
+            { value: "title", label: t("lib.sortTitle") },
+            { value: "artist", label: t("lib.sortArtist") },
+            { value: "ready", label: t("lib.sortReady") },
           ]}
         />
         <div className="grow" />
         {partyQueue > 0 && (
           <Button variant="gold" icon={<IconParty />} onClick={() => tab({ name: "party" })}>
-            Party queue · {partyQueue}
+            {t("lib.partyQueue", { n: partyQueue })}
           </Button>
         )}
         <Button icon={<IconImport />} onClick={() => go({ name: "import", tab: "files" })}>
-          Add songs
+          {t("nav.import")}
         </Button>
         <Button variant="cyan" icon={<IconLink />} onClick={() => go({ name: "import", tab: "suno" })}>
-          Import from Suno
+          {t("lib.importSuno")}
         </Button>
       </div>
 
       {error && (
         <div className="library__error">
-          Could not read the library: {error}{" "}
+          {t("lib.readError", { error })}{" "}
           <Button size="sm" onClick={() => void refresh()}>
-            Retry
+            {t("common.retry")}
           </Button>
         </div>
       )}
 
       {!loading && songs.length === 0 && !error && (
         <div className="empty">
-          <h2>Your stage is empty</h2>
-          <p>Import a Suno song or add an UltraStar folder to get the party started.</p>
+          <h2>{t("lib.emptyTitle")}</h2>
+          <p>{t("lib.emptyBody")}</p>
           <div className="row">
             <Button variant="primary" size="lg" icon={<IconLink />} onClick={() => go({ name: "import", tab: "suno" })} autoFocusNav>
-              Import from Suno
+              {t("lib.importSuno")}
             </Button>
             <Button size="lg" icon={<IconImport />} onClick={() => go({ name: "import", tab: "files" })}>
-              Add songs
+              {t("nav.import")}
             </Button>
           </div>
         </div>
       )}
 
-      {songs.length > 0 && shown.length === 0 && <div className="empty">No songs match "{q}".</div>}
+      {songs.length > 0 && shown.length === 0 && <div className="empty">{t("lib.noMatch", { q })}</div>}
 
-      <div className="song-grid" role="list" aria-label="Songs" ref={gridRef}>
+      <div className="song-grid" role="list" aria-label={t("lib.songs")} ref={gridRef}>
         {loading && songs.length === 0
           ? Array.from({ length: 8 }, (_, i) => <div key={i} className="song-skel" />)
           : shown.map((e, i) => (
@@ -167,16 +169,16 @@ export function LibraryScreen() {
 
       <div className="keyhints">
         <span>
-          <Kbd>Arrows</Kbd> browse
+          <Kbd>{t("keys.arrows")}</Kbd> {t("lib.hintBrowse")}
         </span>
         <span>
-          <Kbd>Enter</Kbd> sing
+          <Kbd>Enter</Kbd> {t("lib.hintSing")}
         </span>
         <span>
-          <Kbd>Esc</Kbd> back
+          <Kbd>Esc</Kbd> {t("lib.hintBack")}
         </span>
         <span>
-          <Kbd>F11</Kbd> fullscreen
+          <Kbd>F11</Kbd> {t("lib.hintFullscreen")}
         </span>
       </div>
 
@@ -187,6 +189,7 @@ export function LibraryScreen() {
 
 function Spotlight({ entry, playing, count, ready }: { entry: SongEntry; playing: boolean; count: number; ready: number }) {
   const url = useCoverUrl(entry);
+  const t = useT();
   const h = entry.song.header;
   const lines = entry.song.tracks[0]?.lines.length ?? 0;
   const dur = useSongDuration(entry);
@@ -202,36 +205,36 @@ function Spotlight({ entry, playing, count, ready }: { entry: SongEntry; playing
       </div>
       <div className="spotlight__info" key={"i" + entry.id}>
         <div className="eyebrow">
-          {count} songs · {ready} ready to sing
+          {t("lib.eyebrow", { songs: t("common.songs", { count }), ready })}
         </div>
         <h1 className="spotlight__title">{h.title}</h1>
         <div className="spotlight__artist">{h.artist}</div>
         <div className="row spotlight__tags">
           <StatusBadge entry={entry} />
-          {isDuet(entry) && <Badge tone="p2">Duet</Badge>}
+          {isDuet(entry) && <Badge tone="p2">{t("common.duet")}</Badge>}
           {h.language && <Badge>{h.language}</Badge>}
           <span className="muted">
-            {fmtDuration(dur)} · {lines} lines
+            {fmtDuration(dur)} · {t("common.lines", { count: lines })}
             {entry.meta?.styleTags ? ` · ${entry.meta.styleTags}` : ""}
           </span>
         </div>
         <div className="spotlight__hint">
           {playing ? (
             <span className="spotlight__live">
-              <IconPlay /> Previewing
+              <IconPlay /> {t("lib.previewing")}
             </span>
           ) : (
             <span className="muted">
-              Press <Kbd>Enter</Kbd> to sing
+              {t("lib.pressPre")}<Kbd>Enter</Kbd>{t("lib.pressPost")}
             </span>
           )}
         </div>
       </div>
       {lyric.length > 0 && (
         <div className="spotlight__lyrics" key={"l" + entry.id} aria-hidden="true">
-          {lyric.map((t, i) => (
+          {lyric.map((ln, i) => (
             <p key={i} style={{ opacity: 1 - i * 0.28 }}>
-              {t}
+              {ln}
             </p>
           ))}
         </div>
