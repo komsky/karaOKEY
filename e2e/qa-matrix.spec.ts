@@ -438,14 +438,14 @@ for (const lang of LANGS)
         await expect(main.getByRole("heading", { name: a.t("lobby.title") })).toBeVisible();
         await a.check("party-lobby");
         const cards = page.getByRole("radiogroup", { name: a.t("mode.tonightsGame") }).getByRole("radio");
-        await expect(cards).toHaveCount(5);
-        for (const [i, m] of ["classic", "passmic", "blind", "race", "wheel"].entries()) {
+        await expect(cards).toHaveCount(6);
+        for (const [i, m] of ["classic", "passmic", "blind", "race", "wheel", "tournament"].entries()) {
           if (i > 0) await cards.nth(i).click();
           await page.mouse.move(0, 0);
           await main.locator(".party__modes, [role=radiogroup]").first().scrollIntoViewIfNeeded();
           await a.check(`party-mode-${m}`, { focus: false });
         }
-        await cards.last().click();
+        await cards.nth(4).click();
         await main.getByRole("button", { name: a.t("lobby.start") }).click();
         const wheel = page.getByRole("dialog", { name: a.t("wheel.title") });
         await expect(wheel).toBeVisible();

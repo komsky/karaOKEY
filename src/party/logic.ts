@@ -1,15 +1,15 @@
 import { t, fmtNumber, type MsgKey } from "../i18n";
 
 /** Mode card with translated name / tagline / needs (read at render time, so they follow the language). */
-function modeEntry(id: PartyMode, color: string, needs: MsgKey): ModeInfo {
+function modeEntry(id: PartyMode, color: string, needs: MsgKey, prefix = "mode"): ModeInfo {
   return {
     id,
     color,
     get name() {
-      return t(`mode.${id}.name` as MsgKey);
+      return t(`${prefix}.${id}.name` as MsgKey);
     },
     get tagline() {
-      return t(`mode.${id}.tagline` as MsgKey);
+      return t(`${prefix}.${id}.tagline` as MsgKey);
     },
     get needs() {
       return t(needs);
@@ -22,7 +22,7 @@ function modeEntry(id: PartyMode, color: string, needs: MsgKey): ModeInfo {
  * Unit-tested in logic.test.ts.
  */
 
-export type PartyMode = "classic" | "passmic" | "blind" | "race" | "wheel";
+export type PartyMode = "classic" | "passmic" | "blind" | "race" | "wheel" | "tournament";
 export type TeamId = "A" | "B";
 
 export interface TeamInfo {
@@ -53,6 +53,12 @@ export interface ModeOptions {
   wheelFresh: boolean;
   /** Song wheel: also pick the singer */
   wheelSinger: boolean;
+  /** Tournament: 1 = singers take turns on one mic, 2 = both sing at once */
+  tourMics: 1 | 2;
+  /** Tournament: bracket seeding */
+  tourSeeding: "random" | "scores";
+  /** Tournament: who picks each match's song */
+  tourPick: "wheel" | "host";
 }
 
 export const DEFAULT_OPTIONS: ModeOptions = {
@@ -64,6 +70,9 @@ export const DEFAULT_OPTIONS: ModeOptions = {
   raceTeams: false,
   wheelFresh: true,
   wheelSinger: true,
+  tourMics: 1,
+  tourSeeding: "random",
+  tourPick: "wheel",
 };
 
 export interface TeamLineup {
@@ -95,6 +104,7 @@ export const MODES: ModeInfo[] = [
   modeEntry("blind", "#3DE0FF", "mode.anyMics"),
   modeEntry("race", "#FFC53D", "mode.anyMics"),
   modeEntry("wheel", "#7CF0A9", "mode.anyMics"),
+  modeEntry("tournament", "#FF8A3D", "party.mode.tournament.needs", "party.mode"),
 ];
 export const modeInfo = (m: PartyMode | undefined) => MODES.find((x) => x.id === (m ?? "classic")) ?? MODES[0];
 

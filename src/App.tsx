@@ -17,6 +17,7 @@ import { PartyLobby } from "./party/PartyLobby";
 import { NextUpScreen } from "./party/NextUpScreen";
 import { LeaderboardScreen } from "./party/LeaderboardScreen";
 import { PartySingScreen } from "./party/PartySingScreen";
+import { AchievementToasts } from "./party/Achievements";
 import { SingScreen, ResultsScreen, EditorScreen, platform } from "./ui/deps";
 import { singFinished, singQuit, resultsContinue, editorClosed } from "./state/flow";
 import { setPreviewEnabled } from "./ui/preview";
@@ -188,6 +189,7 @@ function Immersive({ route }: { route: Route }) {
         <>
           <ResultsScreen entry={route.entry} players={route.players} results={route.results} onContinue={() => resultsContinue(route.origin)} />
           <HighScoreBanner entry={route.entry} players={route.players} results={route.results} />
+          {route.origin === "party" && <AchievementToasts />}
         </>
       );
     case "editor":

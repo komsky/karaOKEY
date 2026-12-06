@@ -8,11 +8,21 @@ import { StatusBadge } from "../ui/SongCard";
 import { IconMic, IconBack } from "../ui/Icons";
 import { ModeArt } from "./ModePicker";
 import { TEAMS, TEAM_IDS, modeInfo, raceName, usesTeams } from "./logic";
+import { TournamentScreen } from "./TournamentScreen";
 import "./party.css";
 import "./modes.css";
 import { useT, fmtNumber, type MsgKey } from "../i18n";
 
 export function NextUpScreen() {
+  const tournament = useParty((s) => s.tournament);
+  const mode = useParty((s) => s.mode);
+  const headIsMatch = useParty((s) => !!s.queue[0]?.match || !s.queue.length);
+  // while a tournament runs the bracket replaces the Next-up card (other queued songs still get theirs)
+  if (tournament && (mode === "tournament" || headIsMatch)) return <TournamentScreen />;
+  return <NextUpCard />;
+}
+
+function NextUpCard() {
   const queue = useParty((s) => s.queue);
   const players = useParty((s) => s.players);
   const move = useParty((s) => s.move);

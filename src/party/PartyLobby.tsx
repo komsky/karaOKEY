@@ -13,6 +13,8 @@ import { ModePicker } from "./ModePicker";
 import { GuestPanel, PendingRequests } from "../ui/guests";
 import { SongWheel } from "./SongWheel";
 import { TEAMS, TEAM_IDS, modeInfo, raceName, splitTeams, teamTotals, type TeamId } from "./logic";
+import { TOURNEY_MAX, TOURNEY_MIN } from "./tournament";
+import { Badges, useTonight } from "./Achievements";
 import "./party.css";
 import "./modes.css";
 import { useT, fmtNumber, fmtList, type MsgKey } from "../i18n";
@@ -20,7 +22,8 @@ import { useT, fmtNumber, fmtList, type MsgKey } from "../i18n";
 const MODE_LABEL: Record<SingMode, MsgKey> = { solo: "sing.solo", duel: "sheet.modeDuel", duet: "common.duet" };
 
 export function PartyLobby() {
-  const { players, queue, history, addPlayer, newNight, mode, opts } = useParty();
+  const { players, queue, history, addPlayer, newNight, mode, opts, tournament, startTournament } = useParty();
+  const tonight = useTonight();
   const t = useT();
   const [wheel, setWheel] = useState(false);
   const teamMode = mode === "passmic" || (mode === "race" && opts.raceTeams);
@@ -33,9 +36,17 @@ export function PartyLobby() {
   const [confirmReset, setConfirmReset] = useState(false);
   const board = useMemo(() => leaderboard(history), [history]);
 
-  const canStart = players.length > 0 && (queue.length > 0 || mode === "wheel");
+  const tourOk = !!tournament || (players.length >= TOURNEY_MIN && players.length <= TOURNEY_MAX);
+  const canStart = mode === "tournament" ? tourOk : players.length > 0 && (queue.length > 0 || mode === "wheel");
   const modeName = mode === "race" ? raceName(opts.target) : modeInfo(mode).name;
-  const start = () => (queue.length ? go({ name: "nextUp" }) : setWheel(true));
+  const start = () => {
+    if (mode === "tournament") {
+      if (tournament || startTournament()) go({ name: "nextUp" });
+      return;
+    }
+    if (queue.length) go({ name: "nextUp" });
+    else setWheel(true);
+  };
 
   return (
     <div className="screen party">
@@ -59,7 +70,7 @@ export function PartyLobby() {
             {t("lobby.newNight")}
           </Button>
           <Button variant="primary" size="xl" icon={<IconPlay />} disabled={!canStart} onClick={start} autoFocusNav={canStart}>
-            {t("lobby.start")}
+            {mode === "tournament" ? (tournament ? t("party.tour.title") : t("party.tour.start")) : t("lobby.start")}
           </Button>
         </div>
       </div>
@@ -94,6 +105,7 @@ export function PartyLobby() {
                   <span className="singer__sub">
                     {t(DIFF_KEY[p.difficulty])} · {p.channel === 1 ? t("lobby.rightChannel") : t("mic.chLeft")}
                   </span>
+                  <Badges playerId={p.id} name={p.name} tonight={tonight} max={5} />
                 </span>
                 <IconEdit className="singer__edit" />
               </button>
@@ -181,6 +193,7 @@ export function PartyLobby() {
                   <span className="miniboard__rank">{i + 1}</span>
                   <Avatar name={r.name} color={r.color} size="sm" />
                   <span className="miniboard__name">{r.name}</span>
+                  <Badges playerId={r.playerId} name={r.name} tonight={tonight} max={3} />
                   <span className="miniboard__pts">{fmtNumber(r.total)}</span>
                 </li>
               ))}

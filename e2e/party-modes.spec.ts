@@ -64,7 +64,7 @@ test.describe("party modes", () => {
     await seedParty(page, {});
     await openParty(page);
     const cards = page.getByRole("radiogroup", { name: "Tonight's game" }).getByRole("radio");
-    await expect(cards).toHaveCount(5);
+    await expect(cards).toHaveCount(6);
     await expect(modeCard(page, /^Classic/)).toHaveAttribute("aria-checked", "true");
 
     // keyboard: focus Classic, arrow right to Pass the Mic, Enter selects

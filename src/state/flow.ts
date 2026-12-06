@@ -34,6 +34,10 @@ export function editorClosed(saved?: SongEntry) {
 export function partyNextUp() {
   const party = useParty.getState();
   const r = useRouter.getState();
+  if (party.tournament && (party.mode === "tournament" || !party.queue.length || party.queue[0].match)) {
+    r.replace({ name: "nextUp" });
+    return;
+  }
   if (!party.queue.length) {
     r.replace({ name: "leaderboard", final: true });
     return;
@@ -93,8 +97,11 @@ export function singQuit(origin: "quick" | "party") {
 export function resultsContinue(origin: "quick" | "party") {
   const r = useRouter.getState();
   if (origin === "party") {
-    useParty.getState().finishCurrent();
-    r.replace({ name: "leaderboard" });
+    const p = useParty.getState();
+    const duel = !!p.tournament && !!p.history[p.history.length - 1]?.match;
+    p.finishCurrent();
+    // tournament duels go back to the bracket
+    r.replace({ name: duel ? "nextUp" : "leaderboard" });
     return;
   }
   r.back();

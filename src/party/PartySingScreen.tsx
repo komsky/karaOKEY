@@ -1,11 +1,13 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { SongEntry } from "../chart/types";
 import type { ScoreState } from "../score/types";
 import { SingScreen, type PlayerSetup } from "../ui/deps";
 import type { StageProgress } from "../stage";
 import { useParty, type PartyPlayer } from "../state/party";
 import { IconTrophy } from "../ui/Icons";
-import { GuestReactions } from "../ui/guests";
+import { GuestReactions, onGuestReaction } from "../ui/guests";
+import { matchById } from "./tournament";
+import { roundLabel } from "./TournamentScreen";
 import {
   TEAMS,
   TEAM_IDS,
@@ -43,8 +45,17 @@ interface Props {
 export function PartySingScreen({ entry, players, onFinish, onQuit, practice }: Props) {
   const rules = useParty((s) => s.current?.rules);
   const roster = useParty((s) => s.players);
+  const t2 = useT();
   const [prog, setProg] = useState<StageProgress | null>(null);
   const [won, setWon] = useState<Contender | null>(null);
+  const tour = useParty((s) => s.tournament);
+  const matchId = useParty((s) => s.current?.match);
+  const match = tour && matchId ? matchById(tour, matchId) : undefined;
+  // 1-mic duel, second singer: the first singer's score is the one to beat
+  const toBeat = match && tour?.mics === 1 ? Object.values(match.legs)[0]?.total : undefined;
+
+  // crowd favourite award: count guest reactions while this song is sung
+  useEffect(() => onGuestReaction(() => useParty.getState().countReaction()), []);
 
   const lines = useMemo(() => {
     const track = entry.song.tracks[players[0]?.trackIndex ?? 0] ?? entry.song.tracks[0];
@@ -72,13 +83,22 @@ export function PartySingScreen({ entry, players, onFinish, onQuit, practice }: 
 
   const now = useMemo(() => (teams ? micsNow(turns, rules?.mics === 2 ? 2 : 1, t, roster) : []), [teams, turns, rules, t, roster]);
   const hideNotes = rules?.blind ? (rules.blind.scope === "song" ? true : windows) : undefined;
+  const overlay = !!rules && rules.mode !== "classic" && rules.mode !== "wheel";
+  const tourChip = match && tour ? t2("party.tour.chip", { round: roundLabel(t2, tour, match.round), names: [match.a, match.b].map((id) => roster.find((p) => p.id === id)?.name ?? "").join(` ${t2("common.vs")} `) }) : undefined;
 
   return (
     <>
-      <SingScreen entry={entry} players={players} onFinish={onFinish} onQuit={onQuit} practice={practice} hideNotes={hideNotes} onProgress={rules && rules.mode !== "classic" && rules.mode !== "wheel" ? setProg : undefined} finishNow={!!won} />
-      {rules && rules.mode !== "classic" && rules.mode !== "wheel" && (
+      <SingScreen entry={entry} players={players} onFinish={onFinish} onQuit={onQuit} practice={practice} hideNotes={hideNotes} onProgress={overlay ? setProg : undefined} finishNow={!!won} />
+      {rules && overlay && (
         <div className="pl" data-party-mode={rules.mode} aria-live="polite">
-          <ModeChip rules={rules} />
+          {tourChip ? (
+            <div className="pl-chip" style={{ ["--mc" as string]: modeInfo("tournament").color }}>
+              {tourChip}
+            </div>
+          ) : (
+            <ModeChip rules={rules} />
+          )}
+          {toBeat !== undefined && <ToBeat target={toBeat} score={Math.round(results[0]?.total ?? 0)} color={players[0]?.color ?? "#fff"} />}
           {teams && scores && !won && <TeamBar team={scores.team} lineup={teams} now={now} race={rules.target} />}
           {teams && !won && (prog ? <PassBanner now={now} /> : <FirstUp now={now} />)}
           {rules.blind && <BlindCue windows={windows} whole={rules.blind.scope === "song"} t={t} />}
@@ -88,6 +108,19 @@ export function PartySingScreen({ entry, players, onFinish, onQuit, practice }: 
       )}
       <GuestReactions />
     </>
+  );
+}
+
+function ToBeat({ target, score, color }: { target: number; score: number; color: string }) {
+  const t = useT();
+  const ahead = score > target;
+  return (
+    <div className={"pl-beat" + (ahead ? " is-ahead" : "")} role="status" style={{ ["--tc" as string]: color }}>
+      <span className="pl-beat__label">{t("party.tour.liveToBeat", { score: fmtNumber(target) })}</span>
+      <span className="pl-beat__bar" aria-hidden="true">
+        <span style={{ transform: `scaleX(${Math.min(1, target > 0 ? score / target : 1)})` }} />
+      </span>
+    </div>
   );
 }
 

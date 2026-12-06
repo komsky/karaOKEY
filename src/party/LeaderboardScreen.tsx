@@ -9,6 +9,9 @@ import { IconPlay, IconStar, IconTrophy, IconBack } from "../ui/Icons";
 import { ModeArt } from "./ModePicker";
 import { SongWheel } from "./SongWheel";
 import { TEAMS, TEAM_IDS, modeInfo, modeStats, raceName, teamTotals } from "./logic";
+import { Badges, useTonight } from "./Achievements";
+import { AwardsShow } from "./AwardsShow";
+import type { AchId } from "./achievements";
 import "./party.css";
 import "./modes.css";
 import { useT, fmtNumber } from "../i18n";
@@ -31,6 +34,10 @@ export function LeaderboardScreen({ final }: { final?: boolean }) {
   const stats = useMemo(() => modeStats(history), [history]);
   const tt = useMemo(() => teamTotals(history), [history]);
   const t = useT();
+  const tonight = useTonight();
+  const awardsOpen = useParty((s) => s.awardsOpen);
+  const setAwardsOpen = useParty((s) => s.setAwardsOpen);
+  const tournament = useParty((s) => s.tournament);
 
   return (
     <div className="screen board">
@@ -51,16 +58,25 @@ export function LeaderboardScreen({ final }: { final?: boolean }) {
           )}
         </div>
         <div className="row">
-          {mode === "wheel" && !final && players.length > 0 ? (
+          {history.length > 0 && (
+            <Button variant={final ? "gold" : "ghost"} size={final ? "xl" : "md"} icon={<IconTrophy />} autoFocusNav={final} onClick={() => setAwardsOpen(true)}>
+              {t("party.endNight")}
+            </Button>
+          )}
+          {tournament && !final ? (
+            <Button variant="primary" size="xl" icon={<IconTrophy />} autoFocusNav onClick={() => replace({ name: "nextUp" })}>
+              {t("party.tour.title")}
+            </Button>
+          ) : mode === "wheel" && !final && players.length > 0 ? (
             <Button variant="gold" size="xl" autoFocusNav onClick={() => setWheel(true)}>
               {t("mode.spinWheel")}
             </Button>
           ) : head && headEntry ? (
-            <Button variant="primary" size="xl" icon={<IconPlay />} autoFocusNav onClick={partyNextUp}>
+            <Button variant="primary" size="xl" icon={<IconPlay />} autoFocusNav={!final} onClick={partyNextUp}>
               {t("board.nextSong", { title: headEntry.song.header.title })}
             </Button>
           ) : (
-            <Button variant="primary" size="lg" autoFocusNav onClick={() => replace({ name: "party" })}>
+            <Button variant="primary" size="lg" autoFocusNav={!final} onClick={() => replace({ name: "party" })}>
               {t("board.queueMore")}
             </Button>
           )}
@@ -98,7 +114,7 @@ export function LeaderboardScreen({ final }: { final?: boolean }) {
         <>
           <div className="podium">
             {podium.map((r, i) =>
-              r ? <PodiumStep key={r.playerId} row={r} place={i === 1 ? 1 : i === 0 ? 2 : 3} /> : <div key={i} className="podium__spacer" />,
+              r ? <PodiumStep key={r.playerId} row={r} place={i === 1 ? 1 : i === 0 ? 2 : 3} tonight={tonight} /> : <div key={i} className="podium__spacer" />,
             )}
           </div>
           {rows.length > 3 && (
@@ -108,6 +124,7 @@ export function LeaderboardScreen({ final }: { final?: boolean }) {
                   <span className="board__rank">{i + 4}</span>
                   <Avatar name={r.name} color={r.color} size="sm" />
                   <span className="board__name">{r.name}</span>
+                  <Badges playerId={r.playerId} name={r.name} tonight={tonight} max={4} />
                   <span className="muted">
                     {t("common.songs", { count: r.songs })} · {t("sheet.best", { score: fmtNumber(r.best) })}
                   </span>
@@ -148,6 +165,7 @@ export function LeaderboardScreen({ final }: { final?: boolean }) {
         </>
       )}
       <SongWheel open={wheel} onClose={() => setWheel(false)} onPicked={() => replace({ name: "nextUp" })} />
+      {awardsOpen && <AwardsShow onClose={() => setAwardsOpen(false)} />}
     </div>
   );
 }
@@ -201,7 +219,7 @@ function RoundBanner({ item }: { item: import("../state/party").HistoryItem }) {
   return null;
 }
 
-function PodiumStep({ row, place }: { row: LeaderRow; place: 1 | 2 | 3 }) {
+function PodiumStep({ row, place, tonight }: { row: LeaderRow; place: 1 | 2 | 3; tonight: Map<string, AchId[]> }) {
   const t = useT();
   return (
     <div className={cx("podium__step", `podium__step--${place}`)} style={{ ["--c" as string]: row.color }}>
@@ -212,6 +230,7 @@ function PodiumStep({ row, place }: { row: LeaderRow; place: 1 | 2 | 3 }) {
       )}
       <Avatar name={row.name} color={row.color} size="lg" />
       <div className="podium__name">{row.name}</div>
+      <Badges playerId={row.playerId} name={row.name} tonight={tonight} />
       <div className="podium__pts">{fmtNumber(row.total)}</div>
       <div className="podium__meta">
         {t("common.songs", { count: row.songs })} · {t("sheet.best", { score: fmtNumber(row.best) })}

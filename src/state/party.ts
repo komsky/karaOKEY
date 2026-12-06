@@ -23,8 +23,13 @@ import {
   type TeamId,
 } from "../party/logic";
 import { t as tr } from "../i18n";
+import { createTournament, legSingers, nextMatch, reportLeg, seedOrder, setMatchSong as setSong, TOURNEY_MAX, TOURNEY_MIN, type Tournament } from "../party/tournament";
+import { newUnlocks, perfStats, type AchId } from "../party/achievements";
+import { songHardness } from "../party/awards";
+import { useAchievements, singerKey } from "./achievements";
+import type { StageResult } from "../stage/types";
 
-export type { PartyMode, ModeOptions, RoundRules, TeamId };
+export type { PartyMode, ModeOptions, RoundRules, TeamId, Tournament };
 
 export const PLAYER_COLORS = ["#FF3D8B", "#3DE0FF", "#FFC53D", "#7CF0A9", "#A98BFF", "#FF8A3D"];
 
@@ -49,6 +54,10 @@ export interface QueueItem {
   /** guest who asked for it from their phone (src/ui/guests) */
   requestedBy?: string;
   guestId?: string;
+  /** tournament match this song settles (src/party/tournament.ts) */
+  match?: string;
+  /** guest reactions received while it was sung */
+  reactions?: number;
 }
 
 /** Extra fields for a queued song (guest requests). */
@@ -65,6 +74,20 @@ export interface PerfRecord {
   team?: TeamId;
   /** raw stage score before party bonuses (blind multiplier) */
   raw?: number;
+  /** achievement inputs (src/party/achievements.ts) */
+  difficulty?: Difficulty;
+  golden?: { hit: number; total: number };
+  notesPct?: number;
+  perfectLines?: number;
+}
+
+/** An achievement unlocked by a song; `firstEver` = never unlocked by this singer before. */
+export interface UnlockRecord {
+  playerId: string;
+  name: string;
+  color: string;
+  id: AchId;
+  firstEver: boolean;
 }
 
 export interface HistoryItem {
@@ -82,6 +105,17 @@ export interface HistoryItem {
   target?: number;
   /** blind rounds: multiplier that was applied to hidden lines */
   blindBonus?: number;
+  /** song language (#LANGUAGE), solo/duel/duet, how hard the song is (awards), guest reactions */
+  lang?: string;
+  sing?: SingMode;
+  hardness?: number;
+  reactions?: number;
+  /** tournament match settled (or half-settled) by this song */
+  match?: string;
+  /** playerId crowned tournament champion by this song */
+  champion?: string;
+  /** achievements this song unlocked */
+  unlocks?: UnlockRecord[];
 }
 
 export interface LeaderRow {
@@ -123,6 +157,19 @@ interface PartyState {
   record(entry: SongEntry, players: PlayerSetup[], results: ScoreState[]): void;
   finishCurrent(): void;
   newNight(): void;
+  /** tonight's tournament (persisted) */
+  tournament?: Tournament;
+  /** start a bracket with every singer (4-8); returns false when the count is wrong */
+  startTournament(): boolean;
+  setMatchSong(matchId: string, songId: string | undefined): void;
+  /** queue the next leg of the next match at the head of the queue */
+  queueMatch(): QueueItem | undefined;
+  endTournament(): void;
+  /** count a guest reaction for the song being sung */
+  countReaction(): void;
+  /** end-of-night awards show open on the leaderboard (not persisted) */
+  awardsOpen: boolean;
+  setAwardsOpen(open: boolean): void;
 }
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -201,8 +248,8 @@ export const useParty = create<PartyState>()(
         const [head, ...rest] = get().queue;
         if (!head) return undefined;
         const s = get();
-        const rules = rulesFor(s.mode, s.opts, s.players.map((p) => p.id), s.teamOf, hashString(head.id + ":" + s.history.length));
-        const current = { ...head, rules };
+        const rules = rulesFor(modeFor(head, s.mode), s.opts, s.players.map((p) => p.id), s.teamOf, hashString(head.id + ":" + s.history.length));
+        const current = { ...head, rules, reactions: 0 };
         set({ current, queue: rest });
         return current;
       },
@@ -210,9 +257,20 @@ export const useParty = create<PartyState>()(
         const s = get();
         const rules = s.current?.rules;
         const at = Date.now();
-        const base = { id: uid(), songId: entry.id, title: entry.song.header.title, artist: entry.song.header.artist, at, mode: rules?.mode ?? ("classic" as PartyMode) };
+        const base: Omit<HistoryItem, "perfs"> = {
+          id: uid(),
+          songId: entry.id,
+          title: entry.song.header.title,
+          artist: entry.song.header.artist,
+          at,
+          mode: rules?.mode ?? ("classic" as PartyMode),
+          lang: entry.song.header.language,
+          sing: s.current?.mode,
+          hardness: songHardness(entry.song),
+          ...(s.current?.reactions ? { reactions: s.current.reactions } : {}),
+        };
         if (rules && usesTeams(rules)) {
-          set({ history: [...s.history, teamRecord(base, entry, players, results, rules, s.players)] });
+          set({ history: [...s.history, withUnlocks([...s.history], teamRecord(base, entry, players, results, rules, s.players))] });
           return;
         }
         const perfs: PerfRecord[] = players.map((pl, i) => {
@@ -225,6 +283,8 @@ export const useParty = create<PartyState>()(
             total: Math.round(r?.total ?? 0),
             maxCombo: r?.maxCombo ?? 0,
             bestLine: bestLineOf(entry, pl.trackIndex, r),
+            difficulty: pl.difficulty,
+            ...perfStats(r as StageResult | undefined),
           };
         });
         const item: HistoryItem = { ...base, perfs };
@@ -242,10 +302,48 @@ export const useParty = create<PartyState>()(
           const w = raceWinner(perfs.map((p) => ({ id: p.playerId, name: p.name, color: p.color, score: p.total })), rules.target);
           if (w) item.winner = { name: w.name, color: w.color };
         }
-        set({ history: [...s.history, item] });
+        let tournament = s.tournament;
+        const matchId = s.current?.match;
+        if (tournament && matchId) {
+          item.match = matchId;
+          perfs.forEach((p, i) => {
+            const line = Math.max(0, ...(results[i]?.lines ?? []).map((l) => l.perfection));
+            tournament = reportLeg(tournament!, matchId, p.playerId, { total: p.total, line });
+          });
+          if (tournament.championId && !s.tournament?.championId) item.champion = tournament.championId;
+        }
+        set({ history: [...s.history, withUnlocks(s.history, item)], tournament });
       },
       finishCurrent: () => set({ current: undefined }),
-      newNight: () => set({ queue: [], history: [], current: undefined }),
+      newNight: () => set({ queue: [], history: [], current: undefined, tournament: undefined }),
+      tournament: undefined,
+      startTournament() {
+        const s = get();
+        const ids = s.players.map((p) => p.id);
+        if (ids.length < TOURNEY_MIN || ids.length > TOURNEY_MAX) return false;
+        const points: Record<string, number> = {};
+        for (const r of leaderboard(s.history)) points[r.playerId] = r.total;
+        const seeds = seedOrder(ids, s.opts.tourSeeding, points);
+        set({ tournament: createTournament(seeds, { mics: s.opts.tourMics, seeding: s.opts.tourSeeding, pick: s.opts.tourPick, id: "t" + uid() }) });
+        return true;
+      },
+      setMatchSong: (matchId, songId) => set((s) => (s.tournament ? { tournament: setSong(s.tournament, matchId, songId) } : {})),
+      queueMatch() {
+        const s = get();
+        const t = s.tournament;
+        const m = t && nextMatch(t);
+        if (!t || !m || !m.songId) return undefined;
+        const who = legSingers(t, m);
+        if (!who.length) return undefined;
+        const item: QueueItem = { id: uid(), songId: m.songId, mode: who.length === 2 ? "duel" : "solo", playerIds: who, match: m.id };
+        // a quit leg went back to the queue: replace it instead of stacking duplicates
+        set({ queue: [item, ...s.queue.filter((q) => !q.match)] });
+        return item;
+      },
+      endTournament: () => set((s) => ({ tournament: undefined, queue: s.queue.filter((q) => !q.match) })),
+      countReaction: () => set((s) => (s.current ? { current: { ...s.current, reactions: (s.current.reactions ?? 0) + 1 } } : {})),
+      awardsOpen: false,
+      setAwardsOpen: (awardsOpen) => set({ awardsOpen }),
     }),
     {
       name: "karaokey:party",
@@ -258,6 +356,7 @@ export const useParty = create<PartyState>()(
         mode: s.mode,
         opts: s.opts,
         teamOf: s.teamOf,
+        tournament: s.tournament,
       }),
       // older saves have no mode/opts: fill in defaults
       merge: (persisted, cur) => {
@@ -267,6 +366,20 @@ export const useParty = create<PartyState>()(
     },
   ),
 );
+
+/** Mode a queue item is sung in: tournament legs are tournament rounds; other songs during a tournament night are classic. */
+function modeFor(item: QueueItem, mode: PartyMode): PartyMode {
+  if (item.match) return "tournament";
+  return mode === "tournament" ? "classic" : mode;
+}
+
+/** Attach the achievements `item` unlocks (given the night so far) and save them all-time. */
+function withUnlocks(before: HistoryItem[], item: HistoryItem): HistoryItem {
+  const fresh = newUnlocks([...before, item]);
+  if (!fresh.length) return item;
+  const firsts = useAchievements.getState().grant(fresh, item.at);
+  return { ...item, unlocks: fresh.map((u) => ({ ...u, firstEver: firsts.has(`${singerKey(u.name)}:${u.id}`) })) };
+}
 
 /** players who sang least recently come first */
 export function rotation(s: { players: PartyPlayer[]; queue: QueueItem[]; history: HistoryItem[] }, n: number): string[] {
@@ -322,7 +435,7 @@ export function leaderboard(history: HistoryItem[]): LeaderRow[] {
 export function rulesOf(item: QueueItem): RoundRules {
   if (item.rules) return item.rules;
   const s = useParty.getState();
-  return rulesFor(s.mode, s.opts, s.players.map((p) => p.id), s.teamOf, 0);
+  return rulesFor(modeFor(item, s.mode), s.opts, s.players.map((p) => p.id), s.teamOf, 0);
 }
 
 /** One mic shared by both teams: a neutral violet so neither team "owns" the lane. */

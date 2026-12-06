@@ -31,11 +31,12 @@ type Phase = "idle" | "spinning" | "landed" | "singer" | "done";
  * optionally rolls the singer too (favouring whoever waited longest). "Sing it" puts the song at the
  * head of the queue and calls `onPicked`.
  */
-export function SongWheel({ open, onClose, onPicked }: { open: boolean; onClose: () => void; onPicked: () => void }) {
-  return open ? <WheelBody onClose={onClose} onPicked={onPicked} /> : null;
+export function SongWheel({ open, onClose, onPicked, onPick }: { open: boolean; onClose: () => void; onPicked: () => void; onPick?: (songId: string) => void }) {
+  return open ? <WheelBody onClose={onClose} onPicked={onPicked} onPick={onPick} /> : null;
 }
 
-function WheelBody({ onClose, onPicked }: { onClose: () => void; onPicked: () => void }) {
+/** `onPick` (tournament): only the song is spun, and it is handed back instead of being queued. */
+function WheelBody({ onClose, onPicked, onPick }: { onClose: () => void; onPicked: () => void; onPick?: (songId: string) => void }) {
   const songs = useLibraryStore((s) => s.songs);
   const history = useParty((s) => s.history);
   const queue = useParty((s) => s.queue);
@@ -79,7 +80,7 @@ function WheelBody({ onClose, onPicked }: { onClose: () => void; onPicked: () =>
     const ms = reduced() ? 50 : SPIN_MS;
     later(() => {
       setPhase("landed");
-      if (opts.wheelSinger && players.length) rollSinger();
+      if (opts.wheelSinger && players.length && !onPick) rollSinger();
       else setPhase("done");
     }, ms + 150);
   };
@@ -119,7 +120,8 @@ function WheelBody({ onClose, onPicked }: { onClose: () => void; onPicked: () =>
   const won = pick >= 0 ? slots[pick] : undefined;
   const go = () => {
     if (!won) return;
-    enqueueFront(won.id, "solo", singer ? [singer.id] : undefined);
+    if (onPick) onPick(won.id);
+    else enqueueFront(won.id, "solo", singer ? [singer.id] : undefined);
     onClose();
     onPicked();
   };
