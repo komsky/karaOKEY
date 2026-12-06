@@ -10,6 +10,7 @@ mod tls;
 mod paths;
 mod redact;
 mod sidecar;
+mod updates;
 
 use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{Manager, RunEvent};
@@ -34,6 +35,7 @@ pub fn run() {
         .manage(analyzer::AnalyzerState::default())
         .manage(commands::SettingsLock::default())
         .manage(guests::GuestState::default())
+        .manage(updates::UpdateState::default())
         .setup(|app| {
             let handle = app.handle().clone();
             // Make sure the library folder exists and is reachable by convertFileSrc / plugin-fs.
@@ -82,6 +84,9 @@ pub fn run() {
             guests::guest_server_status,
             guests::guest_server_publish,
             guests::guest_mic_send,
+            updates::check_update,
+            updates::download_update,
+            updates::run_installer,
         ])
         .build(tauri::generate_context!())
         .expect("error while building KaraOKEY");

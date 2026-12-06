@@ -5,6 +5,7 @@ import { useLibraryStore } from "./state/library";
 import { installNav, focusFirst } from "./ui/nav";
 import { ToastHost } from "./ui/components";
 import { TopBar } from "./ui/TopBar";
+import { UpdateHost } from "./ui/updates";
 import { StageBackdrop } from "./ui/StageBackdrop";
 import { HighScoreBanner } from "./ui/HighScoreBanner";
 import { LibraryScreen } from "./ui/screens/LibraryScreen";
@@ -137,6 +138,7 @@ export default function App() {
     <div className="app">
       <StageBackdrop />
       <TopBar />
+      <UpdateHost />
       <main className="app__main" key={route.name} data-screen={route.name}>
         <Screen route={route} />
       </main>

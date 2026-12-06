@@ -36,6 +36,9 @@ Rust snake_case parameters). Errors reject with a plain string. Aligned with `sr
 | `guest_server_status` | – | `{ urls, port, micUrls, httpsPort? } \| null` | |
 | `guest_mic_send` | `{ phoneId, msg }` | `boolean` | relay one JSON object to a phone mic's socket (`{type:"mic-ping", id, t0}`, `{type:"mic-status", player?, slotLabel?, rttMs?}`); false if that phone is not connected |
 | `guest_server_publish` | `{ value: GuestPublicState }` (object or JSON string) | – | snapshot phones see (`src/platform/types.ts`). Songs may carry `coverPath` (absolute): replaced by `cover: "/cover/<n>?k=<hash>"`, only those files are served. Pushed to every WS client |
+| `check_update` | `{ force?: boolean }` | `{ available, version, currentVersion, notes, setupUrl, sizeBytes, publishedAt }` | `src/updates.rs`: GET `https://api.github.com/repos/komsky/karaOKEY/releases/tags/nightly` (User-Agent `KaraOKEY/<version>`, no auth, 20 s timeout). Version from the `KaraOKEY_<version>_<arch>-setup.exe` asset, compared as semver with the app version; `notes` = release body (CRLF -> LF). Cached 1 h (`force` skips). Rejects when offline / rate-limited (the UI stays silent) |
+| `download_update` | `{ url, expectedSize? }` | `string` saved path | only `https://github.com/komsky/karaOKEY/releases/download/<tag>/<file>.exe\|.msi` (owner/repo case-insensitive; no query, `..`, `%`, extra segments). Saves to Downloads (fallback `<app cache>/updates`) via `<file>.part`; emits `update-progress`; size must match Content-Length and `expectedSize` |
+| `run_installer` | `{ path }` | – | only the file the last `download_update` saved; Windows: starts it detached (`.msi` via `msiexec /i`, interactive), then the app exits after 0.4 s. Other OSes reject |
 
 ## Events
 - `analyzer-event` — payload = every stdout object that has an `"event"` key (e.g. `{event:"progress", jobId, stage, progress, message}`).
@@ -51,6 +54,7 @@ Rust snake_case parameters). Errors reject with a plain string. Aligned with `sr
 - `phone-mic` — phone mics (payload = `PhoneMicEvent` in `src/platform/types.ts`): `{type:"join", phoneId, name, slot}` (every
   `mic-hello`, phones repeat it every 5 s), `{type:"frames", phoneId, seq, frames:[{tPhone, hz, clarity, db}]}` (relayed as sent,
   max 128 per batch), `{type:"pong", phoneId, id, t0, t1, t2}`, `{type:"leave", phoneId}` (that phone's socket closed).
+- `update-progress` `{ received, total }` — `download_update` progress (bytes; `total` 0 if unknown), at most every 150 ms + once at the end.
 
 ## Guest server (`src/guests.rs`)
 - HTTP/1.1 on std threads + `tungstenite` + `if-addrs`; connections are `Connection: close` except `/ws`.

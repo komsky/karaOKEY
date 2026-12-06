@@ -1,0 +1,46 @@
+{
+  "url": "https://api.github.com/repos/komsky/karaOKEY/releases/123456",
+  "html_url": "https://github.com/komsky/karaOKEY/releases/tag/nightly",
+  "id": 123456,
+  "tag_name": "nightly",
+  "target_commitish": "abc123def456",
+  "name": "KaraOKEY nightly",
+  "draft": false,
+  "prerelease": true,
+  "created_at": "2026-12-06T18:01:02Z",
+  "published_at": "2026-12-06T18:20:11Z",
+  "author": {
+    "login": "github-actions[bot]",
+    "id": 41898282,
+    "type": "Bot"
+  },
+  "assets": [
+    {
+      "id": 1,
+      "name": "KaraOKEY_0.1.9_x64_en-US.msi",
+      "label": "",
+      "content_type": "application/octet-stream",
+      "state": "uploaded",
+      "size": 52345678,
+      "download_count": 3,
+      "created_at": "2026-12-06T18:19:00Z",
+      "updated_at": "2026-12-06T18:19:30Z",
+      "browser_download_url": "https://github.com/komsky/karaOKEY/releases/download/nightly/KaraOKEY_0.1.9_x64_en-US.msi"
+    },
+    {
+      "id": 2,
+      "name": "KaraOKEY_0.1.9_x64-setup.exe",
+      "label": "",
+      "content_type": "application/x-msdownload",
+      "state": "uploaded",
+      "size": 41234567,
+      "download_count": 7,
+      "created_at": "2026-12-06T18:19:40Z",
+      "updated_at": "2026-12-06T18:20:00Z",
+      "browser_download_url": "https://github.com/komsky/karaOKEY/releases/download/nightly/KaraOKEY_0.1.9_x64-setup.exe"
+    }
+  ],
+  "tarball_url": "https://api.github.com/repos/komsky/karaOKEY/tarball/nightly",
+  "zipball_url": "https://api.github.com/repos/komsky/karaOKEY/zipball/nightly",
+  "body": "## 0.1.9\r\n\r\n- Update notifications: KaraOKEY tells you when a new version is ready.\r\n- A \"What's new\" screen after each update.\r\n\r\n<!-- app-notes-end -->\r\n\r\n---\r\n\r\nAutomated Windows build of `claude/x` at `abc123def456`.\r\n"
+}

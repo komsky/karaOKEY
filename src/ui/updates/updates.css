@@ -1,0 +1,86 @@
+/* Update notifications (src/ui/updates) */
+.update-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  height: 2.6rem;
+  padding: 0 1rem;
+  border-radius: 999px;
+  border: 1px solid rgba(61, 224, 255, 0.4);
+  background: rgba(61, 224, 255, 0.08);
+  color: var(--p2-soft, #8beeff);
+  font-weight: 600;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.update-pill:hover,
+.update-pill:focus-visible {
+  background: rgba(61, 224, 255, 0.16);
+}
+.update-pill--floating {
+  position: fixed;
+  top: 1rem;
+  right: 1rem;
+  z-index: 40;
+}
+.update-pill__dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0.7rem currentColor;
+}
+.update-dialog__body,
+.whats-new__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+.update-dialog__meta,
+.update-dialog__hint {
+  color: var(--fg-2, rgba(255, 255, 255, 0.7));
+  font-size: var(--fs-sm);
+}
+.update-dialog__h {
+  font-size: var(--fs-md, 1.1rem);
+}
+.update-dialog__notes {
+  max-height: 40vh;
+  overflow: auto;
+  padding: 0.8rem 1rem;
+  border-radius: var(--r-md, 0.8rem);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line-1, rgba(255, 255, 255, 0.08));
+}
+.update-dialog__notes h4 {
+  margin: 0.4rem 0;
+}
+.update-dialog__notes ul,
+.whats-new__section ul {
+  margin: 0;
+  padding-left: 1.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.update-dialog__progress {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.update-dialog__error {
+  color: var(--danger, #ff6b6b);
+}
+.update-dialog__actions,
+.whats-new__actions {
+  justify-content: flex-end;
+}
+.whats-new__section h3 {
+  font-size: var(--fs-lg);
+  margin-bottom: 0.4rem;
+}
+.about-card__status {
+  font-size: var(--fs-sm);
+  color: var(--fg-2, rgba(255, 255, 255, 0.7));
+}

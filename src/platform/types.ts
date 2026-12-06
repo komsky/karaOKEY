@@ -245,4 +245,38 @@ export interface Platform {
   phoneMics?: PhoneMicHub;
   /** Optional: saved performance recordings (see RecordingsApi). */
   recordings?: RecordingsApi;
+  /** Optional: update notifications (desktop: GitHub nightly release; web: only a test mock). */
+  updates?: UpdatesApi;
+}
+
+/** A newer build on the rolling "nightly" release (see src-tauri/src/updates.rs). */
+export interface UpdateInfo {
+  /** true when `version` is newer than `currentVersion` */
+  available: boolean;
+  version: string;
+  currentVersion: string;
+  /** release body (Markdown) */
+  notes: string;
+  /** installer URL (always under https://github.com/komsky/karaOKEY/releases/download/) */
+  setupUrl: string;
+  sizeBytes: number;
+  /** ISO time */
+  publishedAt: string;
+}
+
+export interface UpdateProgress {
+  received: number;
+  /** 0 when unknown */
+  total: number;
+}
+
+export interface UpdatesApi {
+  /** version of the running app */
+  currentVersion(): Promise<string>;
+  /** look for a newer build (cached for an hour unless `force`); rejects when offline */
+  check(force?: boolean): Promise<UpdateInfo>;
+  /** download the installer; resolves with its saved path */
+  download(info: UpdateInfo, onProgress: (p: UpdateProgress) => void): Promise<string>;
+  /** start the downloaded installer and quit the app */
+  install(path: string): Promise<void>;
 }

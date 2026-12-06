@@ -1,0 +1,66 @@
+# What's new in KaraOKEY
+
+The newest version is at the top. The app shows the top section after an update, and the nightly
+download page uses it as its release notes. Keep it short and friendly: one line per change, written
+for singers, not developers.
+
+## 0.1.8
+
+- Your library now handles hundreds of songs smoothly, with favourites, playlists, quick filters and sorting.
+- Songs without artwork get colourful generated covers.
+- See the songs you sang recently right in the library.
+- Voice effects in your monitor, plus automatic mic delay and volume tuning while you sing.
+- A smarter guide vocal that steps in when you need it.
+- Text is bigger and easier to read from the sofa, and everything works with just a keyboard.
+
+## 0.1.7
+
+- KaraOKEY now speaks Polish as well as English, including the pages guests open on their phones.
+- Play with a gamepad or a TV remote: buttons move around the menus and on-screen hints show what to press.
+- One-click self-test and a diagnostics report to help when something does not work.
+- AI model downloads pick up where they left off after a dropped connection.
+
+## 0.1.6
+
+- Quick import: add a song faster when you do not need the best possible vocal separation.
+- Better handling of lines that are not actually sung in a song.
+- Use your phone as a microphone.
+- Record your performance and watch an instant replay of your best moment.
+- Duets are detected from Suno songs, and spoken or rap parts are marked as such.
+
+## 0.1.5
+
+- Lyrics fit the screen automatically and are easier to read on any background.
+- Songs can play a background video behind the lyrics.
+- Each song gets its own colour theme, pulsing with the beat.
+- The song editor learned duets, a spectrogram view and snapping notes to the melody.
+- Guests can join the party from their phones by scanning a QR code.
+- Practise at a slower speed without changing the pitch.
+
+## 0.1.4
+
+- High scores and singer profiles, plus a Practice button on every song.
+- New party modes: Pass the Mic teams, Blind round, First to N and a song wheel.
+- Much better word timing when a song is imported from a full mix.
+
+## 0.1.3
+
+- First-run setup wizard with a live mic check and a quick clap test to measure delay.
+- Make the whole interface bigger or smaller for your TV.
+- Practice mode: loop a line and slow it down.
+- Golden-note celebrations, a crowd meter and pitch coaching arrows while you sing.
+- Import Suno songs by link or from MP3s you downloaded.
+
+## 0.1.2
+
+- Suno import uses Suno's official download, with a clear message when your login is missing.
+
+## 0.1.1
+
+- Fixed Suno import on Windows.
+- The AI analyzer refreshes itself automatically after an app update.
+
+## 0.1.0
+
+- First Windows release: sing along with scrolling lyrics and live pitch, see your score, run a party
+  with a queue and leaderboard, edit songs, and turn Suno songs into karaoke with the AI analyzer.

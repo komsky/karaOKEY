@@ -8,6 +8,7 @@ import type { AnalyzerStatus, ImportProgress, ImportRequest, Platform } from "./
 import { NO_ANALYZER, buildEntry, pickChartFile, safeFolderName, sortEntries } from "./common";
 import { createWebGuests, createWebPhoneMics } from "./guests-web";
 import { createWebRecordings } from "./recordings-web";
+import { createWebUpdates } from "./updates-web";
 
 /* ------------------------------------------------------------- bundled fixtures */
 
@@ -338,4 +339,5 @@ export const webPlatform: Platform = {
   guests: createWebGuests(),
   phoneMics: createWebPhoneMics(),
   recordings: createWebRecordings(),
+  updates: createWebUpdates(),
 };

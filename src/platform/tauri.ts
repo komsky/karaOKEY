@@ -11,6 +11,7 @@ import { basename, buildEntry, joinPath, pickChartFile, safeFolderName, sortEntr
 import { fetchSunoInfoDirect } from "./suno";
 import { tauriGuests, tauriPhoneMics } from "./guests-tauri";
 import { createTauriRecordings } from "./recordings-tauri";
+import { tauriUpdates } from "./updates-tauri";
 
 /* ------------------------------------------------------------- small helpers */
 
@@ -268,6 +269,7 @@ export const tauriPlatform: Platform = {
   guests: tauriGuests,
   phoneMics: tauriPhoneMics,
   recordings: createTauriRecordings(() => tauriPlatform),
+  updates: tauriUpdates,
 };
 
 /** Desktop extras (not part of the Platform contract). */

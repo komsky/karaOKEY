@@ -90,6 +90,27 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release delete nightly --cleanup-tag --yes -R "${{ github.repository }}" || echo "no previous nightly"
 
+      # Release body = the top section of docs/CHANGELOG.md (the app shows everything above the
+      # <!-- app-notes-end --> marker in its update dialog), then the install instructions.
+      - name: Release notes from docs/CHANGELOG.md
+        run: |
+          {
+            awk '/^## /{n++} n==1' docs/CHANGELOG.md
+            echo
+            echo '<!-- app-notes-end -->'
+            echo
+            echo '---'
+            echo
+            echo "Automated Windows build of \`${GITHUB_REF_NAME}\` at \`${BUILD_SHA}\` (run #${GITHUB_RUN_NUMBER})."
+            echo
+            echo '**Install:** download `KaraOKEY_*_x64-setup.exe` below and run it (per-user install, no admin needed).'
+            echo 'Windows SmartScreen may warn because the installer is unsigned: click *More info* -> *Run anyway*.'
+            echo 'The `.msi` is an alternative installer for the same build. KaraOKEY also offers new builds itself (Settings -> About).'
+            echo
+            echo 'First run: open Settings -> **Set up AI analyzer** (downloads Python + AI packages once, a few GB).'
+          } > release-notes.md
+          cat release-notes.md
+
       - name: Publish nightly prerelease
         uses: softprops/action-gh-release@v2
         with:
@@ -98,14 +119,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           prerelease: true
           make_latest: false
-          body: |
-            Automated Windows build of `${{ github.ref_name }}` at `${{ env.BUILD_SHA }}` (run #${{ github.run_number }}).
-
-            **Install:** download `KaraOKEY_*_x64-setup.exe` below and run it (per-user install, no admin needed).
-            Windows SmartScreen may warn because the installer is unsigned: click *More info* -> *Run anyway*.
-            The `.msi` is an alternative installer for the same build.
-
-            First run: open Settings -> **Set up AI analyzer** (downloads Python + AI packages once, a few GB).
+          body_path: release-notes.md
           files: out/*
           fail_on_unmatched_files: true
 
