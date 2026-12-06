@@ -4,6 +4,13 @@ The newest version is at the top. The app shows the top section after an update,
 download page uses it as its release notes. Keep it short and friendly: one line per change, written
 for singers, not developers.
 
+## 0.1.10
+
+- Guests can sing along on their phones: lyrics light up word by word, in time with the TV.
+- The library opens faster on big collections and remembers your songs between launches.
+- The AI song import (vocal separation, lyric timing, melody) is now tested on Windows on every build.
+- Fixed song imports that could fail with a garbled-output error on some Windows PCs.
+
 ## 0.1.9
 
 - Tournament mode: 4 to 8 singers battle through a bracket to crown tonight's champion.
