@@ -67,8 +67,23 @@ def main(argv: list[str] | None = None) -> int:
 
         return main_serve()
 
+    # Native libraries (onnxruntime's "EP Error" banner, torch) print straight to fd 1. Keep the CLI's
+    # stdout clean JSON: give results their own handle and point fd 1 at stderr for everything else.
+    sys.stdout.flush()
+    try:
+        real_fd = sys.stdout.fileno() == 1
+    except (AttributeError, OSError, ValueError):
+        real_fd = False  # stdout is captured in-process (tests): leave it alone
+    if real_fd:
+        _result_out = os.fdopen(os.dup(1), "w", encoding="utf-8", buffering=1)
+        os.dup2(2, 1)
+        sys.stdout = sys.stderr
+    else:
+        _result_out = sys.stdout
+
     def emit(obj):
-        print(json.dumps(obj, ensure_ascii=False), flush=True)
+        _result_out.write(json.dumps(obj, ensure_ascii=False) + "\n")
+        _result_out.flush()
 
     if args.cmd == "ping":
         from .server import Server
