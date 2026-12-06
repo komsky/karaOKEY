@@ -45,7 +45,13 @@ export interface QueueItem {
   playerIds: string[];
   /** party rules frozen when the song starts (absent = classic) */
   rules?: RoundRules;
+  /** guest who asked for it from their phone (src/ui/guests) */
+  requestedBy?: string;
+  guestId?: string;
 }
+
+/** Extra fields for a queued song (guest requests). */
+export type QueueMeta = Pick<QueueItem, "requestedBy" | "guestId">;
 
 export interface PerfRecord {
   playerId: string;
@@ -107,7 +113,7 @@ interface PartyState {
   addPlayer(p?: Partial<PartyPlayer>): PartyPlayer;
   updatePlayer(id: string, patch: Partial<PartyPlayer>): void;
   removePlayer(id: string): void;
-  enqueue(songId: string, mode?: SingMode, playerIds?: string[]): void;
+  enqueue(songId: string, mode?: SingMode, playerIds?: string[], meta?: QueueMeta): void;
   updateItem(id: string, patch: Partial<QueueItem>): void;
   move(id: string, delta: number): void;
   dequeue(id: string): void;
@@ -175,10 +181,10 @@ export const useParty = create<PartyState>()(
           players: s.players.filter((p) => p.id !== id),
           queue: s.queue.map((q) => ({ ...q, playerIds: q.playerIds.filter((x) => x !== id) })),
         })),
-      enqueue(songId, mode = "solo", playerIds) {
+      enqueue(songId, mode = "solo", playerIds, meta) {
         const s = get();
         const ids = playerIds ?? rotation(s, neededPlayers(mode));
-        set({ queue: [...s.queue, { id: uid(), songId, mode, playerIds: ids }] });
+        set({ queue: [...s.queue, { id: uid(), songId, mode, playerIds: ids, ...(meta ?? {}) }] });
       },
       updateItem: (id, patch) => set((s) => ({ queue: s.queue.map((q) => (q.id === id ? { ...q, ...patch } : q)) })),
       move(id, delta) {

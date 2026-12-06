@@ -1,0 +1,183 @@
+/* Guests: reactions overlay (sing screen) + lobby panel. Sizes in rem/vmin for 10-foot UI. */
+.greact {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 60;
+  overflow: hidden;
+}
+.greact__item {
+  position: absolute;
+  bottom: -12vmin;
+  width: 9vmin;
+  height: 9vmin;
+  margin-left: -4.5vmin;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  filter: drop-shadow(0 0 1.6vmin currentColor) drop-shadow(0 0.4vmin 0.8vmin rgba(0, 0, 0, 0.6));
+  animation: greact-float 4.2s cubic-bezier(0.22, 0.7, 0.3, 1) forwards;
+}
+.greact__item svg {
+  width: 100%;
+  height: 100%;
+  flex: none;
+}
+.greact__name {
+  margin-top: 0.4vmin;
+  font: 700 1.9vmin/1 var(--font-display, sans-serif);
+  color: #fff;
+  white-space: nowrap;
+  text-shadow: 0 0.2vmin 0.6vmin rgba(0, 0, 0, 0.9);
+}
+.greact__item--heart { animation-name: greact-float, greact-beat; animation-duration: 4.2s, 0.6s; animation-iteration-count: 1, 6; }
+.greact__item--laugh svg { animation: greact-wobble 0.5s ease-in-out infinite alternate; }
+@keyframes greact-float {
+  0% { transform: translateY(0) scale(0.4); opacity: 0; }
+  12% { opacity: 1; transform: translateY(-14vh) scale(1.08); }
+  70% { opacity: 1; }
+  100% { transform: translateY(-78vh) scale(0.9); opacity: 0; }
+}
+@keyframes greact-beat {
+  50% { scale: 1.15; }
+}
+@keyframes greact-wobble {
+  from { rotate: -10deg; }
+  to { rotate: 10deg; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .greact__item { animation: greact-fade 4.2s linear forwards; bottom: 14vh; }
+  @keyframes greact-fade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+}
+.greact__skip {
+  position: absolute;
+  right: 2.4vmin;
+  bottom: 2.4vmin;
+  padding: 0.9vmin 1.8vmin;
+  border-radius: 99rem;
+  background: rgba(14, 11, 31, 0.82);
+  border: 1px solid rgba(255, 197, 61, 0.6);
+  color: #ffc53d;
+  font: 700 2vmin/1.2 var(--font-display, sans-serif);
+}
+
+/* ---------- lobby panel ---------- */
+.guestpanel {
+  margin-bottom: 1.6rem;
+}
+.guestpanel__off {
+  display: flex;
+  align-items: center;
+  gap: 1.6rem;
+  flex-wrap: wrap;
+}
+.guestpanel__off p {
+  flex: 1 1 20rem;
+  margin: 0;
+}
+.guestpanel__grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 0.9fr);
+  gap: 2rem;
+  align-items: start;
+}
+@media (max-aspect-ratio: 4/3) {
+  .guestpanel__grid { grid-template-columns: auto minmax(0, 1fr); }
+}
+.guestpanel__qr {
+  width: clamp(12rem, 22vmin, 22rem);
+  aspect-ratio: 1;
+  border-radius: 1.2rem;
+  background: #fff;
+  padding: 0.8rem;
+  box-shadow: 0 0 0 0.3rem rgba(61, 224, 255, 0.35), 0 0 3rem rgba(61, 224, 255, 0.25);
+}
+.guestpanel__qr img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  image-rendering: pixelated;
+}
+.guestpanel__main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  min-width: 0;
+}
+.guestpanel__scan {
+  font: 700 var(--fs-xl, 2rem)/1.1 var(--font-display, sans-serif);
+  margin: 0;
+}
+.guestpanel__url {
+  font: 700 var(--fs-lg, 1.4rem)/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color: #3de0ff;
+  word-break: break-all;
+  user-select: all;
+}
+.guestpanel__hint {
+  font-size: var(--fs-sm, 0.95rem);
+  margin: 0;
+}
+.guestpanel__side {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  min-width: 0;
+}
+.guestchips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.guestchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.8rem;
+  border-radius: 99rem;
+  background: rgba(255, 255, 255, 0.07);
+  font-weight: 600;
+}
+.guestchip::before {
+  content: "";
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: #7cf0a9;
+  box-shadow: 0 0 0.5rem #7cf0a9;
+}
+.guestchip.is-away { opacity: 0.55; }
+.guestchip.is-away::before { background: #8a86a8; box-shadow: none; }
+
+.gpending {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.8rem;
+  border-radius: 1rem;
+  background: rgba(255, 197, 61, 0.08);
+  border: 1px solid rgba(255, 197, 61, 0.35);
+}
+.gpending__head {
+  font-weight: 700;
+  color: #ffc53d;
+}
+.gpending__row {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+.gpending__text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qrow__req {
+  color: #ffc53d;
+  font-weight: 600;
+}

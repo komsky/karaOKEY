@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#0E0B1F" />
+<title>KaraOKEY · Join the party</title>
+<!--KARAOKEY:SERVER-->
+<!--
+  KaraOKEY phone page. Self-contained (no CDN). Served by the desktop guest server (src-tauri/src/guests.rs,
+  which injects window.KARAOKEY_SERVER=1 -> WebSocket /ws + HTTP /api fallback) and, in web/dev mode, by
+  vite at /guest.html (BroadcastChannel "karaokey-guests" to the host tab, see src/platform/guests-web.ts).
+-->
+<style>
+  :root {
+    --bg: #0e0b1f; --bg2: #171233; --card: rgba(255, 255, 255, 0.06); --line: rgba(255, 255, 255, 0.1);
+    --p1: #ff3d8b; --p2: #3de0ff; --gold: #ffc53d; --ok: #7cf0a9; --fire: #ff8a3d; --text: #f4f1ff; --mute: #a59fc8;
+    --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif; --ui: "Inter", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); font: 16px/1.4 var(--ui); }
+  body {
+    background: radial-gradient(120% 60% at 0% 0%, rgba(255, 61, 139, 0.22), transparent 60%),
+      radial-gradient(120% 60% at 100% 10%, rgba(61, 224, 255, 0.16), transparent 60%), var(--bg);
+    background-attachment: fixed; padding-bottom: calc(6.5rem + env(safe-area-inset-bottom));
+  }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  .hidden { display: none !important; }
+  .wrap { max-width: 34rem; margin: 0 auto; padding: 1rem 1rem 0; }
+  header { display: flex; align-items: center; gap: 0.6rem; padding: 0.4rem 0 0.8rem; }
+  .logo { font: 700 1.5rem/1 var(--display); letter-spacing: -0.02em; }
+  .logo b { color: var(--p1); }
+  .me { margin-left: auto; font-weight: 600; color: var(--mute); max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pill { font-size: 0.75rem; font-weight: 700; padding: 0.2rem 0.6rem; border-radius: 99rem; background: var(--card); color: var(--mute); white-space: nowrap; }
+  .pill.ok { color: var(--ok); } .pill.bad { color: var(--gold); }
+
+  /* join */
+  .join { min-height: 80vh; display: flex; flex-direction: column; justify-content: center; gap: 1rem; }
+  .join h1 { font: 700 2.4rem/1.05 var(--display); margin: 0; letter-spacing: -0.03em; }
+  .join h1 span { background: linear-gradient(90deg, var(--p1), var(--gold)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .join p { color: var(--mute); margin: 0; }
+  label.lbl { font-weight: 600; font-size: 0.9rem; color: var(--mute); }
+  .input { width: 100%; padding: 0.95rem 1rem; border-radius: 1rem; border: 2px solid var(--line); background: var(--bg2); font-size: 1.15rem; outline: none; }
+  .input:focus { border-color: var(--p2); }
+  .btn { border: 0; border-radius: 1rem; padding: 0.95rem 1.2rem; font-weight: 700; font-size: 1.05rem; background: var(--card); }
+  .btn.primary { background: linear-gradient(135deg, var(--p1), #ff6a5a); color: #fff; box-shadow: 0 0.4rem 1.6rem rgba(255, 61, 139, 0.35); }
+  .btn:disabled { opacity: 0.5; }
+
+  /* now */
+  .now { border-radius: 1.2rem; padding: 0.9rem; background: linear-gradient(135deg, rgba(255, 61, 139, 0.25), rgba(61, 224, 255, 0.12)); border: 1px solid rgba(255, 61, 139, 0.4); display: flex; gap: 0.8rem; align-items: center; margin-bottom: 0.9rem; }
+  .now .eyebrow { font-size: 0.72rem; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: var(--gold); }
+  .now .t { font: 700 1.2rem/1.15 var(--display); }
+  .now .s { color: var(--mute); font-size: 0.9rem; }
+  .now .info { flex: 1; min-width: 0; }
+  .skip { border: 1px solid rgba(255, 197, 61, 0.5); background: transparent; color: var(--gold); border-radius: 0.8rem; padding: 0.55rem 0.7rem; font-weight: 700; font-size: 0.85rem; white-space: nowrap; }
+  .skip:disabled { opacity: 0.6; }
+
+  /* tabs */
+  .tabs { display: flex; gap: 0.4rem; background: var(--card); padding: 0.3rem; border-radius: 1rem; margin-bottom: 0.8rem; }
+  .tab { flex: 1; border: 0; background: transparent; border-radius: 0.75rem; padding: 0.65rem; font-weight: 700; color: var(--mute); }
+  .tab[aria-selected="true"] { background: var(--bg2); color: var(--text); box-shadow: inset 0 -2px 0 var(--p2); }
+  .search { position: relative; margin-bottom: 0.7rem; }
+  .search svg { position: absolute; left: 0.9rem; top: 50%; translate: 0 -50%; width: 1.2rem; height: 1.2rem; color: var(--mute); }
+  .search .input { padding-left: 2.6rem; font-size: 1rem; }
+
+  /* lists */
+  ul.list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+  .row { display: flex; align-items: center; gap: 0.75rem; padding: 0.55rem; border-radius: 1rem; background: var(--card); }
+  .art { width: 3.4rem; height: 3.4rem; border-radius: 0.7rem; flex: none; object-fit: cover; background: linear-gradient(135deg, #3a2a6b, #1d1640); display: grid; place-items: center; font: 700 1.2rem var(--display); color: var(--mute); overflow: hidden; }
+  .info { flex: 1; min-width: 0; }
+  .title { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub { color: var(--mute); font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub .req { color: var(--gold); font-weight: 600; }
+  .add { border: 0; border-radius: 0.8rem; padding: 0.6rem 0.9rem; font-weight: 800; background: var(--p2); color: #08202a; min-width: 4.6rem; }
+  .add[data-state="queued"] { background: rgba(124, 240, 169, 0.16); color: var(--ok); }
+  .add[data-state="waiting"] { background: rgba(255, 197, 61, 0.16); color: var(--gold); }
+  .pos { width: 1.8rem; text-align: center; font: 700 1.1rem var(--display); color: var(--mute); flex: none; }
+  .mine { box-shadow: inset 0 0 0 2px rgba(61, 224, 255, 0.5); }
+  .empty { color: var(--mute); text-align: center; padding: 2rem 1rem; }
+
+  /* reactions */
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 0.7rem 1rem calc(0.7rem + env(safe-area-inset-bottom)); background: rgba(14, 11, 31, 0.92); backdrop-filter: blur(10px); border-top: 1px solid var(--line); display: flex; justify-content: center; gap: 0.7rem; z-index: 5; }
+  .react { width: 4.2rem; height: 4.2rem; border-radius: 1.2rem; border: 1px solid var(--line); background: var(--bg2); display: grid; place-items: center; transition: transform 0.1s; }
+  .react:active { transform: scale(0.9); }
+  .react svg { width: 2.3rem; height: 2.3rem; }
+  .fly { position: fixed; width: 2.6rem; height: 2.6rem; pointer-events: none; z-index: 9; animation: fly 1.1s ease-out forwards; }
+  @keyframes fly { to { transform: translateY(-40vh) scale(1.4); opacity: 0; } }
+
+  .toast { position: fixed; left: 50%; bottom: calc(6.4rem + env(safe-area-inset-bottom)); translate: -50% 0; background: var(--bg2); border: 1px solid var(--line); padding: 0.7rem 1rem; border-radius: 1rem; font-weight: 600; box-shadow: 0 0.6rem 2rem rgba(0, 0, 0, 0.5); max-width: 90vw; z-index: 10; transition: opacity 0.2s; }
+  .toast.err { border-color: rgba(255, 61, 139, 0.6); }
+  .closed { text-align: center; padding: 4rem 1rem; color: var(--mute); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">Kara<b>OKEY</b></div>
+    <span id="status" class="pill">Connecting</span>
+    <span id="me" class="me"></span>
+  </header>
+
+  <section id="join" class="join hidden" aria-label="Join">
+    <h1>Join the <span>party</span></h1>
+    <p>Pick songs, see who's up next and cheer the singers from your phone.</p>
+    <form id="joinForm" autocomplete="off">
+      <label class="lbl" for="name">Your name</label>
+      <input id="name" class="input" maxlength="20" placeholder="e.g. Ada" autocapitalize="words" enterkeyhint="go" />
+      <div style="height: 0.8rem"></div>
+      <button class="btn primary" style="width: 100%" type="submit">Join the party</button>
+    </form>
+  </section>
+
+  <section id="app" class="hidden" aria-label="Party">
+    <div id="now" class="now hidden" aria-label="Now singing">
+      <img id="nowArt" class="art" alt="" />
+      <div class="info">
+        <div class="eyebrow">Now singing</div>
+        <div id="nowTitle" class="t"></div>
+        <div id="nowSub" class="s"></div>
+      </div>
+      <button id="skip" class="skip" type="button">Vote skip</button>
+    </div>
+
+    <div class="tabs" role="tablist">
+      <button class="tab" role="tab" id="tabSongs" aria-selected="true" aria-controls="songs" type="button">Songs</button>
+      <button class="tab" role="tab" id="tabQueue" aria-selected="false" aria-controls="queue" type="button">Queue</button>
+    </div>
+
+    <div id="songs" role="tabpanel" aria-labelledby="tabSongs">
+      <div class="search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></svg>
+        <input id="q" class="input" type="search" placeholder="Search songs or artists" aria-label="Search songs" enterkeyhint="search" />
+      </div>
+      <ul id="songList" class="list" aria-label="Songs"></ul>
+    </div>
+    <div id="queue" role="tabpanel" aria-labelledby="tabQueue" class="hidden">
+      <ul id="queueList" class="list" aria-label="Queue"></ul>
+    </div>
+  </section>
+
+  <section id="closed" class="closed hidden">
+    <h2>The host closed guest access</h2>
+    <p>Thanks for singing along!</p>
+  </section>
+</div>
+
+<nav id="bar" class="bar hidden" aria-label="Reactions"></nav>
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  "use strict";
+  const SERVER = !!window.KARAOKEY_SERVER;
+  // one guest per browser on phones; one per tab in the browser preview
+  const store = SERVER ? localStorage : sessionStorage;
+  const $ = (id) => document.getElementById(id);
+  const ICONS = {
+    clap: { label: "Applause", color: "#FFC53D", svg: '<path fill="currentColor" d="M8.6 20.2 4.7 13.5a1.6 1.6 0 0 1 2.8-1.6l1.4 2.4-3.1-5.4a1.6 1.6 0 0 1 2.8-1.6l3.1 5.4-.7-1.2a1.6 1.6 0 0 1 2.8-1.6l2.7 4.6c1.6 2.8.7 6.4-2.1 8-2.4 1.4-5.3.6-6.6-2.3z"/><path d="M14.6 2.6l.6 2.2M19.2 4.2l-1.4 1.8M21.4 8.6l-2.2.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>' },
+    heart: { label: "Love it", color: "#FF3D8B", svg: '<path fill="currentColor" d="M12 20.5s-7.5-4.6-9.3-9.2C1.4 8 3.4 4.5 6.9 4.5c2 0 3.4 1.1 5.1 3 1.7-1.9 3.1-3 5.1-3 3.5 0 5.5 3.5 4.2 6.8-1.8 4.6-9.3 9.2-9.3 9.2z"/>' },
+    fire: { label: "On fire", color: "#FF8A3D", svg: '<path fill="currentColor" d="M12 22c-4 0-7-2.8-7-6.6 0-3.2 2-5.4 3.8-7.3.4 1.6 1.2 2.7 2.3 3.2C11 7.6 12.3 4.4 15 2c.2 3 1.5 4.7 2.7 6.3 1.2 1.6 2.3 3.2 2.3 5.6C20 18.7 16.6 22 12 22z"/><path fill="#fff" fill-opacity=".55" d="M12 20c-1.7 0-3-1.2-3-2.8 0-1.5 1-2.5 2-3.6.3 1 .8 1.5 1.4 1.7.2-1.4.8-2.6 1.9-3.6.2 1.4.8 2.2 1.3 3 .5.7.9 1.4.9 2.4C16.5 18.8 14.6 20 12 20z"/>' },
+    laugh: { label: "Ha ha", color: "#3DE0FF", svg: '<circle cx="12" cy="12" r="9.5" fill="currentColor"/><path d="M7.3 9.6q1.4-1.8 2.8 0M13.9 9.6q1.4-1.8 2.8 0" fill="none" stroke="#0E0B1F" stroke-width="1.8" stroke-linecap="round"/><path d="M6.8 13h10.4a5.2 5.2 0 0 1-10.4 0z" fill="#0E0B1F"/>' },
+  };
+
+  let guestId = store.getItem("karaokey.guestId") || "";
+  if (!SERVER && !guestId) {
+    guestId = "w" + Math.random().toString(36).slice(2, 12);
+    store.setItem("karaokey.guestId", guestId);
+  }
+  let name = store.getItem("karaokey.guestName") || "";
+  let joined = false;
+  let state = null;
+  let tab = "songs";
+  let query = "";
+  let skipped = "";
+  let rid = 1;
+
+  /* ---------------- UI helpers */
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k === "class") el.className = v;
+      else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v === true ? "" : String(v));
+    }
+    for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    return el;
+  }
+  let toastTimer;
+  function toast(text, err) {
+    const t = $("toast");
+    t.textContent = text;
+    t.className = "toast" + (err ? " err" : "");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.add("hidden"), 2600);
+  }
+  function setStatus(text, cls) {
+    const s = $("status");
+    s.textContent = text;
+    s.className = "pill " + (cls || "");
+  }
+  const fold = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/ł/g, "l").replace(/Ł/g, "L").toLowerCase();
+  const fmt = (sec) => (sec ? Math.floor(sec / 60) + ":" + String(Math.round(sec % 60)).padStart(2, "0") : "");
+  function art(song) {
+    if (song && song.cover) return h("img", { class: "art", src: song.cover, alt: "", loading: "lazy" });
+    const initials = (song && song.title ? song.title : "?").trim().slice(0, 1).toUpperCase();
+    return h("div", { class: "art", "aria-hidden": "true" }, initials);
+  }
+
+  /* ---------------- transport */
+  let ws = null;
+  let wsOpen = false;
+  let backoff = 500;
+  let bc = null;
+  let poll = null;
+
+  function onMessage(m) {
+    if (!m || typeof m !== "object") return;
+    if (m.type === "state") {
+      state = m.state || {};
+      if (!SERVER) setStatus("Connected", "ok");
+      render();
+    } else if (m.type === "ack") onAck(m);
+    else if (m.type === "closed") {
+      $("app").classList.add("hidden");
+      $("bar").classList.add("hidden");
+      $("join").classList.add("hidden");
+      $("closed").classList.remove("hidden");
+      setStatus("Closed", "bad");
+    }
+  }
+
+  function send(msg) {
+    const full = Object.assign({ guestId: guestId || undefined, name: name || undefined, rid: rid++ }, msg);
+    if (!SERVER) {
+      bc.postMessage(Object.assign({ dir: "g2h" }, full));
+      return;
+    }
+    if (wsOpen) {
+      ws.send(JSON.stringify(full));
+      return;
+    }
+    // WebSocket down (flaky Wi-Fi, proxy): plain HTTP POST
+    fetch("/api/" + full.type, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(full) })
+      .then((r) => r.json())
+      .then((r) => onAck(Object.assign({ type: "ack", for: full.type }, r)))
+      .catch(() => toast("No connection to the TV. Same Wi-Fi?", true));
+  }
+
+  function connectWs() {
+    const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws";
+    try {
+      ws = new WebSocket(url);
+    } catch (e) {
+      return retry();
+    }
+    ws.onopen = () => {
+      wsOpen = true;
+      backoff = 500;
+      setStatus("Connected", "ok");
+      stopPoll();
+      if (name) send({ type: "join" });
+    };
+    ws.onmessage = (e) => {
+      try {
+        onMessage(JSON.parse(e.data));
+      } catch (err) {
+        /* ignore */
+      }
+    };
+    ws.onclose = () => {
+      wsOpen = false;
+      setStatus("Reconnecting", "bad");
+      startPoll();
+      retry();
+    };
+    ws.onerror = () => {};
+  }
+  function retry() {
+    setTimeout(connectWs, backoff);
+    backoff = Math.min(backoff * 2, 8000);
+  }
+  function startPoll() {
+    if (poll) return;
+    poll = setInterval(() => {
+      fetch("/api/state", { cache: "no-store" })
+        .then((r) => r.json())
+        .then((s) => onMessage({ type: "state", state: s }))
+        .catch(() => {});
+    }, 4000);
+  }
+  function stopPoll() {
+    clearInterval(poll);
+    poll = null;
+  }
+
+  function connect() {
+    if (SERVER) return connectWs();
+    if (typeof BroadcastChannel === "undefined") return setStatus("Unsupported browser", "bad");
+    bc = new BroadcastChannel("karaokey-guests");
+    bc.onmessage = (e) => {
+      const m = e.data;
+      if (!m || m.dir !== "h2g") return;
+      if (m.type === "ack" && m.to !== guestId) return;
+      onMessage(m);
+    };
+    setStatus("Waiting for the TV", "bad");
+    bc.postMessage({ dir: "g2h", type: "hello", guestId });
+    if (name) send({ type: "join" });
+    addEventListener("pagehide", () => bc.postMessage({ dir: "g2h", type: "leave", guestId, name }));
+  }
+
+  function onAck(m) {
+    if (m.for === "join") {
+      if (m.ok === false) return toast(m.error || "Could not join", true);
+      if (m.guestId) {
+        guestId = m.guestId;
+        store.setItem("karaokey.guestId", guestId);
+      }
+      if (m.name) name = m.name;
+      store.setItem("karaokey.guestName", name);
+      if (!joined) {
+        joined = true;
+        showApp();
+      }
+      return;
+    }
+    if (m.ok === false) return toast(m.error || "Something went wrong", true);
+    if (m.for === "request") toast(state && state.approvals ? "Sent! The host will add it soon." : "Added to the queue!");
+    else if (m.for === "skip") toast("Vote counted. The host decides.");
+  }
+
+  /* ---------------- screens */
+  function showJoin() {
+    $("join").classList.remove("hidden");
+    $("app").classList.add("hidden");
+    $("bar").classList.add("hidden");
+    $("name").value = name;
+    setTimeout(() => $("name").focus(), 50);
+  }
+  function showApp() {
+    $("join").classList.add("hidden");
+    $("app").classList.remove("hidden");
+    $("bar").classList.remove("hidden");
+    $("me").textContent = name;
+    render();
+  }
+
+  $("joinForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const n = $("name").value.trim();
+    if (!n) return toast("Tell us your name", true);
+    name = n.slice(0, 20);
+    send({ type: "join" });
+  });
+  $("q").addEventListener("input", (e) => {
+    query = e.target.value;
+    renderSongs();
+  });
+  for (const [id, t] of [["tabSongs", "songs"], ["tabQueue", "queue"]]) {
+    $(id).addEventListener("click", () => {
+      tab = t;
+      render();
+    });
+  }
+  $("skip").addEventListener("click", () => {
+    if (!state || !state.now) return;
+    skipped = state.now.id;
+    send({ type: "skip" });
+    render();
+  });
+
+  const bar = $("bar");
+  for (const [kind, meta] of Object.entries(ICONS)) {
+    const b = h("button", { class: "react", type: "button", "aria-label": meta.label, style: "color:" + meta.color });
+    b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + meta.svg + "</svg>";
+    b.addEventListener("click", () => {
+      send({ type: "reaction", kind });
+      const r = b.getBoundingClientRect();
+      const f = h("div", { class: "fly", style: "left:" + (r.left + r.width / 2 - 20) + "px;top:" + (r.top - 10) + "px;color:" + meta.color });
+      f.innerHTML = '<svg viewBox="0 0 24 24">' + meta.svg + "</svg>";
+      document.body.append(f);
+      setTimeout(() => f.remove(), 1200);
+      if (navigator.vibrate) navigator.vibrate(12);
+    });
+    bar.append(b);
+  }
+
+  /* ---------------- render */
+  function songById(id) {
+    return (state && state.songs ? state.songs : []).find((s) => s.id === id);
+  }
+  function myStatus(songId) {
+    if (!state) return "";
+    if ((state.pending || []).some((p) => p.songId === songId && p.guestId === guestId)) return "waiting";
+    if ((state.queue || []).some((q) => q.songId === songId && q.guestId === guestId)) return "queued";
+    return "";
+  }
+
+  function render() {
+    if (!joined) return;
+    const now = state && state.now;
+    $("now").classList.toggle("hidden", !now);
+    if (now) {
+      const s = songById(now.songId);
+      const img = $("nowArt");
+      if (s && s.cover) {
+        img.src = s.cover;
+        img.classList.remove("hidden");
+      } else img.classList.add("hidden");
+      $("nowTitle").textContent = now.title;
+      $("nowSub").textContent = [(now.singers || []).length ? now.singers.join(" & ") + " on the mic" : "", now.artist].filter(Boolean).join(" · ");
+      const votes = state.skip ? state.skip.votes : 0;
+      const mine = skipped === now.id;
+      $("skip").disabled = mine;
+      $("skip").textContent = mine ? "Voted" + (votes ? " · " + votes : "") : "Vote skip" + (votes ? " · " + votes : "");
+    }
+    const qn = (state && state.queue ? state.queue.length : 0) + (state && state.pending ? state.pending.length : 0);
+    $("tabQueue").textContent = "Queue" + (qn ? " (" + qn + ")" : "");
+    $("tabSongs").setAttribute("aria-selected", String(tab === "songs"));
+    $("tabQueue").setAttribute("aria-selected", String(tab === "queue"));
+    $("songs").classList.toggle("hidden", tab !== "songs");
+    $("queue").classList.toggle("hidden", tab !== "queue");
+    renderSongs();
+    renderQueue();
+  }
+
+  function renderSongs() {
+    const list = $("songList");
+    if (!state) {
+      list.replaceChildren(h("li", { class: "empty" }, "Waiting for the TV..."));
+      return;
+    }
+    const terms = fold(query).split(/\s+/).filter(Boolean);
+    const songs = (state.songs || []).filter((s) => {
+      const hay = fold(s.title + " " + s.artist + " " + (s.language || ""));
+      return terms.every((t) => hay.includes(t));
+    });
+    if (!songs.length) {
+      list.replaceChildren(h("li", { class: "empty" }, query ? "No songs match “" + query + "”" : "The library is empty"));
+      return;
+    }
+    list.replaceChildren(
+      ...songs.slice(0, 300).map((s) => {
+        const st = myStatus(s.id);
+        const btn = h(
+          "button",
+          { class: "add", type: "button", "data-state": st || "add", "aria-label": (st === "queued" ? "Queued: " : st === "waiting" ? "Waiting: " : "Add ") + s.title },
+          st === "queued" ? "Queued" : st === "waiting" ? "Waiting" : "Add",
+        );
+        btn.addEventListener("click", () => {
+          if (st) return toast(st === "queued" ? "Already in the queue" : "Waiting for the host");
+          send({ type: "request", songId: s.id });
+        });
+        return h(
+          "li",
+          { class: "row" },
+          art(s),
+          h("div", { class: "info" }, h("div", { class: "title" }, s.title), h("div", { class: "sub" }, [s.artist, fmt(s.durationSec), s.duet ? "Duet" : ""].filter(Boolean).join(" · "))),
+          btn,
+        );
+      }),
+    );
+  }
+
+  function renderQueue() {
+    const list = $("queueList");
+    const items = [];
+    const q = (state && state.queue) || [];
+    q.forEach((it, i) => {
+      const s = songById(it.songId);
+      items.push(
+        h(
+          "li",
+          { class: "row" + (it.guestId === guestId ? " mine" : "") },
+          h("span", { class: "pos" }, i === 0 ? "1" : String(i + 1)),
+          art(s || it),
+          h(
+            "div",
+            { class: "info" },
+            h("div", { class: "title" }, it.title),
+            h("div", { class: "sub" }, (it.singers || []).join(" & ") || it.artist, it.requestedBy ? h("span", { class: "req" }, " · requested by " + it.requestedBy) : ""),
+          ),
+        ),
+      );
+    });
+    for (const p of (state && state.pending) || []) {
+      items.push(
+        h(
+          "li",
+          { class: "row" + (p.guestId === guestId ? " mine" : "") },
+          h("span", { class: "pos" }, "?"),
+          art(songById(p.songId) || p),
+          h("div", { class: "info" }, h("div", { class: "title" }, p.title), h("div", { class: "sub" }, h("span", { class: "req" }, p.name + " asked · waiting for the host"))),
+        ),
+      );
+    }
+    if (!items.length) items.push(h("li", { class: "empty" }, "The queue is empty. Add a song!"));
+    list.replaceChildren(...items);
+  }
+
+  /* ---------------- go */
+  connect();
+  if (name) {
+    // re-join silently; the ack shows the app (WS mode joins on open)
+    joined = true;
+    showApp();
+  } else showJoin();
+})();
+</script>
+</body>
+</html>

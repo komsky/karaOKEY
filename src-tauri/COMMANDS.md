@@ -29,11 +29,31 @@ Rust snake_case parameters). Errors reject with a plain string. Aligned with `sr
 | `analyzer_setup` | – | same shape as status (rejects on failure) | streams `analyzer-log` events; see below |
 | `analyzer_call` | `{ method, params }` | JSON-RPC `result` | rejects with `error.message`; no timeout (imports take minutes). Starts the sidecar on demand, restarts it if it died |
 | `analyzer_stop` | – | – | closes stdin, kills after 1.5 s |
+| `guest_server_start` | `{ port? }` | `{ urls: string[], port }` | LAN guest server on `0.0.0.0:<port>` (default 7878; if busy the next 10 ports, then any free port). Returns the running one if already started (unless another `port` is asked). `urls` = `http://<ip>:<port>/` per LAN IPv4 (default-route interface first, then 192.168.x, 10.x, 172.16.x; link-local/loopback skipped; `127.0.0.1` if none) |
+| `guest_server_stop` | – | – | closes the listener and every phone socket (also on app exit) |
+| `guest_server_status` | – | `{ urls, port } \| null` | |
+| `guest_server_publish` | `{ value: GuestPublicState }` (object or JSON string) | – | snapshot phones see (`src/platform/types.ts`). Songs may carry `coverPath` (absolute): replaced by `cover: "/cover/<n>?k=<hash>"`, only those files are served. Pushed to every WS client |
 
 ## Events
 - `analyzer-event` — payload = every stdout object that has an `"event"` key (e.g. `{event:"progress", jobId, stage, progress, message}`).
 - `analyzer-log` — payload = string; sidecar stderr lines, non-JSON stdout lines, and `uv sync` output during setup.
   Also appended to `%LOCALAPPDATA%\KaraOKEY\logs\analyzer.log`.
+
+- `guest-join` `{guestId, name}`, `guest-leave` `{guestId, name}` (last WebSocket of that guest closed),
+  `guest-request` `{guestId, name, songId, requestId}` (songId checked against the published songs),
+  `guest-reaction` `{guestId, name, kind: "clap"|"heart"|"fire"|"laugh"}` (max 5/s per guest), `guest-skip` `{guestId, name}`.
+
+## Guest server (`src/guests.rs`)
+- Plain HTTP/1.1 on std threads + `tungstenite` (no TLS, no ring) + `if-addrs`; connections are `Connection: close` except `/ws`.
+- Routes: `GET /` (also `/guest.html`) = `public/guest.html` embedded with `include_str!` (the marker
+  `<!--KARAOKEY:SERVER-->` becomes `window.KARAOKEY_SERVER=1`), `GET /api/state`, `GET /api/ping`,
+  `POST /api/join|request|reaction|skip` (JSON body `{guestId?, name?, songId?, kind?}` -> `{ok, ...}` or 400 `{ok:false, error}`),
+  `GET /cover/<n>`, `GET /ws`.
+- WebSocket: server sends `{type:"state", state}` on connect and on every publish; client sends `{type:"join"|"request"|"reaction"|"skip", ...}`
+  (guestId remembered per socket after join), server answers `{type:"ack", for, ok, rid?, guestId?, requestId?, error?}`.
+- Names: control chars dropped, spaces collapsed, max 20 chars. Bodies max 64 KB, 96 sockets max.
+- Windows: the first bind on `0.0.0.0` triggers the Windows Defender Firewall prompt; the lobby tells the host to allow Private networks.
+- Tests: `cargo test guests` (ephemeral port: page, state + covers, POST actions, WS round-trip, stop frees the port).
 
 ## Analyzer runtime
 - Bundled resources: `resources/analyzer/` (copy of `analyzer/` made by `scripts/prepare-resources.mjs`) and

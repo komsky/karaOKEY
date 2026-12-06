@@ -39,3 +39,13 @@ Settings key `sunoToken` (if set) is passed to the analyzer `import` call.
 Optional `Platform.sunoInfo(urls)` / `audioInfo(paths)` (desktop only; analyzer `suno_info` / `audio_info`, with a
 direct Suno clip-API fallback in `suno.ts`) feed the import screen's file-to-link matching. An `ImportRequest` may carry
 both `sunoUrl` and `audioPath`: metadata from Suno, audio from the user's downloaded file.
+
+## Guests on phones (`platform.guests?: GuestServerApi`, optional)
+`start(port?) -> {urls, port}`, `stop()`, `publish(state: GuestPublicState)`, `onEvent(handler) -> unsubscribe` with
+`GuestEvent` = `join | leave | request | reaction | skip` (types in `types.ts`).
+- Desktop (`guests-tauri.ts`): Tauri commands `guest_server_start|stop|status|publish`, events `guest-join|leave|request|reaction|skip`
+  (see `src-tauri/COMMANDS.md`, "Guest server"). Phones open `http://<lan-ip>:7878/`.
+- Web/dev (`guests-web.ts`): BroadcastChannel `karaokey-guests` mock with the same checks; the phone page is `/guest.html`
+  (`public/guest.html`, the same file the desktop server embeds) opened in another tab of the same origin.
+- App side: `src/ui/guests` (`useGuests` store + publishing bridge, lobby `GuestPanel`, `GuestReactions` overlay).
+  The stage may subscribe to reactions with `onGuestReaction(fn)` or read `useGuests.getState().reactions`.

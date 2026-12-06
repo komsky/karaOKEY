@@ -9,6 +9,7 @@ import type { SongEntry } from "../chart/types";
 import type { AnalyzerStatus, AudioFileInfo, ImportProgress, ImportRequest, Platform, SunoClipInfo } from "./types";
 import { basename, buildEntry, joinPath, pickChartFile, safeFolderName, sortEntries } from "./common";
 import { fetchSunoInfoDirect } from "./suno";
+import { tauriGuests } from "./guests-tauri";
 
 /* ------------------------------------------------------------- small helpers */
 
@@ -255,6 +256,7 @@ export const tauriPlatform: Platform = {
   async openLibraryDir() {
     await invoke("open_path", { path: await libDir() });
   },
+  guests: tauriGuests,
 };
 
 /** Desktop extras (not part of the Platform contract). */

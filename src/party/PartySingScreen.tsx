@@ -5,6 +5,7 @@ import { SingScreen, type PlayerSetup } from "../ui/deps";
 import type { StageProgress } from "../stage";
 import { useParty, type PartyPlayer } from "../state/party";
 import { IconTrophy } from "../ui/Icons";
+import { GuestReactions } from "../ui/guests";
 import {
   TEAMS,
   TEAM_IDS,
@@ -84,6 +85,7 @@ export function PartySingScreen({ entry, players, onFinish, onQuit, practice }: 
           {won && <Victory winner={won} target={rules.target!} />}
         </div>
       )}
+      <GuestReactions />
     </>
   );
 }

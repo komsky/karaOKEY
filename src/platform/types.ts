@@ -64,6 +64,71 @@ export interface AnalyzerStatus {
   message?: string;
 }
 
+/* ------------------------------------------------------------------ guests (phones on the LAN) */
+
+export type GuestReactionKind = "clap" | "heart" | "fire" | "laugh";
+export const GUEST_REACTIONS: GuestReactionKind[] = ["clap", "heart", "fire", "laugh"];
+
+/** What a phone did. Desktop: Tauri events `guest-join|leave|request|reaction|skip`; web: BroadcastChannel. */
+export type GuestEvent =
+  | { type: "join"; guestId: string; name: string }
+  | { type: "leave"; guestId: string; name: string }
+  | { type: "request"; guestId: string; name: string; songId: string; requestId: string }
+  | { type: "reaction"; guestId: string; name: string; kind: GuestReactionKind }
+  | { type: "skip"; guestId: string; name: string };
+
+export interface GuestServerInfo {
+  /** phone URLs (one per LAN IPv4 address, best guess first) */
+  urls: string[];
+  port: number;
+}
+
+export interface GuestSong {
+  id: string;
+  title: string;
+  artist: string;
+  durationSec?: number;
+  duet?: boolean;
+  language?: string;
+  /** URL the phone can load (web mode); the desktop server replaces it from coverPath */
+  cover?: string;
+  /** desktop: absolute cover path, served as /cover/<n> and never shown to phones */
+  coverPath?: string;
+}
+
+export interface GuestQueueItem {
+  id: string;
+  songId: string;
+  title: string;
+  artist: string;
+  singers: string[];
+  requestedBy?: string;
+  guestId?: string;
+}
+
+/** Snapshot the host publishes for phones (`guest_server_publish`). */
+export interface GuestPublicState {
+  v: 1;
+  approvals: boolean;
+  songs: GuestSong[];
+  now?: GuestQueueItem | null;
+  queue: GuestQueueItem[];
+  /** requests waiting for the host (approvals on) */
+  pending: { requestId: string; songId: string; title: string; artist: string; name: string; guestId: string }[];
+  skip?: { votes: number; voters: string[] };
+  /** filled in by the server: number of guests who joined */
+  guests?: number;
+}
+
+export interface GuestServerApi {
+  /** Start (or return the running) server. Desktop binds 0.0.0.0:<port> (default 7878). */
+  start(port?: number): Promise<GuestServerInfo>;
+  stop(): Promise<void>;
+  publish(state: GuestPublicState): Promise<void>;
+  /** subscribe to phone events; returns unsubscribe */
+  onEvent(handler: (e: GuestEvent) => void): () => void;
+}
+
 export interface Platform {
   kind: "tauri" | "web";
   /** list songs in library folder(s) */
@@ -96,4 +161,6 @@ export interface Platform {
   /** where the library lives */
   libraryDir(): Promise<string>;
   openLibraryDir(): Promise<void>;
+  /** Optional: LAN server so guests can join from their phones (desktop: real server; web: BroadcastChannel mock). */
+  guests?: GuestServerApi;
 }

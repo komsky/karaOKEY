@@ -4,6 +4,7 @@
 
 mod analyzer;
 mod commands;
+mod guests;
 mod paths;
 
 use tauri::webview::{PermissionKind, PermissionResponse};
@@ -28,6 +29,7 @@ pub fn run() {
         })
         .manage(analyzer::AnalyzerState::default())
         .manage(commands::SettingsLock::default())
+        .manage(guests::GuestState::default())
         .setup(|app| {
             let handle = app.handle().clone();
             // Make sure the library folder exists and is reachable by convertFileSrc / plugin-fs.
@@ -69,6 +71,10 @@ pub fn run() {
             analyzer::analyzer_setup,
             analyzer::analyzer_call,
             analyzer::analyzer_stop,
+            guests::guest_server_start,
+            guests::guest_server_stop,
+            guests::guest_server_status,
+            guests::guest_server_publish,
         ])
         .build(tauri::generate_context!())
         .expect("error while building KaraOKEY");
@@ -76,6 +82,7 @@ pub fn run() {
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
             handle.state::<analyzer::AnalyzerState>().stop();
+            handle.state::<guests::GuestState>().stop();
         }
     });
 }

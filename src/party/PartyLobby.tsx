@@ -10,6 +10,7 @@ import { StatusBadge } from "../ui/SongCard";
 import { IconDown, IconEdit, IconMic, IconPlus, IconTrash, IconTrophy, IconUp, IconUsers, IconQueue, IconSearch, IconPlay, IconSwords, IconDuet } from "../ui/Icons";
 import { useMics, micOptions, DIFFICULTY_OPTIONS, CHANNEL_OPTIONS } from "../ui/hooks";
 import { ModePicker } from "./ModePicker";
+import { GuestPanel, PendingRequests } from "../ui/guests";
 import { SongWheel } from "./SongWheel";
 import { TEAMS, TEAM_IDS, modeInfo, raceName, splitTeams, teamTotals, type TeamId } from "./logic";
 import "./party.css";
@@ -62,6 +63,8 @@ export function PartyLobby() {
       </div>
 
       <ModePicker onSpin={() => (players.length ? setWheel(true) : toast("Add a singer first", "warn"))} />
+
+      <GuestPanel />
 
       <div className="party__cols">
         {/* Singers */}
@@ -122,6 +125,7 @@ export function PartyLobby() {
             <span className="muted">{queue.length}</span>
           </div>
           <div className="party__list">
+            <PendingRequests />
             {queue.length === 0 && (
               <p className="muted party__hint">
                 {mode === "wheel" ? "No queue needed: the wheel picks the songs. Add some anyway if you have requests." : "No songs yet. Add a few from the library; the singers rotate automatically."}
@@ -285,6 +289,7 @@ function QueueRow({ item, index, last, players, onEdit, teams }: { item: QueueIt
               </span>
             ))}
             {!teams && <span className="muted"> · {MODE_LABEL[item.mode]}</span>}
+            {item.requestedBy && <span className="qrow__req"> · requested by {item.requestedBy}</span>}
           </span>
         </span>
         {index === 0 && <span className="qrow__next">NEXT</span>}
