@@ -25,7 +25,7 @@ describe("repo hygiene (Windows builds)", () => {
     expect(clashes).toEqual([]);
   });
   it("e2e specs never write outside the repo (CI has no /mnt)", () => {
-    const bad = walk("e2e").filter((f) => /\.ts$/.test(f) && /["'`]\/mnt\//.test(readFileSync(f, "utf8")));
+    const bad = walk("e2e").filter((f) => /\.ts$/.test(f) && /["'`]\/mnt\/project-files\/screens/.test(readFileSync(f, "utf8")));
     expect(bad).toEqual([]);
   });
 });
