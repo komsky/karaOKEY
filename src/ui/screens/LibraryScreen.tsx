@@ -93,6 +93,7 @@ export function LibraryScreen() {
       if (card) focusEl(card);
     }
     if (perf.gridRenderMs === undefined && perf.listSongsMs !== undefined) {
+      performance.mark?.("kk:library-interactive");
       const t0 = perf.listSongsDoneAt ?? performance.now();
       // rAF + a macrotask after it ~ the first frame with the grid painted
       requestAnimationFrame(() => setTimeout(() => (perf.gridPaintMs = Math.round((performance.now() - t0) * 10) / 10), 0));

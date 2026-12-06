@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { Suspense, useEffect } from "react";
 import { useRouter, isImmersive, type Route } from "./state/router";
 import { useSettings, uiScaleFactor } from "./state/settings";
 import { useLibraryStore } from "./state/library";
@@ -9,14 +9,8 @@ import { UpdateHost } from "./ui/updates";
 import { StageBackdrop } from "./ui/StageBackdrop";
 import { HighScoreBanner } from "./ui/HighScoreBanner";
 import { LibraryScreen } from "./ui/screens/LibraryScreen";
-import { ImportScreen } from "./ui/screens/ImportScreen";
-import { SettingsScreen } from "./ui/screens/SettingsScreen";
-import { SetupWizard } from "./ui/screens/SetupWizard";
-import { MicCheckScreen } from "./ui/screens/MicCheckScreen";
-import { PartyLobby } from "./party/PartyLobby";
-import { NextUpScreen } from "./party/NextUpScreen";
-import { LeaderboardScreen } from "./party/LeaderboardScreen";
-import { PartySingScreen } from "./party/PartySingScreen";
+import { lazyScreen, prefetchScreens } from "./ui/lazy";
+import { ScreenLoading } from "./ui/ScreenLoading";
 import { AchievementToasts } from "./party/Achievements";
 import { SingScreen, ResultsScreen, EditorScreen, platform } from "./ui/deps";
 import { singFinished, singQuit, resultsContinue, editorClosed } from "./state/flow";
@@ -27,6 +21,21 @@ import { useControllerInput } from "./input";
 import "./ui/ui.css";
 import "./ui/app.css";
 import { t } from "./i18n";
+
+// startup timeline (docs/performance.md): the startup bundle is evaluated
+if (typeof performance !== "undefined") performance.mark?.("kk:app-eval");
+// start reading the song list now, in parallel with the first render (the mount effect reuses it)
+if (typeof window !== "undefined") void useLibraryStore.getState().refresh();
+
+// every screen but the library is its own chunk (prefetched when idle; see ui/lazy.ts)
+const ImportScreen = lazyScreen(() => import("./ui/screens/ImportScreen"), "ImportScreen");
+const SettingsScreen = lazyScreen(() => import("./ui/screens/SettingsScreen"), "SettingsScreen");
+const SetupWizard = lazyScreen(() => import("./ui/screens/SetupWizard"), "SetupWizard", false);
+const MicCheckScreen = lazyScreen(() => import("./ui/screens/MicCheckScreen"), "MicCheckScreen", false);
+const PartyLobby = lazyScreen(() => import("./party/PartyLobby"), "PartyLobby");
+const NextUpScreen = lazyScreen(() => import("./party/NextUpScreen"), "NextUpScreen");
+const LeaderboardScreen = lazyScreen(() => import("./party/LeaderboardScreen"), "LeaderboardScreen");
+const PartySingScreen = lazyScreen(() => import("./party/PartySingScreen"), "PartySingScreen");
 
 /**
  * Show the first-run wizard? Automated browsers (Playwright screenshots of other screens) skip it
@@ -70,6 +79,7 @@ export default function App() {
         if (wantsFirstRun(s.firstRunDone) && useRouter.getState().route.name === "library") useRouter.getState().go({ name: "setup" });
       });
     void useLibraryStore.getState().refresh();
+    const stopPrefetch = prefetchScreens();
     const dispose = installNav({
       enabled: () => !isImmersive(useRouter.getState().route.name),
       onBack: () => useRouter.getState().back(),
@@ -95,6 +105,7 @@ export default function App() {
       (e) => toast(String((e as Error)?.message ?? e), "error"),
     );
     return () => {
+      stopPrefetch();
       unDrop();
       dispose();
       window.removeEventListener("keydown", onKey);
@@ -117,7 +128,9 @@ export default function App() {
   if (isImmersive(route.name)) {
     return (
       <div className="app app--immersive">
-        <Immersive route={route} />
+        <Suspense fallback={<ScreenLoading immersive />}>
+          <Immersive route={route} />
+        </Suspense>
         <ToastHost />
       </div>
     );
@@ -128,7 +141,9 @@ export default function App() {
       <div className="app">
         <StageBackdrop />
         <main className="app__main app__main--wizard" data-screen="setup">
-          <SetupWizard />
+          <Suspense fallback={<ScreenLoading />}>
+            <SetupWizard />
+          </Suspense>
         </main>
         <ToastHost />
       </div>
@@ -141,7 +156,9 @@ export default function App() {
       <TopBar />
       <UpdateHost />
       <main className="app__main" key={route.name} data-screen={route.name}>
-        <Screen route={route} />
+        <Suspense fallback={<ScreenLoading />}>
+          <Screen route={route} />
+        </Suspense>
       </main>
       <ToastHost />
     </div>

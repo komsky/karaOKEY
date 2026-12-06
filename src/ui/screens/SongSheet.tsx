@@ -15,7 +15,7 @@ import { useRouter } from "../../state/router";
 import { toast } from "../../state/toasts";
 import { useMics, micOptions, DIFFICULTY_OPTIONS, CHANNEL_OPTIONS } from "../hooks";
 import { schedulePreview, stopPreview, usePreview } from "../preview";
-import type { PlayerSetup } from "../deps";
+import { EditorScreen, SingScreen, type PlayerSetup } from "../deps";
 import { useT, isDefaultPlayerName } from "../../i18n";
 import { useIsFavourite, useLibraryPrefs } from "../../state/libraryPrefs";
 import { PlaylistPicker } from "./library/PlaylistDialogs";
@@ -38,6 +38,11 @@ export function SongSheet({ entry, onClose }: { entry: SongEntry | null; onClose
 }
 
 function SheetBody({ entry, onClose }: { entry: SongEntry; onClose: () => void }) {
+  // the sheet leads to the stage or the editor: have their chunks ready before the button is pressed
+  useEffect(() => {
+    void SingScreen.preload().catch(() => undefined);
+    void EditorScreen.preload().catch(() => undefined);
+  }, []);
   const settings = useSettings();
   const t = useT();
   const partyPlayers = useParty((s) => s.players);
