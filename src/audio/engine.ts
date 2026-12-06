@@ -8,6 +8,7 @@ import { stretchAudioBuffer } from "./stretchRunner";
 import { AutoGain, LevelMeter, blockLevels } from "./autoGain";
 import { VoiceFxChain, fxConfigOf } from "./voiceFx";
 import { getAudioPrefs, onAudioPrefs } from "./prefs";
+import { audioBufferBytes, stretchCache } from "./stretchCache";
 // plain JS worklet, emitted as a static asset (no imports, so no bundling problems in worklet scope)
 import workletUrl from "./mic-worklet.js?url&no-inline";
 
@@ -507,10 +508,15 @@ interface StretchSet {
   guide?: AudioBuffer;
 }
 
-/** how many slowed-down versions to keep (a 4-min song at 0.5x is ~180 MB of float samples per stem) */
+/**
+ * how many slowed-down versions one player keeps (a 4-min song at 0.5x is ~180 MB of float samples
+ * per stem); across players the total is capped by `stretchCache` (LRU within a byte budget)
+ */
 const STRETCH_CACHE = 2;
+let playerIds = 0;
 
 class WebPlayer implements Player {
+  private readonly id = ++playerIds;
   private backing?: AudioBuffer;
   private guide?: AudioBuffer;
   private backingIn: GainNode;
@@ -581,10 +587,15 @@ class WebPlayer implements Player {
     this.lastNow = -Infinity;
   }
 
+  private cacheKey(k: number): string {
+    return `${this.id}:${k}`;
+  }
+
   private dropStretched() {
     this.gen++;
     for (const j of this.pending.values()) j.signal.cancelled = true;
     this.pending.clear();
+    for (const k of this.stretched.keys()) stretchCache.remove(this.cacheKey(k));
     this.stretched.clear();
   }
 
@@ -679,7 +690,15 @@ class WebPlayer implements Player {
           const old = [...this.stretched.keys()].find((r) => r !== WebPlayer.key(this.rate));
           if (old === undefined) break;
           this.stretched.delete(old);
+          stretchCache.remove(this.cacheKey(old));
         }
+        // global budget: may evict other players' (or this player's older) slowed versions
+        stretchCache.add(
+          this.cacheKey(k),
+          audioBufferBytes(set.backing) + audioBufferBytes(set.guide),
+          () => this.stretched.delete(k),
+          () => WebPlayer.key(this.rate) === k,
+        );
         console.info(`[audio] time-stretch ${k}x ready in ${Math.round(performance.now() - t0)} ms (${res.map((r) => Math.round(r.ms) + " ms" + (r.inWorker ? " worker" : " main")).join(", ")})`);
         // setRate(k) was called before the stretch was ready: swap in place now
         if (WebPlayer.key(this.rate) === k && !this.stretchedNow && this._playing) this.play(this.position());
@@ -699,7 +718,10 @@ class WebPlayer implements Player {
   private active(): { backing?: AudioBuffer; guide?: AudioBuffer; stretched: boolean } {
     const k = WebPlayer.key(this.rate);
     const set = k !== 1 ? this.stretched.get(k) : undefined;
-    if (set) return { backing: set.backing, guide: set.guide, stretched: true };
+    if (set) {
+      stretchCache.touch(this.cacheKey(k));
+      return { backing: set.backing, guide: set.guide, stretched: true };
+    }
     return { backing: this.backing, guide: this.guide, stretched: false };
   }
 
