@@ -1,6 +1,7 @@
 /**
  * DEV harness: open http://127.0.0.1:5180/src/stage/dev/harness.html?demo
  * Params: demo (fake singer), duet (2 tracks), duel (2 players one track), screen=results,
+ * practice (start in practice mode), transpose=<semitones> & noise=<cents> (flat/sharp demo singer),
  * song=<part of fixture id/title> (bundled fixtures via platform), code (song built in code), silent (no audio).
  */
 import { useEffect, useState } from "react";
@@ -84,6 +85,7 @@ function App() {
       entry={entry}
       players={PLAYERS}
       demo={q.has("demo")}
+      practice={q.has("practice")}
       onFinish={(r) => {
         (window as any).__lastResults = r;
         setResults(r);

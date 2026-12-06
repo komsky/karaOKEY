@@ -17,7 +17,18 @@ export interface EngineCallbacks {
   onPhase(p: Phase): void;
   onFinish(results: StageResult[]): void;
   onToast(msg: string): void;
+  /** practice state changed (for the pause menu labels) */
+  onPractice?(s: PracticeState): void;
 }
+
+export interface PracticeState {
+  practice: boolean;
+  loop: boolean;
+  /** playback rate: 1, 0.75 or 0.5 */
+  rate: number;
+}
+
+export const PRACTICE_RATES = [1, 0.75, 0.5];
 
 const GOLD = "#FFC53D";
 const COUNTDOWN_SEC = 3;
@@ -118,6 +129,11 @@ export function isDemoUrl(): boolean {
   }
 }
 
+function shiftFrame(f: PitchFrame, semis: number): PitchFrame {
+  if (!(f.hz > 0) || !Number.isFinite(f.midi)) return f;
+  return { ...f, midi: f.midi + semis, hz: f.hz * Math.pow(2, semis / 12) };
+}
+
 /** dev: `?transpose=-0.8&noise=40` (or `transpose2=` for player 2) makes the demo singer flat/sharp */
 function demoSingerOpts(idx: number): { transpose?: number; noiseCents?: number } {
   try {
@@ -178,6 +194,16 @@ export class StageEngine {
   private jsAcc = 0;
   private outroTimer = 0;
   private lastCountdownText = "";
+  // practice mode
+  private practice = false;
+  private practiceUsed = false;
+  private loop: { line: number; start: number; end: number } | null = null;
+  private rate = 1;
+  /** semitones the heard music is shifted by the rate change (0 when pitch is preserved / silent) */
+  private pitchShift = 0;
+  private realAudio = false;
+  private practiceEl!: HTMLDivElement;
+  private practiceKey = "";
 
   constructor(
     private root: HTMLElement,
@@ -185,6 +211,7 @@ export class StageEngine {
     private setups: PlayerSetup[],
     private demo: boolean,
     private cb: EngineCallbacks,
+    opts: { practice?: boolean } = {},
   ) {
     root.classList.add("kst-root");
     // background layers
@@ -208,6 +235,11 @@ export class StageEngine {
     this.progressFill = el("div", "kst-progress-fill", prog);
     this.skipHint = el("div", "kst-skip", this.hud, "Press Enter to skip to results");
     this.meterLabel = el("div", "kst-meter-label", this.hud, "CROWD");
+    this.practiceEl = el("div", "kst-practice", this.hud);
+    if (opts.practice) {
+      this.practice = this.practiceUsed = true;
+      root.classList.add("kst-practicing");
+    }
     this.intro = this.buildIntro();
     this.countdownEl = el("div", "kst-countdown", this.hud);
 
@@ -340,6 +372,7 @@ export class StageEngine {
             }
           } else if (h.audio) src.audio = await url(h.audio);
           await player.load(src);
+          this.realAudio = true;
           try {
             // without a user gesture resume() can stay pending forever: don't block the stage on it
             await Promise.race([eng.ctx.resume(), new Promise((r) => setTimeout(r, 1500))]);
@@ -352,6 +385,7 @@ export class StageEngine {
           player?.dispose();
           player = null;
           this.hasGuide = false;
+          this.realAudio = false;
         }
       }
       if (!player) player = createClockPlayer(this.lastNoteEnd + 4);
@@ -360,6 +394,7 @@ export class StageEngine {
         return;
       }
       this.player = player;
+      if (this.practice) this.forceGuide();
       const dur = player.duration > 0 && Number.isFinite(player.duration) ? player.duration : this.lastNoteEnd + 4;
       this.endTime = h.end && h.end > 0 ? Math.min(dur, h.end / 1000) : dur;
       if (this.endTime < this.lastNoteEnd + 0.5) this.endTime = Math.max(dur, this.lastNoteEnd + 1);
@@ -380,7 +415,8 @@ export class StageEngine {
             return;
           }
           p.mic = mic;
-          p.unsub = mic.onFrame((f) => this.handleFrame(p, f));
+          // demo singer "hears" the slowed (pitch-shifted) music and follows it
+          p.unsub = mic.onFrame((f) => this.handleFrame(p, this.demo && this.pitchShift ? shiftFrame(f, this.pitchShift) : f));
         } catch (e) {
           console.error("[stage] mic failed", e);
           this.cb.onToast(`No microphone for ${p.setup.name}`);
@@ -428,6 +464,10 @@ export class StageEngine {
     clearTimeout(this.outroTimer);
     this.player.pause();
     this.player.seek(0);
+    if (this.loop) {
+      this.loop = null;
+      this.practiceChanged();
+    }
     for (const p of this.prts) {
       p.scorer = createScorer(this.entry.song, p.lane.trackIndex, p.setup.difficulty);
       p.hits.clear();
@@ -464,6 +504,99 @@ export class StageEngine {
     this.player?.setMixer({ guide: this.guideMuted ? 0 : this.guide });
     this.cb.onToast(this.guideMuted ? "Guide vocal muted" : `Guide vocal ${Math.round(this.guide * 100)}%`);
   }
+  // ---------------------------------------------------------------- practice
+  get practiceState(): PracticeState {
+    return { practice: this.practice, loop: !!this.loop, rate: this.rate };
+  }
+  private practiceChanged() {
+    this.root.classList.toggle("kst-practicing", this.practice);
+    this.cb.onPractice?.(this.practiceState);
+  }
+  private forceGuide() {
+    if (!this.hasGuide) return;
+    this.guideMuted = false;
+    if (this.guide < 0.5) this.guide = 0.6;
+    this.player?.setMixer({ guide: this.guide });
+  }
+  /** lane index 0's current (or upcoming) line */
+  private loopLineNow(): number {
+    const l = this.lanes[0];
+    const li = this.currentLine(l, this.songTime());
+    return clamp(li, 0, l.lines.length - 1);
+  }
+  private setLoop(line: number) {
+    const ln = this.lanes[0].lines[line];
+    if (!ln) return;
+    const prevEnd = line > 0 ? this.lanes[0].lines[line - 1].end : 0;
+    // lead-in: 1.6 s, but don't start inside the previous line unless the gap is tiny
+    const start = Math.max(0, Math.min(ln.start - 0.9, Math.max(ln.start - 1.6, prevEnd + 0.1)));
+    this.loop = { line, start, end: ln.end + 0.7 };
+  }
+  /** Enter practice mode (pause menu "Practice this line"). Results get marked as practice. */
+  enterPractice(loopLine = true) {
+    const was = this.practice;
+    this.practice = this.practiceUsed = true;
+    this.forceGuide();
+    if (loopLine) {
+      this.setLoop(this.loopLineNow());
+      this.jumpTo(this.loop!.start);
+    }
+    this.practiceChanged();
+    if (!was) this.cb.onToast("Practice mode: L loop line · S speed · scores not saved");
+  }
+  /** L: loop the current line on/off */
+  toggleLoop() {
+    if (!this.practice) {
+      this.cb.onToast("Pause → Practice this line to loop and slow down");
+      return;
+    }
+    if (this.loop) {
+      this.loop = null;
+      this.cb.onToast("Loop off");
+    } else {
+      this.setLoop(this.loopLineNow());
+      if (this.songTime() > this.loop!.end) this.jumpTo(this.loop!.start);
+      this.cb.onToast(`Looping line ${this.loop!.line + 1}`);
+    }
+    this.practiceChanged();
+  }
+  /** S: cycle speed 100% / 75% / 50% */
+  cycleSpeed() {
+    if (!this.practice) {
+      this.cb.onToast("Pause → Practice this line to loop and slow down");
+      return;
+    }
+    const i = PRACTICE_RATES.indexOf(this.rate);
+    this.setRate(PRACTICE_RATES[(i + 1) % PRACTICE_RATES.length]);
+    const st = Math.round(this.pitchShift);
+    this.cb.onToast(`Speed ${Math.round(this.rate * 100)}%` + (st ? ` · music ${st} semitones (targets follow)` : ""));
+    this.practiceChanged();
+  }
+  private setRate(r: number) {
+    this.rate = r;
+    this.player?.setRate(r);
+    // AudioBufferSource playback isn't pitch-preserving: the music drops by 12*log2(rate) semitones.
+    // Scoring + cursor map the singer back, so the notes on the highway stay valid targets.
+    this.pitchShift = this.realAudio && r !== 1 ? 12 * Math.log2(r) : 0;
+  }
+  /** seek and reset per-attempt state (fresh scorers: practice scores are per attempt) */
+  private jumpTo(t: number) {
+    this.player?.seek(t);
+    for (const p of this.prts) {
+      p.scorer = createScorer(this.entry.song, p.lane.trackIndex, p.setup.difficulty);
+      p.tLen = 0;
+      p.prevT = NaN;
+      p.lastCombo = -1;
+      p.popup.className = "kst-popup";
+      for (const n of p.lane.notes) if (n.start + n.duration > t) p.hits.delete(n);
+    }
+    for (const l of this.lanes) l.curLine = -2;
+  }
+  private wrapLoop() {
+    if (!this.loop) return;
+    this.jumpTo(this.loop.start);
+  }
+
   /** Enter during the instrumental tail skips to results */
   trySkipOutro(): boolean {
     const t = this.songTime();
@@ -480,7 +613,7 @@ export class StageEngine {
     this.setPhase("outro");
     const results: StageResult[] = this.prts.map((p) => {
       const s = p.scorer.finish() as StageResult;
-      return { ...s, stage: this.stats(p) };
+      return { ...s, stage: this.practiceUsed ? { ...this.stats(p), practice: true } : this.stats(p) };
     });
     this.outroTimer = window.setTimeout(() => {
       if (this.disposed) return;
@@ -537,6 +670,8 @@ export class StageEngine {
 
   private handleFrame(p: PRt, f: PitchFrame) {
     if (this.phase !== "playing") return;
+    // slowed-down practice: the music is transposed by the rate change, so is the singer; map back
+    if (this.pitchShift) f = shiftFrame(f, -this.pitchShift);
     try {
       p.scorer.push(f);
     } catch (e) {
@@ -690,7 +825,8 @@ export class StageEngine {
         }
         if (r) this.popup(p, r);
       }
-      if (now >= this.endTime - 0.03) this.finish();
+      if (this.loop && now >= this.loop.end) this.wrapLoop();
+      else if (now >= this.endTime - 0.03) this.finish();
     }
     // energy (on-pitch) for background
     let on = 0;
@@ -722,6 +858,22 @@ export class StageEngine {
     const target = clamp(sum / this.prts.length + this.crowdBurst * 0.12, 0, 1);
     this.crowd += (target - this.crowd) * (1 - Math.exp(-dt * (target > this.crowd ? 2.5 : 0.8)));
     this.crowdBurst = Math.max(0, this.crowdBurst - dt / 1.3);
+  }
+
+  private updatePractice() {
+    const key = this.practice ? `${this.loop ? this.loop.line : -1}|${this.rate}|${Math.round(this.pitchShift)}` : "";
+    if (key === this.practiceKey) return;
+    this.practiceKey = key;
+    const e = this.practiceEl;
+    e.textContent = "";
+    e.classList.toggle("kst-show", this.practice);
+    if (!this.practice) return;
+    el("span", "kst-practice-tag", e, "PRACTICE");
+    el("span", "kst-practice-item" + (this.loop ? " kst-on" : ""), e, this.loop ? `⟳ Line ${this.loop.line + 1}` : "⟳ Loop off");
+    el("span", "kst-practice-item" + (this.rate !== 1 ? " kst-on" : ""), e, `${Math.round(this.rate * 100)}% speed`);
+    const st = Math.round(this.pitchShift);
+    if (st) el("span", "kst-practice-item", e, `key ${st > 0 ? "+" : "−"}${Math.abs(st)}`);
+    el("span", "kst-practice-keys", e, "L loop · S speed");
   }
 
   private fps(dt: number) {
@@ -1304,7 +1456,8 @@ export class StageEngine {
       this.progressFill.style.transform = `scaleX(${pr})`;
     }
     // intro card, countdown, skip hint, bg energy
-    const introOn = this.phase === "loading" || this.phase === "countdown" || (this.phase !== "outro" && now < Math.min(Math.max(2.5, this.firstNote - 1.2), 6));
+    // intro card: while loading + during the 3 s countdown (also after Restart), never mid-song / in loops
+    const introOn = this.phase === "loading" || (this.phase === "countdown" && !this.loop);
     this.intro.classList.toggle("kst-show", introOn);
     let cd = "";
     if (this.phase === "countdown") cd = String(Math.max(1, Math.ceil((this.countdownEnd - performance.now()) / 1000)));
@@ -1319,5 +1472,6 @@ export class StageEngine {
     }
     this.skipHint.classList.toggle("kst-show", this.phase === "playing" && now > this.lastNoteEnd + 1 && this.endTime - now > 4);
     this.bgGlow.style.opacity = (0.15 + this.energy * 0.85).toFixed(3);
+    this.updatePractice();
   }
 }

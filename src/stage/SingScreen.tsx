@@ -1,16 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import type { SingScreenProps } from "./types";
-import { StageEngine, isDemoUrl, type Phase } from "./engine";
+import { StageEngine, isDemoUrl, type Phase, type PracticeState } from "./engine";
 import "./stage.css";
 
-const MENU = ["Resume", "Restart", "Quit"] as const;
+type Item = "Resume" | "Practice this line" | "Loop" | "Speed" | "Restart" | "Quit";
+
+function menuFor(ps: PracticeState): Item[] {
+  return ps.practice ? ["Resume", "Loop", "Speed", "Restart", "Quit"] : ["Resume", "Practice this line", "Restart", "Quit"];
+}
+function itemLabel(it: Item, ps: PracticeState): string {
+  if (it === "Loop") return ps.loop ? "Loop this line: On" : "Loop this line: Off";
+  if (it === "Speed") return `Speed: ${Math.round(ps.rate * 100)}%`;
+  return it;
+}
 
 /**
  * The sing screen. React mounts a root div; StageEngine draws everything on its own rAF loop.
  * Keyboard: Esc / P / Space pause (menu: arrows + Enter), Up/Down (or Left/Right) guide vocal volume,
  * M mute guide, Enter skips the instrumental tail after the last line.
+ * Practice mode (`practice` prop, or pause menu "Practice this line"): L loop line, S speed 100/75/50%.
  */
-export function SingScreen({ entry, players, onFinish, onQuit, demo }: SingScreenProps) {
+export function SingScreen({ entry, players, onFinish, onQuit, demo, practice }: SingScreenProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const engRef = useRef<StageEngine | null>(null);
   const cbs = useRef({ onFinish, onQuit });
@@ -21,6 +31,10 @@ export function SingScreen({ entry, players, onFinish, onQuit, demo }: SingScree
   const selRef = useRef(0);
   selRef.current = sel;
   const [cursor, setCursor] = useState(false);
+  const [ps, setPs] = useState<PracticeState>({ practice: !!practice, loop: false, rate: 1 });
+  const menu = menuFor(ps);
+  const menuRef = useRef(menu);
+  menuRef.current = menu;
   const playersKey = JSON.stringify(players);
 
   useEffect(() => {
@@ -29,7 +43,9 @@ export function SingScreen({ entry, players, onFinish, onQuit, demo }: SingScree
       onPhase: (p) => setPhase(p),
       onFinish: (r) => cbs.current.onFinish(r),
       onToast: (msg) => setToast({ msg, id: Math.random() }),
-    });
+      onPractice: (s) => setPs(s),
+    }, { practice: !!practice });
+    setPs(eng.practiceState);
     engRef.current = eng;
     void eng.start();
     return () => {
@@ -37,7 +53,7 @@ export function SingScreen({ entry, players, onFinish, onQuit, demo }: SingScree
       engRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entry, playersKey, demo]);
+  }, [entry, playersKey, demo, practice]);
 
   useEffect(() => {
     if (!toast) return;
@@ -52,8 +68,13 @@ export function SingScreen({ entry, players, onFinish, onQuit, demo }: SingScree
   const choose = (i: number) => {
     const eng = engRef.current;
     if (!eng) return;
-    const item = MENU[i];
+    const item = menuRef.current[i];
     if (item === "Resume") eng.resume();
+    else if (item === "Practice this line") {
+      eng.enterPractice(true);
+      eng.resume();
+    } else if (item === "Loop") eng.toggleLoop();
+    else if (item === "Speed") eng.cycleSpeed();
     else if (item === "Restart") eng.restart();
     else cbs.current.onQuit();
   };
@@ -66,8 +87,9 @@ export function SingScreen({ entry, players, onFinish, onQuit, demo }: SingScree
       const paused = eng.phase === "paused";
       let handled = true;
       if (paused) {
-        if (k === "ArrowUp") setSel((s) => (s + MENU.length - 1) % MENU.length);
-        else if (k === "ArrowDown" || k === "Tab") setSel((s) => (s + 1) % MENU.length);
+        const N = menuRef.current.length;
+        if (k === "ArrowUp") setSel((s) => (s + N - 1) % N);
+        else if (k === "ArrowDown" || k === "Tab") setSel((s) => (s + 1) % N);
         else if (k === "Enter") {
           if (!e.repeat) choose(selRef.current);
         } else if (k === "Escape" || k === "p" || k === "P" || k === " ") {
@@ -80,6 +102,10 @@ export function SingScreen({ entry, players, onFinish, onQuit, demo }: SingScree
         else if (k === "ArrowDown" || k === "ArrowLeft") eng.adjustGuide(-0.1);
         else if (k === "m" || k === "M") {
           if (!e.repeat) eng.toggleGuideMute();
+        } else if (k === "l" || k === "L") {
+          if (!e.repeat) eng.toggleLoop();
+        } else if (k === "s" || k === "S") {
+          if (!e.repeat) eng.cycleSpeed();
         } else if (k === "Enter") eng.trySkipOutro();
         else handled = false;
       }
@@ -113,16 +139,22 @@ export function SingScreen({ entry, players, onFinish, onQuit, demo }: SingScree
       {phase === "paused" && (
         <div className="kst-overlay">
           <div className="kst-menu" role="menu">
-            <h2>Paused</h2>
-            {MENU.map((m, i) => (
+            <h2>{ps.practice ? "Practice" : "Paused"}</h2>
+            {menu.map((m, i) => (
               <button key={m} role="menuitem" className={i === sel ? "kst-sel" : ""} onMouseEnter={() => setSel(i)} onClick={() => choose(i)}>
-                {m}
+                {itemLabel(m, ps)}
               </button>
             ))}
             <div className="kst-menu-hint">
               ↑ ↓ choose · Enter select · Esc resume
               <br />
               In song: ↑ ↓ guide vocal · M mute guide
+              {ps.practice && (
+                <>
+                  <br />
+                  Practice: L loop line · S speed · scores not saved
+                </>
+              )}
             </div>
           </div>
         </div>

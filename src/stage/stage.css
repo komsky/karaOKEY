@@ -116,3 +116,12 @@
 
 /* ---------- crowd meter label ---------- */
 .kst-meter-label { position: absolute; transform: translateX(-50%); font: 700 1.2vmin/1 "Space Grotesk", Inter, sans-serif; letter-spacing: 0.2em; color: rgba(201,195,224,0.55); writing-mode: vertical-rl; text-orientation: mixed; }
+
+/* ---------- practice badge ---------- */
+.kst-practice { position: absolute; top: 9.6vmin; left: 50%; transform: translateX(-50%); display: none; gap: 1vmin; align-items: center; white-space: nowrap;
+  padding: 0.6vmin 0.8vmin 0.6vmin 0.6vmin; border-radius: 99vmin; background: rgba(20,15,43,0.82); border: 1px solid rgba(124,240,169,0.35); font: 600 1.7vmin/1 Inter, sans-serif; color: #C9C3E0; }
+.kst-practice.kst-show { display: flex; animation: kstFade 300ms ease-out; }
+.kst-practice-tag { background: #7CF0A9; color: #0E1A12; font: 700 1.5vmin/1 "Space Grotesk", Inter, sans-serif; letter-spacing: 0.14em; padding: 0.6vmin 1.2vmin; border-radius: 99vmin; }
+.kst-practice-item { padding: 0 0.4vmin; }
+.kst-practice-item.kst-on { color: #fff; }
+.kst-practice-keys { color: #8D86AD; font-weight: 500; padding-right: 0.8vmin; border-left: 1px solid #3A3266; padding-left: 1.2vmin; }

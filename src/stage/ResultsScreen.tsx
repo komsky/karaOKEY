@@ -112,7 +112,7 @@ export function ResultsScreen({ entry, players, results, onContinue }: ResultsSc
       <div className="krs-bg" />
       <header className="krs-head">
         <div className="krs-kicker">
-          RESULTS · {h.title} — {h.artist}
+          {results.some((r) => (r as StageResult)?.stage?.practice) ? "PRACTICE (NOT SAVED)" : "RESULTS"} · {h.title} — {h.artist}
         </div>
         <h1 className="krs-title">{headline}</h1>
       </header>
