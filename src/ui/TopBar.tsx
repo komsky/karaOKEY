@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { useRouter, type RouteName } from "../state/router";
 import { focusFirst } from "./nav";
 import { useParty } from "../state/party";
@@ -61,8 +61,36 @@ function useFocusContentOnBack(route: RouteName) {
   }, [route]);
 }
 
+/**
+ * Toasts dock in the top bar, right of the nav (over the party chip and the fullscreen button), so they
+ * never cover screen content. Publishes the room there as --toast-room for `.k-toasts--bar`.
+ */
+function useToastRoom(nav: React.RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const el = nav.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const update = () => {
+      const gap = parseFloat(getComputedStyle(el.parentElement ?? el).columnGap) || 0;
+      const pad = parseFloat(getComputedStyle(el.parentElement ?? el).paddingRight) || 0;
+      root.style.setProperty("--toast-room", `${Math.max(0, Math.floor(innerWidth - el.getBoundingClientRect().right - gap - pad))}px`);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    addEventListener("resize", update);
+    return () => {
+      ro.disconnect();
+      removeEventListener("resize", update);
+      root.style.removeProperty("--toast-room");
+    };
+  }, [nav]);
+}
+
 export function TopBar() {
   const route = useRouter((s) => s.route.name);
+  const navRef = useRef<HTMLElement>(null);
+  useToastRoom(navRef);
   const t = useT();
   useFocusContentOnBack(route);
   const tab = useRouter((s) => s.tab);
@@ -73,7 +101,7 @@ export function TopBar() {
   return (
     <header className="topbar">
       <Logo />
-      <nav className="topbar__nav" aria-label={t("nav.main")}>
+      <nav ref={navRef} className="topbar__nav" aria-label={t("nav.main")}>
         {TABS.map((x) => (
           <button
             key={x.name}

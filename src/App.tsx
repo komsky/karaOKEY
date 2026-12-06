@@ -145,7 +145,7 @@ export default function App() {
             <SetupWizard />
           </Suspense>
         </main>
-        <ToastHost />
+        <ToastHost place="wizard" />
       </div>
     );
   }
@@ -160,7 +160,7 @@ export default function App() {
           <Screen route={route} />
         </Suspense>
       </main>
-      <ToastHost />
+      <ToastHost place="bar" />
     </div>
   );
 }

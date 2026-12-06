@@ -50,6 +50,7 @@ export function PitchMonitor({ stream, compact }: { stream: MicStream; compact?:
 
     let raf = 0;
     let shownName = "";
+    let remPx = 18; // root font size, re-read on canvas resize: the trace scales with the UI (4K TVs, text size)
     const draw = () => {
       const now = performance.now();
       while (pts.length && pts[0].t < now - WINDOW_MS - 200) pts.shift();
@@ -95,7 +96,10 @@ export function PitchMonitor({ stream, compact }: { stream: MicStream; compact?:
         if (cv.width !== w || cv.height !== h) {
           cv.width = w;
           cv.height = h;
+          remPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 18;
         }
+        // strokes are tuned at 1080p (1rem = 18px) and grow with the type; labels follow --fs-xs (>= 14px)
+        const u = dpr * Math.max(1, remPx / 18);
         const voiced = pts.filter((p) => Number.isFinite(p.midi) && p.t > now - 2500).map((p) => p.midi);
         const target = voiced.length ? median(voiced) : Number.isFinite(center) ? center : 60;
         center = Number.isFinite(center) ? center + (target - center) * (reduced ? 1 : 0.05) : target;
@@ -103,7 +107,7 @@ export function PitchMonitor({ stream, compact }: { stream: MicStream; compact?:
         const y = (midi: number) => h - ((midi - lo) / SPAN) * h;
         const x = (t: number) => w - ((now - t) / WINDOW_MS) * w;
         g.clearRect(0, 0, w, h);
-        const font = Math.round(13 * dpr * (h / (200 * dpr) > 1.2 ? 1.2 : 1));
+        const font = Math.round(Math.max(14, 0.78 * remPx) * dpr);
         g.font = `600 ${font}px Inter, system-ui, sans-serif`;
         g.textBaseline = "middle";
         for (let n = Math.ceil(lo); n <= lo + SPAN; n++) {
@@ -111,22 +115,22 @@ export function PitchMonitor({ stream, compact }: { stream: MicStream; compact?:
           const isC = ((n % 12) + 12) % 12 === 0;
           const isCur = info && n === info.midi;
           g.strokeStyle = isCur ? "rgba(124,240,169,0.55)" : isC ? "rgba(201,195,224,0.32)" : "rgba(139,92,255,0.14)";
-          g.lineWidth = isCur ? 2 * dpr : dpr;
+          g.lineWidth = isCur ? 2 * u : u;
           g.beginPath();
           g.moveTo(0, yy);
           g.lineTo(w, yy);
           g.stroke();
           if (isCur || (isC && !(info && Math.abs(n - info.midi) <= 2))) {
             g.fillStyle = isCur ? "#7cf0a9" : "rgba(201,195,224,0.75)";
-            g.fillText(noteName(n), 8 * dpr, yy - font * 0.6);
+            g.fillText(noteName(n), 8 * u, yy - font * 0.6);
           }
         }
         g.lineCap = "round";
         g.lineJoin = "round";
         g.shadowColor = "rgba(255,61,139,0.8)";
-        g.shadowBlur = 12 * dpr;
+        g.shadowBlur = 12 * u;
         g.strokeStyle = "#ff3d8b";
-        g.lineWidth = 4 * dpr;
+        g.lineWidth = 4 * u;
         g.beginPath();
         let prev: Pt | null = null;
         for (const p of pts) {
@@ -146,7 +150,7 @@ export function PitchMonitor({ stream, compact }: { stream: MicStream; compact?:
         if (last && Number.isFinite(last.midi)) {
           g.fillStyle = "#fff";
           g.beginPath();
-          g.arc(x(last.t) - 3 * dpr, y(last.midi), 6 * dpr, 0, Math.PI * 2);
+          g.arc(x(last.t) - 3 * u, y(last.midi), 6 * u, 0, Math.PI * 2);
           g.fill();
         }
       }

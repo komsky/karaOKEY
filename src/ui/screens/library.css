@@ -396,7 +396,7 @@
   font-variant-numeric: tabular-nums;
   font-weight: 500;
   color: var(--mute);
-  font-size: 0.85em;
+  font-size: max(14px, 0.85em); /* 10-foot floor at 720p */
 }
 .chip.is-on .chip__n {
   color: inherit;

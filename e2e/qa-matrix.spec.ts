@@ -1,10 +1,12 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { test, expect, fastForward, horizontalOverflow, type Page } from "./fixtures";
 import { loadLanguage, translate, type Lang, type MsgKey } from "../src/i18n";
+import { createTournament, reportLeg, type Tournament } from "../src/party/tournament";
 
 /**
- * @qa matrix: every main screen x language (en, pl) x viewport (720p, 1080p, 4K). Each screen is screenshot to
- * e2e/artifacts/qa/<lang>-<w>x<h>-<screen>.png and audited automatically:
+ * @qa matrix: every main screen x language (en, pl) x viewport (720p, 1080p, and a 4K TV at Windows scaling 100%
+ * (3840x2160 CSS px) and 200% (1920x1080 CSS px, deviceScaleFactor 2)). Each screen is screenshot to
+ * e2e/artifacts/qa/<lang>-<w>x<h>[@2x]-<screen>.png and audited automatically:
  *   - no horizontal overflow
  *   - no clipped text (overflow hidden/clip and scrollWidth > clientWidth, unless it ellipsizes or line-clamps by design)
  *     and no text spilling out of a squeezed box (overflow visible, scrollWidth > clientWidth)
@@ -14,16 +16,19 @@ import { loadLanguage, translate, type Lang, type MsgKey } from "../src/i18n";
  *   - no console errors or warnings (React key warnings etc.)
  *   - text contrast >= 4.5:1 (3:1 for large text), sampled from computed colors
  *   - font size >= 14px at 1280x720 (10-foot UI)
+ *   - toasts never cover screen content (they dock in the top bar)
  * Slow (a few minutes): excluded from `pnpm e2e`, run it with `pnpm e2e:qa`.
  */
 
 const OUT = process.env.QA_SCREENS_DIR ?? "e2e/artifacts/qa";
 const LANGS: Lang[] = ["en", "pl"];
-const VIEWPORTS = [
+const VIEWPORTS: { width: number; height: number; dsf?: number }[] = [
   { width: 1280, height: 720 },
   { width: 1920, height: 1080 },
-  { width: 3840, height: 2160 },
+  { width: 3840, height: 2160 }, // 4K TV, Windows scaling 100%
+  { width: 1920, height: 1080, dsf: 2 }, // 4K TV, Windows scaling 200%
 ];
+const vpTag = (vp: { width: number; height: number; dsf?: number }) => `${vp.width}x${vp.height}${vp.dsf && vp.dsf !== 1 ? `@${vp.dsf}x` : ""}`;
 
 const SINGERS = [
   { id: "p-ada", name: "Ada", color: "#FF3D8B", difficulty: "easy", channel: 0 },
@@ -47,6 +52,23 @@ const HISTORY = [
     perfs: [perf(SINGERS[0], 2100, "A"), perf(SINGERS[2], 1800, "A"), perf(SINGERS[1], 1900, "B"), perf(SINGERS[3], 1450, "B")],
   },
 ];
+
+/** a 6-singer tournament mid-way: byes, a decided quarter-final, an undecided final ("Wolny los", "Jeszcze nie wiadomo") */
+function tournamentNight() {
+  const six = [...SINGERS, { id: "p-eli", name: "Eli", color: "#A98BFF", difficulty: "easy", channel: 0 }, { id: "p-fox", name: "Foxtrot-Maximilian", color: "#FF8A3D", difficulty: "easy", channel: 0 }];
+  let t: Tournament = createTournament(six.map((s) => s.id), { mics: 1, seeding: "random", pick: "host", id: "tq", now: 1 });
+  const history: Record<string, unknown>[] = [];
+  const leg = (m: string, id: string, total: number) => {
+    t = reportLeg(t, m, id, { total, line: 0.6 });
+    const p = six.find((s) => s.id === id)!;
+    history.push({ id: `t${history.length}`, songId: "x1", title: "Neon Kettle", artist: "Fixture Band", at: 1000 + history.length, mode: "tournament", sing: "solo", match: m, perfs: [perf(p, total)] });
+  };
+  for (const m of t.matches.filter((x) => x.round === 0 && x.a && x.b)) {
+    leg(m.id, m.a!, 5400);
+    leg(m.id, m.b!, 6100);
+  }
+  return { players: six, queue: [], history, mode: "tournament", opts: { ...OPTS, tourMics: 1, tourSeeding: "scores", tourPick: "host" }, teamOf: {}, tournament: t };
+}
 
 // catalogs other than English load lazily (src/i18n): load them before the specs translate names
 test.beforeAll(() => Promise.all(LANGS.map((l) => loadLanguage(l))));
@@ -225,6 +247,19 @@ function auditInPage(opts: { minFont: number; contrast: boolean }): string[] {
     if (ratio < need - 0.05) out.push(`contrast|${desc(el)} ${ratio.toFixed(2)}:1 < ${need} (fg ${cs.color})`);
   }
   out.push(...tiny.values());
+
+  // 4. toasts never sit on screen content (the top bar they dock in is chrome)
+  for (const toast of Array.from(document.querySelectorAll<HTMLElement>(".k-toast"))) {
+    const tr = toast.getBoundingClientRect();
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>("main *, [role=dialog] *"))) {
+      if (el.closest(".k-toasts, .topbar") || el instanceof SVGElement || el.closest("svg")) continue;
+      if (!(hasOwnText(el) || el.matches(INTER)) || !shown(el)) continue;
+      const r = clipRect(el);
+      const w = Math.min(r.r, tr.right) - Math.max(r.l, tr.left);
+      const h = Math.min(r.b, tr.bottom) - Math.max(r.t, tr.top);
+      if (w > 4 && h > 4) out.push(`toast-cover|${desc(toast)} covers ${desc(el)} (${Math.round(w)}x${Math.round(h)})`);
+    }
+  }
   return out;
 }
 
@@ -260,7 +295,7 @@ class Auditor {
   constructor(
     readonly page: Page,
     readonly lang: Lang,
-    readonly vp: { width: number; height: number },
+    readonly vp: { width: number; height: number; dsf?: number },
   ) {
     page.on("console", (m) => {
       if (m.type() === "warning" || m.type() === "error") {
@@ -275,7 +310,7 @@ class Auditor {
     const { page, vp, lang } = this;
     await page.waitForTimeout(450);
     mkdirSync(OUT, { recursive: true });
-    await page.screenshot({ path: `${OUT}/${lang}-${vp.width}x${vp.height}-${screen}.png` });
+    await page.screenshot({ path: `${OUT}/${lang}-${vpTag(vp)}-${screen}.png` });
     const add = (kind: string, detail: string) => this.issues.push({ screen, kind, detail });
     for (const h of await horizontalOverflow(page)) add("h-overflow", h);
     const minFont = vp.width === 1280 ? 14 : 0;
@@ -292,7 +327,7 @@ class Auditor {
   /** write the issues next to the screenshots (issues-<lang>-<vp>-<part>.json) and fail softly if there are any */
   finish(part: string) {
     mkdirSync(OUT, { recursive: true });
-    writeFileSync(`${OUT}/issues-${this.lang}-${this.vp.width}x${this.vp.height}-${part}.json`, JSON.stringify(this.issues, null, 1));
+    writeFileSync(`${OUT}/issues-${this.lang}-${vpTag(this.vp)}-${part}.json`, JSON.stringify(this.issues, null, 1));
     expect.soft(this.issues.map((i) => `${i.screen} ${i.kind}: ${i.detail}`), "QA issues").toEqual([]);
   }
 }
@@ -338,8 +373,8 @@ async function quitSing(page: Page, a: Auditor) {
 
 for (const lang of LANGS)
   for (const vp of VIEWPORTS) {
-    test.describe(`@qa ${lang} ${vp.width}x${vp.height}`, () => {
-      test.use({ viewport: vp, allowConsole: [/.*/] });
+    test.describe(`@qa ${lang} ${vpTag(vp)}`, () => {
+      test.use({ viewport: { width: vp.width, height: vp.height }, deviceScaleFactor: vp.dsf ?? 1, allowConsole: [/.*/] });
 
       test("wizard, settings, mic check, import", async ({ page }) => {
         test.setTimeout(180_000);
@@ -348,7 +383,12 @@ for (const lang of LANGS)
         await page.goto("/?demo&setup");
         const wiz = page.locator("[data-screen=setup]");
         await expect(wiz).toBeVisible({ timeout: 20_000 });
-        const steps = await wiz.getByRole("list", { name: a.t("wiz.steps") }).getByRole("listitem").count();
+        // the wizard is lazy: <main data-screen=setup> shows before its step list (counting then found 0 steps
+        // and silently skipped the whole wizard)
+        const stepList = wiz.getByRole("list", { name: a.t("wiz.steps") });
+        await expect(stepList.getByRole("listitem").first()).toBeVisible({ timeout: 20_000 });
+        const steps = await stepList.getByRole("listitem").count();
+        expect(steps).toBeGreaterThan(3);
         for (let i = 0; i < steps; i++) {
           await a.check(`wizard-${i + 1}`);
           if (i === steps - 1) break;
@@ -386,6 +426,16 @@ for (const lang of LANGS)
 
         let sheet = await openSheet(page, "Two Lanterns");
         await a.check("song-sheet");
+        // a toast over the open sheet, then over the library: it docks in the top bar, off the content
+        await sheet.getByTestId("sheet-fav").click();
+        await expect(page.locator(".k-toast")).toBeVisible();
+        await a.check("toast-sheet", { focus: false });
+        await page.keyboard.press("Escape");
+        await expect(sheet).toBeHidden();
+        await a.check("toast-library", { focus: false });
+        await page.mouse.move(0, 0);
+        await expect(page.locator(".k-toast")).toHaveCount(0, { timeout: 10_000 });
+        sheet = await openSheet(page, "Two Lanterns");
         const modes = sheet.getByRole("radiogroup", { name: a.t("sheet.mode") }).getByRole("radio");
         await modes.filter({ hasText: a.t("common.duet") }).click();
         await a.check("song-sheet-duet");
@@ -488,6 +538,26 @@ for (const lang of LANGS)
         await page.getByRole("button", { name: a.t("next.lobby") }).click();
 
         a.finish("party");
+      });
+
+      test("tournament bracket at M and XL text", async ({ page }) => {
+        test.setTimeout(90_000);
+        const a = new Auditor(page, lang, vp);
+        await seed(page, lang, tournamentNight());
+        for (const scale of ["m", "xl"]) {
+          await page.addInitScript((s) => localStorage.setItem("karaokey.uiScale", JSON.stringify(s)), scale);
+          await openLibrary(page, a);
+          await nav(page, a, "nav.party").click();
+          await page.locator("main").getByRole("button", { name: a.t("party.tour.title"), exact: true }).click();
+          await expect(page.getByTestId("tournament")).toBeVisible();
+          await page.mouse.move(0, 0);
+          // the bracket slides in column by column (slower to paint at 4K): audit the resting layout
+          await page.waitForFunction(() =>
+            document.getAnimations().every((an) => an.playState !== "running" || (an.effect as KeyframeEffect | null)?.getTiming().iterations === Infinity),
+          );
+          await a.check(scale === "m" ? "tournament-bracket" : "tournament-bracket-xl");
+        }
+        a.finish("tournament");
       });
 
       test("editor, shortcuts, review", async ({ page }) => {

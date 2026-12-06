@@ -319,17 +319,23 @@ export function ProgressBar({ value, tone = "p2", label, indeterminate }: { valu
 }
 
 /* ---------- Toasts ---------- */
-export function ToastHost() {
+/**
+ * Where toasts sit so they never cover what you are working on: `bar` docks them in the top bar right of
+ * the nav, `wizard` above the setup wizard's Back/Next footer, `stage` (sing, results, editor) top right.
+ */
+export function ToastHost({ place = "stage" }: { place?: "bar" | "wizard" | "stage" }) {
   const toasts = useToasts((s) => s.toasts);
-  return (
-    <div className="k-toasts" role="status" aria-live="polite">
+  // portalled to <body>: inside .app (isolation: isolate) they sat under open dialogs and sheets
+  return createPortal(
+    <div className={cx("k-toasts", `k-toasts--${place}`)} role="status" aria-live="polite">
       {toasts.map((x) => (
         <div key={x.id} className={cx("k-toast", `k-toast--${x.kind}`)}>
           <span className="k-toast__icon">{x.kind === "ok" ? <IconCheck /> : x.kind === "info" ? <IconCheck /> : <IconAlert />}</span>
           {x.text}
         </div>
       ))}
-    </div>
+    </div>,
+    document.body,
   );
 }
 

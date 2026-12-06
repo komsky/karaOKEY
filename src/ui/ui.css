@@ -576,6 +576,33 @@
   align-items: flex-end;
   pointer-events: none;
 }
+/* docked in the top bar, right of the nav: vertically centred on the bar's 2.6rem controls (padding 1.1rem) */
+.k-toasts--bar {
+  top: 1.1rem;
+  bottom: auto;
+  /* never narrower than 20rem: when the nav leaves less (720p, XL text, Polish) the toast covers the end of
+   * the nav for a few seconds rather than growing down into the screen as a tall column of words */
+  max-width: max(var(--toast-room, 30rem), 20rem);
+}
+.k-toasts--bar .k-toast {
+  min-height: 2.6rem;
+  padding-block: 0.45rem;
+  border-radius: 1.3rem;
+}
+/* a dialog or the song sheet (right side, up to 52rem) is open: dock top left, over the dimmed backdrop */
+body:has(.k-modal) .k-toasts--bar {
+  right: auto;
+  left: var(--pad-x);
+  align-items: flex-start;
+  max-width: max(12rem, min(100vw - 52rem, 50vw - 18rem) - 2 * var(--pad-x));
+}
+body:has(.k-modal__panel--wide) .k-toasts--bar {
+  max-width: max(12rem, 50vw - 32rem - 2 * var(--pad-x));
+}
+/* setup wizard: above the Back / Next footer */
+.k-toasts--wizard {
+  bottom: 7.5rem;
+}
 .k-toast {
   display: flex;
   align-items: center;
@@ -590,6 +617,7 @@
   backdrop-filter: blur(8px);
 }
 .k-toast__icon {
+  flex: none;
   display: inline-flex;
   color: var(--p2);
 }

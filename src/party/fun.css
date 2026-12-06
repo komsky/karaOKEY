@@ -183,8 +183,10 @@
 
 /* ------------------------------------------------------------------ tournament screen */
 .tourney__body {
+  container: tourney / inline-size;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 30rem;
+  /* the duel panel gives up width before the bracket does (720p at L/XL text) */
+  grid-template-columns: minmax(0, 1fr) min(30rem, 40%);
   gap: 2rem;
   align-items: stretch;
   min-height: 0;
@@ -193,7 +195,8 @@
   --gap: 2.6rem;
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  /* rounds share the width; the champion column (a trophy and a name) takes less */
+  grid-template-columns: repeat(var(--rounds), minmax(0, 1fr)) minmax(0, 0.75fr);
   gap: var(--gap);
   padding: 1.4rem 1.6rem 1.6rem;
   border-radius: var(--r-lg);
@@ -263,6 +266,7 @@
 }
 .bm {
   position: relative;
+  container: bm / inline-size;
   display: grid;
   gap: 2px;
   border-radius: var(--r-md);
@@ -293,24 +297,65 @@
   --c: var(--mute);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-areas: "av name seed pts";
   align-items: center;
   gap: 0.6rem;
   padding: 0.55rem 0.8rem;
   background: var(--panel-2);
   min-height: 3.1rem;
 }
+.bm__p > .k-avatar {
+  grid-area: av;
+}
 .bm__p.is-empty {
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "name";
   font-style: italic;
 }
+/* names get two lines ("Jeszcze nie / wiadomo", long singer names), never a one-word stub with an ellipsis */
 .bm__name {
+  grid-area: name;
   font-weight: 700;
   font-size: var(--fs-md);
+  line-height: 1.2;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: break-word;
+}
+/* narrow cards (720p, L/XL text, big brackets): the avatar goes (the player colour stays as a stripe) and
+ * seed + score move to a line under the name, so the name gets the card's full width */
+@container bm (max-width: 15rem) {
+  .bm__p {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      "name name"
+      "seed pts";
+    row-gap: 0.25rem;
+    padding: 0.5rem 0.6rem 0.5rem 0.9rem;
+    box-shadow: inset 0.3rem 0 0 var(--c);
+  }
+  .bm__p > .k-avatar {
+    display: none;
+  }
+}
+@container tourney (max-width: 72rem) {
+  .bracket {
+    --gap: 1.6rem;
+    padding-inline: 1rem;
+  }
+  .bracket__head {
+    letter-spacing: 0.06em;
+    overflow-wrap: anywhere;
+  }
+}
+.bm__pts:empty {
+  display: none;
 }
 .bm__seed {
+  grid-area: seed;
   display: inline-grid;
   place-items: center;
   min-width: 1.5rem;
@@ -322,6 +367,8 @@
   background: rgba(255, 255, 255, 0.06);
 }
 .bm__pts {
+  grid-area: pts;
+  justify-self: end;
   font: 700 var(--fs-md) var(--font-display);
   font-variant-numeric: tabular-nums;
   color: var(--ink-2);
@@ -333,8 +380,14 @@
 .bm__p.is-win .bm__pts {
   color: color-mix(in srgb, var(--c) 45%, white);
 }
-.bm__p.is-out {
+/* knocked out: struck through and muted, but still readable (an opacity fade fell below 4.5:1) */
+.bm__p.is-out > .k-avatar {
   opacity: 0.45;
+  filter: grayscale(0.6);
+}
+.bm__p.is-out .bm__name,
+.bm__p.is-out .bm__pts {
+  color: var(--mute);
 }
 .bm__p.is-out .bm__name {
   text-decoration: line-through;
