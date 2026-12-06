@@ -203,6 +203,7 @@ export class StageEngine {
   private progressShown = -1;
   private fpsAcc = { n: 0, t: 0, fps: 0, worst: 0 };
   private jsAcc = 0;
+  private jsMax = 0;
   private outroTimer = 0;
   private lastCountdownText = "";
   // practice mode
@@ -912,7 +913,9 @@ export class StageEngine {
     const j0 = performance.now();
     this.draw(now, dt);
     this.updateDom(now, dt);
-    this.jsAcc += performance.now() - j0;
+    const js = performance.now() - j0;
+    this.jsAcc += js;
+    if (js > this.jsMax) this.jsMax = js;
   };
 
   /** crowd meter: rises with recent on-pitch credit (inside notes) and the line combo */
@@ -957,10 +960,11 @@ export class StageEngine {
     a.worst = Math.max(a.worst, dt);
     if (a.t >= 1) {
       a.fps = a.n / a.t;
-      (window as any).__stageStats = { fps: Math.round(a.fps * 10) / 10, worstMs: Math.round(a.worst * 1000), jsMs: Math.round((this.jsAcc / a.n) * 100) / 100, w: this.canvas.width, h: this.canvas.height };
+      (window as any).__stageStats = { fps: Math.round(a.fps * 10) / 10, worstMs: Math.round(a.worst * 1000), jsMs: Math.round((this.jsAcc / a.n) * 100) / 100, jsMaxMs: Math.round(this.jsMax * 100) / 100, w: this.canvas.width, h: this.canvas.height };
       a.n = 0;
       a.t = 0;
       this.jsAcc = 0;
+      this.jsMax = 0;
       a.worst = 0;
     }
   }
