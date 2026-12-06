@@ -20,11 +20,11 @@ function itemLabel(it: Item, ps: PracticeState): string {
  * M mute guide, Enter skips the instrumental tail after the last line.
  * Practice mode (`practice` prop, or pause menu "Practice this line"): L loop line, S speed 100/75/50%.
  */
-export function SingScreen({ entry, players, onFinish, onQuit, demo, practice }: SingScreenProps) {
+export function SingScreen({ entry, players, onFinish, onQuit, demo, practice, hideNotes, onProgress, finishNow }: SingScreenProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const engRef = useRef<StageEngine | null>(null);
-  const cbs = useRef({ onFinish, onQuit });
-  cbs.current = { onFinish, onQuit };
+  const cbs = useRef({ onFinish, onQuit, onProgress });
+  cbs.current = { onFinish, onQuit, onProgress };
   const [phase, setPhase] = useState<Phase>("loading");
   const [toast, setToast] = useState<{ msg: string; id: number } | null>(null);
   const [sel, setSel] = useState(0);
@@ -44,6 +44,7 @@ export function SingScreen({ entry, players, onFinish, onQuit, demo, practice }:
       onFinish: (r) => cbs.current.onFinish(r),
       onToast: (msg) => setToast({ msg, id: Math.random() }),
       onPractice: (s) => setPs(s),
+      onProgress: (p) => cbs.current.onProgress?.(p),
     }, { practice: !!practice });
     setPs(eng.practiceState);
     engRef.current = eng;
@@ -54,6 +55,16 @@ export function SingScreen({ entry, players, onFinish, onQuit, demo, practice }:
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entry, playersKey, demo, practice]);
+
+  // party props: live-updatable without restarting the song
+  const hideKey = JSON.stringify(hideNotes ?? false);
+  useEffect(() => {
+    if (engRef.current) engRef.current.hideNotes = hideNotes ?? false;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hideKey, entry, playersKey, demo, practice]);
+  useEffect(() => {
+    if (finishNow) engRef.current?.finishEarly();
+  }, [finishNow]);
 
   useEffect(() => {
     if (!toast) return;

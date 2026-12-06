@@ -1,4 +1,4 @@
-import { useParty, playerSetupsFor } from "../state/party";
+import { useParty, playerSetupsFor, rulesOf, type PartyPlayer, type RoundRules } from "../state/party";
 import { useLibraryStore, fmtDuration, songDuration } from "../state/library";
 import { useRouter } from "../state/router";
 import { partyStartHead } from "../state/flow";
@@ -6,7 +6,10 @@ import { Avatar, Badge, Button } from "../ui/components";
 import { Cover, useCoverUrl } from "../ui/Cover";
 import { StatusBadge } from "../ui/SongCard";
 import { IconMic, IconBack } from "../ui/Icons";
+import { ModeArt } from "./ModePicker";
+import { TEAMS, TEAM_IDS, modeInfo, raceName, usesTeams } from "./logic";
 import "./party.css";
+import "./modes.css";
 
 export function NextUpScreen() {
   const queue = useParty((s) => s.queue);
@@ -30,7 +33,9 @@ export function NextUpScreen() {
       </div>
     );
   }
-  const singers = playerSetupsFor(head, players);
+  const rules = rulesOf(head);
+  const teamRound = usesTeams(rules);
+  const singers = playerSetupsFor(head, players, rules);
   const later = queue.slice(1, 4);
 
   return (
@@ -46,6 +51,9 @@ export function NextUpScreen() {
           <div className="nextup__artist">
             {entry.song.header.artist} · {fmtDuration(songDuration(entry))}
           </div>
+          {rules.mode !== "classic" && <RulesLine rules={rules} />}
+          {teamRound && rules.teams && <TeamsLineup rules={rules} players={players} />}
+          {!teamRound && (
           <div className="nextup__singers">
             {singers.map((p, i) => (
               <div key={i} className="nextup__singer" style={{ ["--c" as string]: p.color }}>
@@ -61,9 +69,10 @@ export function NextUpScreen() {
               </div>
             ))}
           </div>
+          )}
           <div className="row">
             <StatusBadge entry={entry} />
-            <Badge tone="gold">{head.mode === "solo" ? "Solo" : head.mode === "duel" ? "Duel" : "Duet"}</Badge>
+            {!teamRound && <Badge tone="gold">{head.mode === "solo" ? "Solo" : head.mode === "duel" ? "Duel" : "Duet"}</Badge>}
           </div>
           <div className="row nextup__actions">
             <Button variant="primary" size="xl" icon={<IconMic />} autoFocusNav onClick={partyStartHead}>
@@ -93,6 +102,58 @@ export function NextUpScreen() {
             ) : null;
           })}
         </div>
+      )}
+    </div>
+  );
+}
+
+function RulesLine({ rules }: { rules: RoundRules }) {
+  const m = modeInfo(rules.mode);
+  const name = rules.mode === "race" ? raceName(rules.target ?? 5000) : m.name;
+  const what =
+    rules.mode === "passmic"
+      ? `Pass the mic every ${rules.linesPerTurn === 1 ? "line" : `${rules.linesPerTurn} lines`} · ${rules.mics === 2 ? "one mic per team" : "one mic, teams alternate"}`
+      : rules.mode === "blind"
+        ? `${rules.blind?.scope === "song" ? "No notes the whole song" : "Notes vanish in random sections"} · hidden lines score ×${rules.blind?.bonus ?? 1.5}`
+        : rules.mode === "race"
+          ? `The song stops the moment ${usesTeams(rules) ? "a team" : "someone"} reaches ${(rules.target ?? 5000).toLocaleString("en-US")}`
+          : rules.mode === "wheel"
+            ? "Picked by the wheel"
+            : m.tagline;
+  return (
+    <div className="rulesline" style={{ ["--mc" as string]: m.color }}>
+      <ModeArt mode={rules.mode} size="2.6rem" />
+      <span>
+        <b>{name}</b>
+        <span className="muted">{what}</span>
+      </span>
+    </div>
+  );
+}
+
+function TeamsLineup({ rules, players }: { rules: RoundRules; players: PartyPlayer[] }) {
+  const teams = rules.teams!;
+  const first = rules.mics === 2 ? undefined : players.find((p) => p.id === (teams.A[0] ?? teams.B[0]));
+  return (
+    <div className="lineup">
+      {TEAM_IDS.map((t, i) => (
+        <div key={t} className="lineup__team" style={{ ["--tc" as string]: TEAMS[t].color }}>
+          <span className="lineup__name">{TEAMS[t].name}</span>
+          <span className="lineup__people">
+            {teams[t].length === 0 && <span className="muted">Nobody</span>}
+            {teams[t].map((id) => {
+              const p = players.find((x) => x.id === id);
+              return p ? <Avatar key={id} name={p.name} color={p.color} /> : null;
+            })}
+          </span>
+          <span className="muted lineup__list">{teams[t].map((id) => players.find((x) => x.id === id)?.name).filter(Boolean).join(", ")}</span>
+          {i === 0 && <span className="lineup__vs">VS</span>}
+        </div>
+      ))}
+      {first && (
+        <p className="lineup__first">
+          First on the mic: <b style={{ color: first.color }}>{first.name}</b>
+        </p>
       )}
     </div>
   );

@@ -44,6 +44,32 @@ export interface SingScreenProps {
    * ("Practice this line"), which marks the results the same way.
    */
   practice?: boolean;
+  /**
+   * Party "blind" rounds (optional, live-updatable without restarting the song): hide the note bars.
+   * `true` hides every note; an array hides notes whose start falls inside one of the windows
+   * (song seconds). Lyrics, the pitch trail and hit fills stay visible; the pitch coach is muted.
+   */
+  hideNotes?: boolean | NoteWindow[];
+  /** Live progress for party overlays: ~5x per second while playing, and right after each finished line. */
+  onProgress?(p: StageProgress): void;
+  /**
+   * Flip to true to end the song now (end card, then `onFinish` with the scores so far), e.g. when a
+   * party target score is reached. Ignored before the song starts playing.
+   */
+  finishNow?: boolean;
+}
+
+/** A time window in song seconds (see `SingScreenProps.hideNotes`). */
+export interface NoteWindow {
+  start: number;
+  end: number;
+}
+
+/** Snapshot passed to `SingScreenProps.onProgress`. `results[i]` belongs to `players[i]`. */
+export interface StageProgress {
+  /** song time in seconds */
+  time: number;
+  results: ScoreState[];
 }
 
 export interface ResultsScreenProps {

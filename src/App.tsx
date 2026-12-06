@@ -14,6 +14,7 @@ import { MicCheckScreen } from "./ui/screens/MicCheckScreen";
 import { PartyLobby } from "./party/PartyLobby";
 import { NextUpScreen } from "./party/NextUpScreen";
 import { LeaderboardScreen } from "./party/LeaderboardScreen";
+import { PartySingScreen } from "./party/PartySingScreen";
 import { SingScreen, ResultsScreen, EditorScreen, platform } from "./ui/deps";
 import { singFinished, singQuit, resultsContinue, editorClosed } from "./state/flow";
 import { setPreviewEnabled } from "./ui/preview";
@@ -163,9 +164,10 @@ function Screen({ route }: { route: Route }) {
 
 function Immersive({ route }: { route: Route }) {
   switch (route.name) {
-    case "sing":
+    case "sing": {
+      const Sing = route.origin === "party" ? PartySingScreen : SingScreen;
       return (
-        <SingScreen
+        <Sing
           key={route.entry.id + route.players.map((p) => p.name).join()}
           entry={route.entry}
           players={route.players}
@@ -173,6 +175,7 @@ function Immersive({ route }: { route: Route }) {
           onQuit={() => singQuit(route.origin)}
         />
       );
+    }
     case "results":
       return (
         <ResultsScreen entry={route.entry} players={route.players} results={route.results} onContinue={() => resultsContinue(route.origin)} />

@@ -9,12 +9,19 @@ import { Cover } from "../ui/Cover";
 import { StatusBadge } from "../ui/SongCard";
 import { IconDown, IconEdit, IconMic, IconPlus, IconTrash, IconTrophy, IconUp, IconUsers, IconQueue, IconSearch, IconPlay, IconSwords, IconDuet } from "../ui/Icons";
 import { useMics, micOptions, DIFFICULTY_OPTIONS, CHANNEL_OPTIONS } from "../ui/hooks";
+import { ModePicker } from "./ModePicker";
+import { SongWheel } from "./SongWheel";
+import { TEAMS, TEAM_IDS, modeInfo, raceName, splitTeams, teamTotals, type TeamId } from "./logic";
 import "./party.css";
+import "./modes.css";
 
 const MODE_LABEL: Record<SingMode, string> = { solo: "Solo", duel: "Duel", duet: "Duet" };
 
 export function PartyLobby() {
-  const { players, queue, history, addPlayer, newNight } = useParty();
+  const { players, queue, history, addPlayer, newNight, mode, opts } = useParty();
+  const [wheel, setWheel] = useState(false);
+  const teamMode = mode === "passmic" || (mode === "race" && opts.raceTeams);
+  const teamNight = useMemo(() => teamTotals(history), [history]);
   const settings = useSettings();
   const go = useRouter((s) => s.go);
   const [editPlayer, setEditPlayer] = useState<string | null>(null);
@@ -23,13 +30,15 @@ export function PartyLobby() {
   const [confirmReset, setConfirmReset] = useState(false);
   const board = useMemo(() => leaderboard(history), [history]);
 
-  const canStart = queue.length > 0 && players.length > 0;
+  const canStart = players.length > 0 && (queue.length > 0 || mode === "wheel");
+  const modeName = mode === "race" ? raceName(opts.target) : modeInfo(mode).name;
+  const start = () => (queue.length ? go({ name: "nextUp" }) : setWheel(true));
 
   return (
     <div className="screen party">
       <div className="screen__head">
         <div className="screen__title">
-          <span className="eyebrow eyebrow--gold">Party mode</span>
+          <span className="eyebrow eyebrow--gold">Party mode · {modeName}</span>
           <h1>Tonight's stage</h1>
           <p className="lede">
             {history.length > 0
@@ -46,11 +55,13 @@ export function PartyLobby() {
           <Button variant="ghost" onClick={() => setConfirmReset(true)}>
             New night
           </Button>
-          <Button variant="primary" size="xl" icon={<IconPlay />} disabled={!canStart} onClick={() => go({ name: "nextUp" })} autoFocusNav={canStart}>
+          <Button variant="primary" size="xl" icon={<IconPlay />} disabled={!canStart} onClick={start} autoFocusNav={canStart}>
             Start the show
           </Button>
         </div>
       </div>
+
+      <ModePicker onSpin={() => (players.length ? setWheel(true) : toast("Add a singer first", "warn"))} />
 
       <div className="party__cols">
         {/* Singers */}
@@ -62,7 +73,8 @@ export function PartyLobby() {
             <span className="muted">{players.length}</span>
           </div>
           <div className="party__list">
-            {players.map((p) => (
+            {teamMode && <TeamLists onEdit={setEditPlayer} />}
+            {!teamMode && players.map((p) => (
               <button
                 key={p.id}
                 type="button"
@@ -110,9 +122,13 @@ export function PartyLobby() {
             <span className="muted">{queue.length}</span>
           </div>
           <div className="party__list">
-            {queue.length === 0 && <p className="muted party__hint">No songs yet. Add a few from the library; the singers rotate automatically.</p>}
+            {queue.length === 0 && (
+              <p className="muted party__hint">
+                {mode === "wheel" ? "No queue needed: the wheel picks the songs. Add some anyway if you have requests." : "No songs yet. Add a few from the library; the singers rotate automatically."}
+              </p>
+            )}
             {queue.map((q, i) => (
-              <QueueRow key={q.id} item={q} index={i} last={i === queue.length - 1} players={players} onEdit={() => setEditItem(q.id)} />
+              <QueueRow key={q.id} item={q} index={i} last={i === queue.length - 1} players={players} onEdit={() => setEditItem(q.id)} teams={teamMode} />
             ))}
             <button
               type="button"
@@ -132,6 +148,19 @@ export function PartyLobby() {
               <IconTrophy /> Night leaderboard
             </h2>
           </div>
+          {teamNight.rounds > 0 && (
+            <div className="teamtally" aria-label="Team totals">
+              {TEAM_IDS.map((id) => (
+                <div key={id} className="teamtally__team" style={{ ["--tc" as string]: TEAMS[id].color }}>
+                  <span className="teamtally__name">{TEAMS[id].name}</span>
+                  <span className="teamtally__pts">{teamNight.total[id].toLocaleString("en-US")}</span>
+                  <span className="muted">
+                    {teamNight.wins[id]} {teamNight.wins[id] === 1 ? "round" : "rounds"}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
           {board.length === 0 ? (
             <div className="party__boardempty">
               <div className="party__trophy">
@@ -162,6 +191,7 @@ export function PartyLobby() {
       <PlayerEditor id={editPlayer} onClose={() => setEditPlayer(null)} />
       <QueueItemEditor id={editItem} onClose={() => setEditItem(null)} />
       <SongPicker open={picking} onClose={() => setPicking(false)} />
+      <SongWheel open={wheel} onClose={() => setWheel(false)} onPicked={() => go({ name: "nextUp" })} />
       <Modal open={confirmReset} onClose={() => setConfirmReset(false)} title="Start a new night?">
         <p className="muted">This clears the queue and the leaderboard. Singers stay.</p>
         <div className="row" style={{ marginTop: "1.4rem" }}>
@@ -188,7 +218,51 @@ function cap(s: string) {
   return s[0].toUpperCase() + s.slice(1);
 }
 
-function QueueRow({ item, index, last, players, onEdit }: { item: QueueItem; index: number; last: boolean; players: PartyPlayer[]; onEdit: () => void }) {
+function TeamLists({ onEdit }: { onEdit: (id: string) => void }) {
+  const players = useParty((s) => s.players);
+  const teamOf = useParty((s) => s.teamOf);
+  const setTeam = useParty((s) => s.setTeam);
+  const lineup = splitTeams(
+    players.map((p) => p.id),
+    teamOf,
+  );
+  return (
+    <div className="teamlists">
+      {TEAM_IDS.map((t) => {
+        const other: TeamId = t === "A" ? "B" : "A";
+        return (
+          <div key={t} className="teamlist" style={{ ["--tc" as string]: TEAMS[t].color }} aria-label={TEAMS[t].name} role="group">
+            <div className="teamlist__head">
+              <span className="teamlist__dot" />
+              {TEAMS[t].name}
+              <span className="muted">{lineup[t].length}</span>
+            </div>
+            {lineup[t].length === 0 && <p className="muted teamlist__empty">Nobody yet</p>}
+            {lineup[t].map((id) => {
+              const p = players.find((x) => x.id === id)!;
+              return (
+                <div key={id} className="teamlist__row">
+                  <button type="button" className="singer" style={{ ["--c" as string]: p.color }} onClick={() => onEdit(p.id)} aria-label={`${p.name}, ${p.difficulty}. Edit`}>
+                    <Avatar name={p.name} color={p.color} />
+                    <span className="singer__main">
+                      <span className="singer__name">{p.name}</span>
+                      <span className="singer__sub">{cap(p.difficulty)}</span>
+                    </span>
+                  </button>
+                  <Button size="sm" variant="ghost" aria-label={`Move ${p.name} to ${TEAMS[other].name}`} onClick={() => setTeam(id, other)}>
+                    {t === "A" ? "→" : "←"}
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function QueueRow({ item, index, last, players, onEdit, teams }: { item: QueueItem; index: number; last: boolean; players: PartyPlayer[]; onEdit: () => void; teams?: boolean }) {
   const entry = useLibraryStore((s) => s.songs.find((x) => x.id === item.songId));
   const { move, dequeue } = useParty();
   const singers = item.playerIds.map((id) => players.find((p) => p.id === id)).filter(Boolean) as PartyPlayer[];
@@ -202,14 +276,15 @@ function QueueRow({ item, index, last, players, onEdit }: { item: QueueItem; ind
         <span className="qrow__info">
           <span className="qrow__title">{entry.song.header.title}</span>
           <span className="qrow__singers">
-            {singers.length === 0 && <span className="warn-text">Pick singers</span>}
-            {singers.map((s, i) => (
+            {teams && <span className="muted">Teams take turns</span>}
+            {!teams && singers.length === 0 && <span className="warn-text">Pick singers</span>}
+            {!teams && singers.map((s, i) => (
               <span key={s.id} className="qrow__singer" style={{ color: s.color }}>
                 {i > 0 && <span className="muted">{item.mode === "duel" ? " vs " : " & "}</span>}
                 {s.name}
               </span>
             ))}
-            <span className="muted"> · {MODE_LABEL[item.mode]}</span>
+            {!teams && <span className="muted"> · {MODE_LABEL[item.mode]}</span>}
           </span>
         </span>
         {index === 0 && <span className="qrow__next">NEXT</span>}

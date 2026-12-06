@@ -6,7 +6,7 @@
 import type { Line, Note, SongEntry, Track } from "../chart/types";
 import type { MicInput, PitchFrame, Player } from "../audio/types";
 import { DIFFICULTY_TOLERANCE, type LineResult, type Scorer } from "../score/types";
-import type { PlayerSetup, StageResult } from "./types";
+import type { NoteWindow, PlayerSetup, StageProgress, StageResult } from "./types";
 import { CapsuleSprite, makeDot, makeSparkle, rgba, mix } from "./gfx";
 import { createDemoMic, createScorer, getAudioEngine, noteWeight, platform } from "./deps";
 import { createClockPlayer } from "./clockPlayer";
@@ -19,6 +19,8 @@ export interface EngineCallbacks {
   onToast(msg: string): void;
   /** practice state changed (for the pause menu labels) */
   onPractice?(s: PracticeState): void;
+  /** live score snapshots for party overlays (see SingScreenProps.onProgress) */
+  onProgress?(p: StageProgress): void;
 }
 
 export interface PracticeState {
@@ -216,6 +218,9 @@ export class StageEngine {
   private realAudio = false;
   private practiceEl!: HTMLDivElement;
   private practiceKey = "";
+  /** party blind rounds: hide note bars (see SingScreenProps.hideNotes) */
+  hideNotes: boolean | NoteWindow[] = false;
+  private lastProgressWall = 0;
 
   constructor(
     private root: HTMLElement,
@@ -659,6 +664,26 @@ export class StageEngine {
     return false;
   }
 
+  /** end the song now (party target reached): end card, then onFinish with the scores so far */
+  finishEarly() {
+    if (this.phase === "playing" || this.phase === "paused") this.finish();
+  }
+
+  /** is a note starting at `t` hidden by a blind round? */
+  private hiddenAt(t: number): boolean {
+    const h = this.hideNotes;
+    if (!h) return false;
+    if (h === true) return true;
+    for (const w of h) if (t >= w.start && t < w.end) return true;
+    return false;
+  }
+
+  private emitProgress(now: number) {
+    if (!this.cb.onProgress) return;
+    this.lastProgressWall = performance.now();
+    this.cb.onProgress({ time: now, results: this.prts.map((p) => ({ ...p.scorer.state, lines: p.scorer.state.lines.slice() })) });
+  }
+
   private finish() {
     if (this.phase === "outro" || this.phase === "done" || this.disposed) return;
     this.player?.pause();
@@ -889,6 +914,7 @@ export class StageEngine {
     }
     const now = this.songTime();
     if (this.phase === "playing") {
+      let lineDone = false;
       for (const p of this.prts) {
         if (!p.scorer) continue;
         let r: LineResult | null = null;
@@ -897,9 +923,13 @@ export class StageEngine {
         } catch (e) {
           console.warn(e);
         }
-        if (r) this.popup(p, r);
+        if (r) {
+          lineDone = true;
+          this.popup(p, r);
+        }
         this.checkGolden(p, now);
       }
+      if (lineDone || performance.now() - this.lastProgressWall > 200) this.emitProgress(now);
       if (this.loop && now >= this.loop.end) this.wrapLoop();
       else if (now >= this.endTime - 0.03) this.finish();
     }
@@ -1116,7 +1146,10 @@ export class StageEngine {
       const golden = n.kind === "golden" || n.kind === "rapGolden";
       const base = golden ? GOLD : l.color;
       const r = bh / 2;
-      if (n.kind === "freestyle" || n.kind === "rap" || n.kind === "rapGolden") {
+      const hidden = this.hiddenAt(n.start);
+      if (hidden) {
+        // blind round: no bar, only the hit fills drawn below reveal where the note was
+      } else if (n.kind === "freestyle" || n.kind === "rap" || n.kind === "rapGolden") {
         ctx.beginPath();
         ctx.roundRect(x0, y - bh / 2, x1 - x0, bh, r);
         ctx.fillStyle = rgba(base, 0.07);
@@ -1155,7 +1188,7 @@ export class StageEngine {
         }
       }
       // golden shimmer + sparkles
-      if (golden && !past && this.sparkle) {
+      if (golden && !past && !hidden && this.sparkle) {
         ctx.globalCompositeOperation = "lighter";
         const len = x1 - x0;
         for (let k = 0; k < 3; k++) {
@@ -1276,6 +1309,7 @@ export class StageEngine {
    * Two chevrons when the error is large. Smoothed + hysteresis so it doesn't flicker on vibrato.
    */
   private drawCoach(p: PRt, phx: number, dt: number) {
+    if (this.hideNotes && this.hiddenAt(this.songTime())) return; // blind: no pitch hints
     const wallNow = performance.now();
     const live = wallNow - p.coachWall < 160 && wallNow - p.lastWall < 160 && this.phase === "playing";
     if (live) p.coachEma += (p.coachErr - p.coachEma) * (1 - Math.exp(-dt * 9));
