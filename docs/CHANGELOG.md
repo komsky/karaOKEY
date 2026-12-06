@@ -4,6 +4,11 @@ The newest version is at the top. The app shows the top section after an update,
 download page uses it as its release notes. Keep it short and friendly: one line per change, written
 for singers, not developers.
 
+## 0.1.13
+
+- Party mode cards, the top bar and the song importer now fit neatly on 720p TVs and with the biggest text size, in English and Polish.
+- The song editor keeps its layout when you make the interface text bigger.
+
 ## 0.1.12
 
 - Much more accurate lyric timing on AI imports: words that the aligner put in the wrong place are now caught and fixed using the singer's actual voice.
