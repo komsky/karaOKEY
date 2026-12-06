@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { test, expect, openApp, songList, songCard, FIXTURES, type Page } from "./fixtures";
 
-const SHOTS = existsSync("/mnt/project-files") ? "/mnt/project-files/screens" : "e2e/artifacts";
+const SHOTS = existsSync("/mnt/project-files") ? "e2e/artifacts" : "e2e/artifacts";
 mkdirSync(SHOTS, { recursive: true });
 
 const grid = (page: Page) => page.getByTestId("song-grid");

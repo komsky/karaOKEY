@@ -9,7 +9,7 @@ import { IconPlay, IconStar, IconTrophy, IconBack } from "../ui/Icons";
 import { ModeArt } from "./ModePicker";
 import { SongWheel } from "./SongWheel";
 import { TEAMS, TEAM_IDS, modeInfo, modeStats, raceName, teamTotals } from "./logic";
-import { Badges, useTonight } from "./Achievements";
+import { Badges, useTonight } from "./AchievementsUI";
 import { AwardsShow } from "./AwardsShow";
 import type { AchId } from "./achievements";
 import "./party.css";

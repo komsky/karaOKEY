@@ -7,7 +7,7 @@ import { createTournament, reportLeg, type Tournament } from "../src/party/tourn
  * Screenshots for review go to /mnt/project-files/screens/party2-*.png (EN + PL, 1920x1080).
  */
 
-const SHOTS = process.env.PARTY2_SHOTS ?? "/mnt/project-files/screens";
+const SHOTS = process.env.PARTY2_SHOTS ?? "e2e/artifacts";
 const SHORT_ID = "Fixture Chór - Mała Chmurka";
 const OTHER_ID = "Fixture Band - Neon Kettle";
 

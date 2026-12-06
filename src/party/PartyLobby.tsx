@@ -14,7 +14,7 @@ import { GuestPanel, PendingRequests } from "../ui/guests";
 import { SongWheel } from "./SongWheel";
 import { TEAMS, TEAM_IDS, modeInfo, raceName, splitTeams, teamTotals, type TeamId } from "./logic";
 import { TOURNEY_MAX, TOURNEY_MIN } from "./tournament";
-import { Badges, useTonight } from "./Achievements";
+import { Badges, useTonight } from "./AchievementsUI";
 import "./party.css";
 import "./modes.css";
 import { useT, fmtNumber, fmtList, type MsgKey } from "../i18n";

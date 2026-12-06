@@ -7,7 +7,7 @@ import { Avatar, Button, Modal, cx } from "../ui/components";
 import { Cover } from "../ui/Cover";
 import { IconBack, IconMic, IconSearch, IconSparkle, IconTrophy } from "../ui/Icons";
 import { SongWheel } from "./SongWheel";
-import { Badges, useTonight } from "./Achievements";
+import { Badges, useTonight } from "./AchievementsUI";
 import { legSingers, matchById, nextMatch, roundKind, seedOf, winsOf, type Match, type Tournament } from "./tournament";
 import "./party.css";
 import "./fun.css";

@@ -11,7 +11,7 @@ import { HighScoreBanner } from "./ui/HighScoreBanner";
 import { LibraryScreen } from "./ui/screens/LibraryScreen";
 import { lazyScreen, prefetchScreens } from "./ui/lazy";
 import { ScreenLoading } from "./ui/ScreenLoading";
-import { AchievementToasts } from "./party/Achievements";
+import { AchievementToasts } from "./party/AchievementsUI";
 import { SingScreen, ResultsScreen, EditorScreen, platform } from "./ui/deps";
 import { singFinished, singQuit, resultsContinue, editorClosed } from "./state/flow";
 import { setPreviewEnabled } from "./ui/preview";

@@ -4,7 +4,7 @@ import { useParty, leaderboard } from "../state/party";
 import { Avatar, Button, cx } from "../ui/components";
 import { IconStar, IconTrophy } from "../ui/Icons";
 import { AWARD_COLOR, computeAwards, type Award, type AwardId } from "./awards";
-import { Badges, useTonight } from "./Achievements";
+import { Badges, useTonight } from "./AchievementsUI";
 import { useT, fmtList, fmtNumber, type MsgKey } from "../i18n";
 import "./modes.css";
 import "./fun.css";
