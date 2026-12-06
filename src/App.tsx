@@ -21,6 +21,7 @@ import { singFinished, singQuit, resultsContinue, editorClosed } from "./state/f
 import { setPreviewEnabled } from "./ui/preview";
 import { listenForSongDrops } from "./platform";
 import { toast } from "./state/toasts";
+import { useControllerInput } from "./input";
 import "./ui/ui.css";
 import "./ui/app.css";
 
@@ -48,6 +49,7 @@ async function toggleFullscreen() {
 export default function App() {
   const route = useRouter((s) => s.route);
   const uiScale = useSettings((s) => s.uiScale);
+  useControllerInput();
 
   // global UI scale (rem-based screens); the sing screen sizes itself by vmin
   useEffect(() => {
