@@ -4,6 +4,12 @@ The newest version is at the top. The app shows the top section after an update,
 download page uses it as its release notes. Keep it short and friendly: one line per change, written
 for singers, not developers.
 
+## 0.1.14
+
+- The tournament bracket shows singers' full names, even on small TVs with big text.
+- Pop-up notices no longer cover what you are looking at, and they now also appear over open dialogs.
+- Sharper, larger labels in the mic check on 4K TVs.
+
 ## 0.1.13
 
 - Party mode cards, the top bar and the song importer now fit neatly on 720p TVs and with the biggest text size, in English and Polish.
