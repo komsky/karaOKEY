@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { SingScreenProps } from "./types";
 import { StageEngine, isDemoUrl, type Phase, type PracticeState } from "./engine";
 import "./stage.css";
@@ -61,7 +61,7 @@ function itemLabel(it: Item, ps: PracticeState): string {
  * M mute guide, Enter skips the instrumental tail after the last line.
  * Practice mode (`practice` prop, or pause menu "Practice this line"): L loop line, S speed 100/75/50%.
  */
-export function SingScreen({ entry, players, onFinish, onQuit, demo, practice, hideNotes, onProgress, finishNow, theme }: SingScreenProps) {
+export const SingScreen = memo(function SingScreen({ entry, players, onFinish, onQuit, demo, practice, hideNotes, onProgress, finishNow, theme }: SingScreenProps) {
   useT(); // re-render labels on language change
   const rootRef = useRef<HTMLDivElement>(null);
   const engRef = useRef<StageEngine | null>(null);
@@ -271,4 +271,4 @@ export function SingScreen({ entry, players, onFinish, onQuit, demo, practice, h
       )}
     </div>
   );
-}
+});

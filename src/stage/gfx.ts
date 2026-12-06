@@ -1,21 +1,61 @@
 /** Small Canvas2D helpers: colors, pre-rendered glow sprites (no per-frame shadowBlur). */
 
-export function hexToRgb(hex: string): [number, number, number] {
+/*
+ * Colour helpers are called from the render loop (theme backgrounds, trails, note bars), so results
+ * are memoised: after the first frames they return cached strings and allocate nothing. Alpha / mix
+ * amounts are quantised to 1/1000 (the canvas stores 8-bit alpha, so this is invisible).
+ */
+const rgbCache = new Map<string, readonly [number, number, number]>();
+const rgbaCache = new Map<string, Map<number, string>>();
+const mixCache = new Map<string, Map<string, Map<number, string>>>();
+/** bound the caches (colours come from themes / players: a handful per song) */
+const MAX_COLOURS = 256;
+const MAX_STEPS = 1001;
+
+export function hexToRgb(hex: string): readonly [number, number, number] {
+  const hit = rgbCache.get(hex);
+  if (hit) return hit;
   let h = hex.trim().replace("#", "");
   if (h.length === 3) h = h.split("").map((c) => c + c).join("");
   const n = parseInt(h.slice(0, 6), 16);
-  if (!Number.isFinite(n)) return [255, 255, 255];
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  const rgb: readonly [number, number, number] = Number.isFinite(n) ? [(n >> 16) & 255, (n >> 8) & 255, n & 255] : [255, 255, 255];
+  if (rgbCache.size >= MAX_COLOURS) rgbCache.clear();
+  rgbCache.set(hex, rgb);
+  return rgb;
 }
 export function rgba(hex: string, a: number): string {
-  const [r, g, b] = hexToRgb(hex);
-  return `rgba(${r},${g},${b},${a})`;
+  const q = Math.round(a * 1000);
+  let m = rgbaCache.get(hex);
+  if (!m) {
+    if (rgbaCache.size >= MAX_COLOURS) rgbaCache.clear();
+    rgbaCache.set(hex, (m = new Map()));
+  }
+  let s = m.get(q);
+  if (s === undefined) {
+    const [r, g, b] = hexToRgb(hex);
+    s = `rgba(${r},${g},${b},${q / 1000})`;
+    if (m.size < MAX_STEPS) m.set(q, s);
+  }
+  return s;
 }
 export function mix(hex: string, to: string, t: number): string {
-  const a = hexToRgb(hex);
-  const b = hexToRgb(to);
-  const c = a.map((v, i) => Math.round(v + (b[i] - v) * t));
-  return `rgb(${c[0]},${c[1]},${c[2]})`;
+  const q = Math.round(t * 1000);
+  let byTo = mixCache.get(hex);
+  if (!byTo) {
+    if (mixCache.size >= MAX_COLOURS) mixCache.clear();
+    mixCache.set(hex, (byTo = new Map()));
+  }
+  let m = byTo.get(to);
+  if (!m) byTo.set(to, (m = new Map()));
+  let s = m.get(q);
+  if (s === undefined) {
+    const a = hexToRgb(hex);
+    const b = hexToRgb(to);
+    const k = q / 1000;
+    s = `rgb(${Math.round(a[0] + (b[0] - a[0]) * k)},${Math.round(a[1] + (b[1] - a[1]) * k)},${Math.round(a[2] + (b[2] - a[2]) * k)})`;
+    if (m.size < MAX_STEPS) m.set(q, s);
+  }
+  return s;
 }
 
 function makeCanvas(w: number, h: number): HTMLCanvasElement {

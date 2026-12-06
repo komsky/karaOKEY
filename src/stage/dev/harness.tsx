@@ -8,13 +8,16 @@
  *   ffmpeg -f lavfi -i testsrc2=size=1280x720:rate=30:duration=90 -c:v libvpx -b:v 1M src/stage/dev/bg-test.webm
  *   then video=/src/stage/dev/bg-test.webm), longline (very long Polish line as the first line),
  * micAlign=<file sec> (real mic: start the song in step with a looping --use-file-for-fake-audio-capture
- *   file, see e2e/audio-autodelay.spec.ts; exposes __kstEngine.devAudio() / devSetLatency(ms)).
+ *   file, see e2e/audio-autodelay.spec.ts; exposes __kstEngine.devAudio() / devSetLatency(ms)),
+ * progress (party-style live overlay fed by onProgress; React Profiler counts SingScreen renders (actual render time > 0) in
+ *   window.__singRenders and overlay renders in window.__overlayRenders, see docs/performance.md).
  */
-import { useEffect, useState } from "react";
+import { Profiler, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { SingScreen, ResultsScreen, type PlayerSetup } from "../index";
 import type { SongEntry } from "../../chart/types";
 import type { ScoreState, LineRating } from "../../score/types";
+import type { SingScreenProps, StageProgress } from "../types";
 import { buildDemoEntry } from "./demoSong";
 import { platform } from "@/platform";
 
@@ -89,6 +92,21 @@ function fakeResults(n: number): ScoreState[] {
   })) as ScoreState[];
 }
 
+/** party-like parent: re-renders on every progress snapshot, like PartySingScreen's overlays */
+function WithProgress(props: SingScreenProps) {
+  const [p, setP] = useState<StageProgress | null>(null);
+  const w = window as unknown as { __singRenders?: number; __overlayRenders?: number };
+  w.__overlayRenders = (w.__overlayRenders ?? 0) + 1;
+  return (
+    <>
+      <Profiler id="sing" onRender={(_id, _phase, actualMs) => actualMs > 0 && (w.__singRenders = (w.__singRenders ?? 0) + 1)}>
+        <SingScreen {...props} onProgress={setP} />
+      </Profiler>
+      <div style={{ position: "fixed", top: 8, left: 8, color: "#fff", zIndex: 9 }}>{p ? Math.round(p.results[0]?.total ?? 0) : "-"}</div>
+    </>
+  );
+}
+
 function App() {
   const [entry, setEntry] = useState<SongEntry | null>(null);
   const [results, setResults] = useState<ScoreState[] | null>(q.get("screen") === "results" ? fakeResults(PLAYERS.length) : null);
@@ -121,8 +139,9 @@ function App() {
         }}
       />
     );
+  const Sing = q.has("progress") ? WithProgress : SingScreen;
   return (
-    <SingScreen
+    <Sing
       key={run}
       entry={entry}
       players={PLAYERS}

@@ -88,9 +88,24 @@ interface Lane {
   dotsShown: number;
   baseFont: number;
   sprites: Map<string, CapsuleSprite>;
+  /** per-layout render cache (rebuilt by layout(); the frame loop allocates nothing for these) */
+  gx: LaneGfx | null;
   /** points per weighted second (same formula as the scorer: 9000 / sum(weight * duration)) */
   ppu: number;
 }
+
+/** cached gradients / sprites / dash patterns of a lane (see Lane.gx) */
+interface LaneGfx {
+  panel: CanvasGradient;
+  past: CanvasGradient;
+  head: CanvasGradient;
+  stroke: string;
+  lineDash: number[];
+  freeDash: number[];
+  bar: CapsuleSprite;
+  barGold: CapsuleSprite;
+}
+const NO_DASH: number[] = [];
 
 interface PRt {
   setup: PlayerSetup;
@@ -122,6 +137,11 @@ interface PRt {
   lastCombo: number;
   dot: HTMLCanvasElement | null;
   goldEmit: number;
+  /** trail colours (on-pitch core / off-pitch core) and hit-fill sprites (cached per layout) */
+  trailHi: string;
+  trailLo: string;
+  fill: CapsuleSprite | null;
+  fillGold: CapsuleSprite | null;
   /** pitch coaching: signed folded error (semitones) of the latest voiced in-note frame, smoothed */
   coachErr: number;
   coachEma: number;
@@ -241,6 +261,7 @@ export class StageEngine {
   private jsMax = 0;
   private outroTimer = 0;
   private lastCountdownText = "";
+  private glowShown = -1;
   // practice mode
   private practice = false;
   private practiceUsed = false;
@@ -354,6 +375,7 @@ export class StageEngine {
     r.style.setProperty("--kst-a2", t.accents[2]);
     r.style.setProperty("--kst-base", t.base);
     r.dataset.theme = t.style;
+    for (const l of this.lanes) l.gx = null; // panel colours
     if (this.W) this.makeAmbient();
   }
 
@@ -434,7 +456,7 @@ export class StageEngine {
       return {
         idx, trackIndex: ti, track, lines: track.lines, notes, players: [], color: "#B8B0E0",
         hw: { x: 0, y: 0, w: 1, h: 1 }, bh: 10, pps: 100, center: 64, span: 14, rangeInit: false,
-        lyr, cur, next, dots, curLine: -2, syls: [], dotsShown: -1, baseFont: 0, sprites: new Map(), ppu: 0,
+        lyr, cur, next, dots, curLine: -2, syls: [], dotsShown: -1, baseFont: 0, sprites: new Map(), gx: null, ppu: 0,
       } as Lane;
     });
     for (const l of this.lanes) {
@@ -465,6 +487,7 @@ export class StageEngine {
         hits: new Map(), tT: new Float64Array(TRAIL_CAP), tM: new Float32Array(TRAIL_CAP), tC: new Float32Array(TRAIL_CAP),
         tHead: 0, tLen: 0, prevT: NaN, lastWall: 0, lastMidi: NaN, lastCredit: 0, curY: NaN, curA: 0,
         card, scoreEl, comboEl, popup, shown: 0, shownInt: -1, lastCombo: 0, dot: null, goldEmit: 0,
+        trailHi: mix(setup.color, "#FFFFFF", 0.55), trailLo: rgba(setup.color, 0.75), fill: null, fillGold: null,
         credEma: 0, golds: [], goldIdx: 0, coachErr: 0, coachEma: 0, coachWall: 0, coachA: 0, coachDir: 0,
         coachTol: (DIFFICULTY_TOLERANCE[setup.difficulty] ?? DIFFICULTY_TOLERANCE.normal).full,
         frames: [], replayIdx: 0,
@@ -1233,6 +1256,7 @@ export class StageEngine {
       l.lyr.style.setProperty("--fs", l.baseFont + "px");
       l.lyr.style.setProperty("--fsn", (n === 1 ? v * 3.9 : v * 2.9) + "px");
       l.sprites.clear();
+      l.gx = null;
       l.curLine = -2; // refit fonts
     });
     for (const p of this.prts) {
@@ -1241,6 +1265,7 @@ export class StageEngine {
       p.popup.style.left = l.hw.x + l.hw.w * PLAYHEAD + v * 2.5 + "px";
       p.popup.style.top = l.hw.y + (l.hw.h / per) * p.slot + v * 1.5 + "px";
       p.dot = makeDot(p.color, v * 4, dpr, 0.12);
+      p.fill = p.fillGold = null;
     }
     {
       const first = this.lanes[0].hw;
@@ -1478,23 +1503,58 @@ export class StageEngine {
     ctx.globalCompositeOperation = "source-over";
   }
 
+  /** gradients, dash patterns and note sprites of a lane for the current layout + theme */
+  private laneGfx(l: Lane): LaneGfx {
+    const ctx = this.ctx;
+    const { hw, bh } = l;
+    const phx = hw.x + hw.w * PLAYHEAD;
+    const v = this.vmin;
+    const panel = ctx.createLinearGradient(0, hw.y, 0, hw.y + hw.h);
+    panel.addColorStop(0, this.theme.panel[0]);
+    panel.addColorStop(1, this.theme.panel[1]);
+    const past = ctx.createLinearGradient(hw.x, 0, phx, 0);
+    past.addColorStop(0, "rgba(8,5,20,0.45)");
+    past.addColorStop(1, "rgba(8,5,20,0.0)");
+    const head = ctx.createLinearGradient(0, hw.y, 0, hw.y + hw.h);
+    head.addColorStop(0, "rgba(255,255,255,0)");
+    head.addColorStop(0.2, "rgba(255,255,255,0.75)");
+    head.addColorStop(0.8, "rgba(255,255,255,0.75)");
+    head.addColorStop(1, "rgba(255,255,255,0)");
+    const bar = (base: string, k: number) => {
+      const muted = mix(base, "#140E2C", k);
+      return this.sprite(l, `b${muted}`, muted, bh, bh * 0.3, true, "rgba(255,255,255,0.22)");
+    };
+    return {
+      panel,
+      past,
+      head,
+      stroke: rgba(l.color, 0.16),
+      lineDash: [v * 0.6, v * 0.6],
+      freeDash: [bh * 0.35, bh * 0.3],
+      bar: bar(l.color, 0.58),
+      barGold: bar(GOLD, 0.45),
+    };
+  }
+
+  private fillSprite(l: Lane, col: string, fillH: number): CapsuleSprite {
+    return this.sprite(l, `f${col}${fillH}`, col, fillH, l.bh * 0.42, true, "rgba(255,255,255,0.6)");
+  }
+
   private drawLane(l: Lane, now: number) {
     const ctx = this.ctx;
     const { hw, bh, pps } = l;
     const phx = hw.x + hw.w * PLAYHEAD;
     const v = this.vmin;
     const R = v * 2.2;
+    const gx = (l.gx ??= this.laneGfx(l));
 
     // panel
-    const g = ctx.createLinearGradient(0, hw.y, 0, hw.y + hw.h);
-    g.addColorStop(0, this.theme.panel[0]);
-    g.addColorStop(1, this.theme.panel[1]);
-    ctx.fillStyle = g;
+    ctx.fillStyle = gx.panel;
     ctx.beginPath();
     ctx.roundRect(hw.x, hw.y, hw.w, hw.h, R);
     ctx.fill();
     ctx.lineWidth = 1.5;
-    ctx.strokeStyle = rgba(l.color === "#C9BEFF" ? "#C9BEFF" : l.color, 0.16);
+    ctx.strokeStyle = gx.stroke;
     ctx.stroke();
 
     ctx.save();
@@ -1502,10 +1562,7 @@ export class StageEngine {
     ctx.roundRect(hw.x, hw.y, hw.w, hw.h, R);
     ctx.clip();
     // past region tint
-    const pg = ctx.createLinearGradient(hw.x, 0, phx, 0);
-    pg.addColorStop(0, "rgba(8,5,20,0.45)");
-    pg.addColorStop(1, "rgba(8,5,20,0.0)");
-    ctx.fillStyle = pg;
+    ctx.fillStyle = gx.past;
     ctx.fillRect(hw.x, hw.y, phx - hw.x, hw.h);
     // staff lines
     ctx.strokeStyle = "rgba(200,190,255,0.06)";
@@ -1520,7 +1577,7 @@ export class StageEngine {
 
     // line start markers (subtle)
     ctx.strokeStyle = "rgba(200,190,255,0.08)";
-    ctx.setLineDash([v * 0.6, v * 0.6]);
+    ctx.setLineDash(gx.lineDash);
     ctx.beginPath();
     for (const ln of l.lines) {
       const x = phx + (ln.start - now) * pps - bh * 0.4;
@@ -1529,7 +1586,7 @@ export class StageEngine {
       ctx.lineTo(x, hw.y + hw.h - v);
     }
     ctx.stroke();
-    ctx.setLineDash([]);
+    ctx.setLineDash(NO_DASH);
 
     // notes
     const tMin = now - (phx - hw.x) / pps - 0.2;
@@ -1557,14 +1614,13 @@ export class StageEngine {
         ctx.roundRect(x0, y - bh / 2, x1 - x0, bh, r);
         ctx.fillStyle = rgba(base, 0.07);
         ctx.fill();
-        if (n.kind === "freestyle") ctx.setLineDash([bh * 0.35, bh * 0.3]);
+        if (n.kind === "freestyle") ctx.setLineDash(gx.freeDash);
         ctx.lineWidth = Math.max(2, bh * 0.09);
         ctx.strokeStyle = rgba(base, past ? 0.3 : 0.8);
         ctx.stroke();
-        ctx.setLineDash([]);
+        if (n.kind === "freestyle") ctx.setLineDash(NO_DASH);
       } else {
-        const muted = mix(base, "#140E2C", golden ? 0.45 : 0.58);
-        const sp = this.sprite(l, `b${muted}`, muted, bh, bh * 0.3, true, "rgba(255,255,255,0.22)");
+        const sp = golden ? gx.barGold : gx.bar;
         if (past) ctx.globalAlpha = 0.45;
         sp.draw(ctx, x0, x1, y);
         ctx.globalAlpha = 1;
@@ -1580,9 +1636,8 @@ export class StageEngine {
       for (const p of l.players) {
         const segs = p.hits.get(n);
         if (!segs) continue;
-        const col = golden ? GOLD : p.color;
         const yy = per > 1 ? y + (p.slot === 0 ? -bh / 4 : bh / 4) : y;
-        const sp = this.sprite(l, `f${col}${fillH}`, col, fillH, bh * 0.42, true, "rgba(255,255,255,0.6)");
+        const sp = golden ? (p.fillGold ??= this.fillSprite(l, GOLD, fillH)) : (p.fill ??= this.fillSprite(l, p.color, fillH));
         for (let i = 0; i < segs.length; i += 2) {
           const a = phx + (segs[i] - now) * pps;
           const b = Math.min(x1, phx + (segs[i + 1] - now) * pps);
@@ -1608,14 +1663,9 @@ export class StageEngine {
     }
 
     // playhead
-    const plg = ctx.createLinearGradient(0, hw.y, 0, hw.y + hw.h);
-    plg.addColorStop(0, "rgba(255,255,255,0)");
-    plg.addColorStop(0.2, "rgba(255,255,255,0.75)");
-    plg.addColorStop(0.8, "rgba(255,255,255,0.75)");
-    plg.addColorStop(1, "rgba(255,255,255,0)");
     ctx.fillStyle = "rgba(255,255,255,0.05)";
     ctx.fillRect(phx - v * 1.2, hw.y, v * 2.4, hw.h);
-    ctx.fillStyle = plg;
+    ctx.fillStyle = gx.head;
     ctx.fillRect(phx - 1.5, hw.y, 3, hw.h);
     ctx.restore();
   }
@@ -1633,9 +1683,11 @@ export class StageEngine {
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     const N = p.tLen;
-    const passes: [number, number, boolean][] = [[bh * 0.6, 0.16, false], [bh * 0.16, 0.9, true]];
-    for (const [lw, alpha, core] of passes) {
-      ctx.lineWidth = lw;
+    // two passes: soft wide glow, then the bright core
+    for (let pass = 0; pass < 2; pass++) {
+      const core = pass === 1;
+      const alpha = core ? 0.9 : 0.16;
+      ctx.lineWidth = core ? bh * 0.16 : bh * 0.6;
       let px = NaN, py = NaN, pt = NaN;
       for (let k = N - 1; k >= 0; k--) {
         const i = (p.tHead - 1 - k + TRAIL_CAP * 2) % TRAIL_CAP;
@@ -1656,7 +1708,7 @@ export class StageEngine {
           const fade = Math.pow(1 - clamp(age / span, 0, 1), 1.8);
           const c = p.tC[i];
           ctx.globalAlpha = alpha * fade;
-          ctx.strokeStyle = core ? (c >= 0.5 ? mix(p.color, "#FFFFFF", 0.55) : rgba(p.color, 0.75)) : p.color;
+          ctx.strokeStyle = core ? (c >= 0.5 ? p.trailHi : p.trailLo) : p.color;
           ctx.beginPath();
           ctx.moveTo(px, py);
           ctx.lineTo(x, y);
@@ -2072,7 +2124,11 @@ export class StageEngine {
       }
     }
     this.skipHint.classList.toggle("kst-show", this.phase === "playing" && now > this.lastNoteEnd + 1 && this.endTime - now > 4);
-    this.bgGlow.style.opacity = Math.min(1, 0.15 + this.energy * 0.85 + this.beat.pulse * 0.12).toFixed(3);
+    const glow = Math.round(Math.min(1, 0.15 + this.energy * 0.85 + this.beat.pulse * 0.12) * 1000);
+    if (glow !== this.glowShown) {
+      this.glowShown = glow;
+      this.bgGlow.style.opacity = String(glow / 1000);
+    }
     this.updatePractice();
   }
 }

@@ -87,8 +87,17 @@ export class ThemeBackground {
     return this.maskC;
   }
 
+  /** gradients that only depend on the theme + canvas size (rebuilt on resize / theme change) */
+  private grads = new Map<string, CanvasGradient>();
+  private grad(key: string, make: () => CanvasGradient): CanvasGradient {
+    let g = this.grads.get(key);
+    if (!g) this.grads.set(key, (g = make()));
+    return g;
+  }
+
   setTheme(t: Theme) {
     this.theme = t;
+    this.grads.clear();
     this.frameNo = 0;
     if (this.cssW) this.resize(this.cssW, this.cssH);
   }
@@ -105,6 +114,7 @@ export class ThemeBackground {
     if (w === this.w && h === this.h) return;
     this.w = this.canvas.width = w;
     this.h = this.canvas.height = h;
+    this.grads.clear();
     this.frameNo = 0;
   }
 
@@ -137,12 +147,14 @@ export class ThemeBackground {
     const { g, w, h } = this;
     const [a0, a1, a2] = this.theme.accents;
     const hz = h * 0.5; // horizon (behind the highway, away from the lyrics)
-    const sky = g.createLinearGradient(0, 0, 0, hz);
-    sky.addColorStop(0, this.theme.base);
-    sky.addColorStop(0.4, "#5A1A5C");
-    sky.addColorStop(0.78, rgba(a1, 1));
-    sky.addColorStop(1, rgba(a0, 1));
-    g.fillStyle = sky;
+    g.fillStyle = this.grad("sky", () => {
+      const sky = g.createLinearGradient(0, 0, 0, hz);
+      sky.addColorStop(0, this.theme.base);
+      sky.addColorStop(0.4, "#5A1A5C");
+      sky.addColorStop(0.78, rgba(a1, 1));
+      sky.addColorStop(1, rgba(a0, 1));
+      return sky;
+    });
     g.fillRect(0, 0, w, hz + 1);
     // dim the sky a bit so the highway stays the focus
     g.fillStyle = "rgba(14,4,24,0.25)";
@@ -159,10 +171,12 @@ export class ThemeBackground {
     g.arc(cx, hz, R * (1 + b * 0.03), Math.PI, 0);
     g.closePath();
     g.clip();
-    const sg = g.createLinearGradient(0, hz - R, 0, hz);
-    sg.addColorStop(0, "#FFE08A");
-    sg.addColorStop(1, rgba(a0, 1));
-    g.fillStyle = sg;
+    g.fillStyle = this.grad("sun", () => {
+      const sg = g.createLinearGradient(0, hz - R, 0, hz);
+      sg.addColorStop(0, "#FFE08A");
+      sg.addColorStop(1, rgba(a0, 1));
+      return sg;
+    });
     g.beginPath();
     g.arc(cx, hz, R * (1 + b * 0.03), Math.PI, 0);
     g.fill();
@@ -178,11 +192,13 @@ export class ThemeBackground {
     g.globalAlpha = 1;
     g.restore();
     // sea
-    const sea = g.createLinearGradient(0, hz, 0, h);
-    sea.addColorStop(0, "#3A1040");
-    sea.addColorStop(0.35, "#1E0A2C");
-    sea.addColorStop(1, this.theme.base);
-    g.fillStyle = sea;
+    g.fillStyle = this.grad("sea", () => {
+      const sea = g.createLinearGradient(0, hz, 0, h);
+      sea.addColorStop(0, "#3A1040");
+      sea.addColorStop(0.35, "#1E0A2C");
+      sea.addColorStop(1, this.theme.base);
+      return sea;
+    });
     g.fillRect(0, hz, w, h - hz);
     // sun reflection: shimmering dashes
     g.globalCompositeOperation = "lighter";
@@ -234,10 +250,12 @@ export class ThemeBackground {
     g.fillStyle = hg;
     g.fillRect(0, hz - h * 0.06, w, h * 0.12);
     // floor
-    const floor = g.createLinearGradient(0, hz, 0, h);
-    floor.addColorStop(0, rgba(a2, 0.12));
-    floor.addColorStop(1, rgba(this.theme.base, 1));
-    g.fillStyle = floor;
+    g.fillStyle = this.grad("floor", () => {
+      const floor = g.createLinearGradient(0, hz, 0, h);
+      floor.addColorStop(0, rgba(a2, 0.12));
+      floor.addColorStop(1, rgba(this.theme.base, 1));
+      return floor;
+    });
     g.fillRect(0, hz, w, h - hz);
     g.globalCompositeOperation = "lighter";
     const cx = w / 2;
@@ -282,11 +300,14 @@ export class ThemeBackground {
   private lyricBand(a: number) {
     const { g, w, h } = this;
     const y = h * 0.6;
-    const band = g.createLinearGradient(0, y, 0, h);
-    band.addColorStop(0, "rgba(0,0,0,0)");
-    band.addColorStop(0.3, `rgba(0,0,0,${a * 0.8})`);
-    band.addColorStop(1, `rgba(0,0,0,${a})`);
-    g.fillStyle = band;
+    // `a` is fixed per style, and the cache is cleared on theme change
+    g.fillStyle = this.grad("band", () => {
+      const band = g.createLinearGradient(0, y, 0, h);
+      band.addColorStop(0, "rgba(0,0,0,0)");
+      band.addColorStop(0.3, rgba("#000000", a * 0.8));
+      band.addColorStop(1, rgba("#000000", a));
+      return band;
+    });
     g.fillRect(0, y, w, h - y);
   }
 
@@ -337,14 +358,16 @@ export class ThemeBackground {
   private aurora(t: number, b: number, level: number) {
     const { g, w, h } = this;
     const [a0, a1, a2] = this.theme.accents;
-    const bg = g.createLinearGradient(0, 0, 0, h);
-    bg.addColorStop(0, "#02040C");
-    bg.addColorStop(1, this.theme.base);
-    g.fillStyle = bg;
+    g.fillStyle = this.grad("night", () => {
+      const bg = g.createLinearGradient(0, 0, 0, h);
+      bg.addColorStop(0, "#02040C");
+      bg.addColorStop(1, this.theme.base);
+      return bg;
+    });
     g.fillRect(0, 0, w, h);
     for (const s of this.stars) {
       const a = 0.3 + 0.3 * Math.sin(t * 0.8 + s.ph);
-      g.fillStyle = `rgba(220,235,255,${(a * 0.7).toFixed(3)})`;
+      g.fillStyle = rgba("#DCEBFF", a * 0.7);
       g.fillRect(s.x * w, s.y * h, s.s, s.s);
     }
     // ribbons go to an offscreen layer, get a vertical-ray mask, then glow onto the sky
@@ -353,8 +376,8 @@ export class ThemeBackground {
     lg.globalCompositeOperation = "source-over";
     lg.clearRect(0, 0, w, h);
     lg.globalCompositeOperation = "lighter";
-    const cols = [a0, a1, a2];
     for (let r = 0; r < 3; r++) {
+      const col = r === 0 ? a0 : r === 1 ? a1 : a2;
       const y0 = h * (0.1 + r * 0.09);
       const H = h * (0.3 - r * 0.04);
       const k = (Math.PI * 2) / (w * (1.1 + r * 0.4));
@@ -362,9 +385,9 @@ export class ThemeBackground {
       const strength = (0.42 - r * 0.08) * (1 + b * 0.35 + level * 0.15);
       const top = (x: number) => y0 + Math.sin(x * k + sp * 5 + r) * h * 0.06 + Math.sin(x * k * 2.3 - sp * 7) * h * 0.02;
       const gr = lg.createLinearGradient(0, y0 - h * 0.06, 0, y0 + H + h * 0.06);
-      gr.addColorStop(0, rgba(cols[r], 0));
-      gr.addColorStop(0.22, rgba(cols[r], Math.min(1, strength)));
-      gr.addColorStop(1, rgba(cols[r], 0));
+      gr.addColorStop(0, rgba(col, 0));
+      gr.addColorStop(0.22, rgba(col, Math.min(1, strength)));
+      gr.addColorStop(1, rgba(col, 0));
       lg.fillStyle = gr;
       lg.beginPath();
       const STEP = 16;
