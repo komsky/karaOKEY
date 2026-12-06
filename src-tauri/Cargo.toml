@@ -1,6 +1,6 @@
 [package]
 name = "karaokey"
-version = "0.1.4"
+version = "0.1.5"
 description = "KaraOKEY - AI karaoke for your living room"
 authors = ["komsky and contributors"]
 license = "MIT"
