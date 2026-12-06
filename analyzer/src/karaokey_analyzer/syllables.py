@@ -57,18 +57,35 @@ def split_word(word: str, lang: str = "en") -> list[str]:
     # English pyphen often misses split points (e.g. 'singing' ok, 'every' -> 'ev|ery'); fine.
     # merge pieces without vowels into a neighbour ("rhythm" edge cases, punctuation tails)
     merged: list[str] = []
-    for pc in pieces:
-        if merged and not any(ch in VOWELS for ch in pc):
+    for k, pc in enumerate(pieces):
+        nxt = pieces[k + 1][:1] if k + 1 < len(pieces) else ""
+        if merged and not _has_vowel(pc, nxt, lang):
             merged[-1] += pc
         else:
             merged.append(pc)
-    if len(merged) > 1 and not any(ch in VOWELS for ch in merged[0]):
+    if len(merged) > 1 and not _has_vowel(merged[0], merged[1][:1], lang):
         merged[1] = merged[0] + merged[1]
         merged.pop(0)
+    if lang == "en" and len(merged) == 1 and len(pieces) > 1:
+        merged = _rule_split(word)  # pyphen split off a lone consonant ("C-ity"): split by rule instead
     # English: trailing silent 'e' piece ("ti-me") is not a syllable
     if lang == "en" and len(merged) > 1 and re.fullmatch(r"[^aeiouy]*e[^a-z]*", merged[-1].lower()) and _vowel_groups(merged[-1]) == 1 and len(re.sub(r"[^a-z]", "", merged[-1].lower())) <= 2:
         merged[-2] += merged.pop()
     return [p for p in merged if p] or [word]
+
+
+def _has_vowel(piece: str, next_char: str = "", lang: str = "en") -> bool:
+    """English 'y' before a vowel is a consonant ("you", "yes", "be-yond"); Polish 'y' is always a vowel."""
+    low = piece.lower()
+    for i, ch in enumerate(low):
+        if ch not in VOWELS:
+            continue
+        if lang == "en" and ch == "y":
+            after = low[i + 1] if i + 1 < len(low) else next_char.lower()
+            if after and after in VOWELS and after != "y":
+                continue
+        return True
+    return False
 
 
 def _est_syllables(s: str) -> int:

@@ -359,7 +359,15 @@ def analyze(f0: F0Track, lyrics: Lyrics, lang: str, duration: float, audio: np.n
             warnings.append("forced aligner not installed; used rough timing from vocal activity (check in the editor)")
     if words is None:
         job.progress("align", 0.7, "estimating word timing from vocal activity")
-        words = align_fallback(f0.voiced, f0.hop, lyrics, lang, duration, f0.hz)
+        words = None
+        if os.environ.get("KARAOKEY_FALLBACK", "onsets") == "onsets":
+            from .align import align_onsets
+            from .onsets import vocal_features
+
+            feats = vocal_features(audio, sr)
+            words = align_onsets(lyrics, lang, duration, f0.hop, f0.voiced, feats.onset, feats.energy_db, f0.hz) or None
+        if words is None:
+            words = align_fallback(f0.voiced, f0.hop, lyrics, lang, duration, f0.hz)
         align_src, align_detail = "ctc", "fallback-vocal-activity"
     _trim_to_voiced(words, f0)
     job.progress("align", 0.75, f"aligned {len(words)} words ({align_detail})")

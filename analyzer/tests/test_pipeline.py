@@ -50,7 +50,10 @@ def test_import_synth_song(synth_song, tmp_path, monkeypatch):
     assert meta["source"] == "file" and meta["edited"] is False
 
     txt = (song_dir / "song.txt").read_text(encoding="utf-8")
-    assert "#BPM:500" in txt and "#GAP:1500" in txt and "#VOCALS:vocals.wav" in txt and "#LANGUAGE:English" in txt
+    assert "#BPM:500" in txt and "#VOCALS:vocals.wav" in txt and "#LANGUAGE:English" in txt
+    import re
+
+    assert abs(int(re.search(r"#GAP:(\d+)", txt).group(1)) - 1500) <= 20  # first syllable at 1.5 s
     notes = _notes(txt)
     syl_truth = [(syl, midi, s, e) for _, syl, midi, s, e in truth]
     # every true syllable should be covered by a note at the right pitch around its midpoint

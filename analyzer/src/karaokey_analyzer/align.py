@@ -509,3 +509,278 @@ def _dp_lines_to_segments(segs: list[tuple[float, float]], line_syl: np.ndarray)
         groups.append((a, b))
         b = a - 1
     return groups[::-1]
+
+
+# --------------------------------------------------------------------------------------------
+# 3b. Fallback v2: global syllable-to-onset DP (spectral-flux onsets + vocal activity, no model)
+
+
+@dataclass
+class OnsetAlignParams:
+    dur_w: float = 0.35  # syllable duration prior weight (log-ratio^2)
+    hold_w: float = 0.4  # same, line-final (held) syllables
+    hold_x: float = 2.5  # line-final syllables are expected this many times longer
+    unvoiced_w: float = 3.0  # cost per second of silence inside a syllable (beyond a consonant allowance)
+    unvoiced_w2: float = 10.0  # ... plus this times seconds^2 (a long silence inside a line is very unlikely)
+    onset_w: float = 1.0  # reward for starting a syllable on an onset of strength 1
+    line_onset_w: float = 0.6  # extra reward at line starts
+    junk_w: float = 2.5  # cost per second of vocal activity left unassigned (ad-libs, breaths, bleed)
+    nogap_w: float = 0.6  # cost for a line break without any pause
+    grid: float = 0.05  # weak candidate spacing inside active regions (syllables without a clear onset)
+    max_syl: float = 3.5
+    pitch_w: float = 0.8  # pitch-change novelty mixed into the onset envelope
+    uniform: float = 0.5  # 1 = every syllable weighs the same (melody rhythm, not letters, sets durations)
+    loud_w: float = 1.0  # reward for syllables starting on loud (lead) vocals rather than quiet ad-libs/echoes
+    junk_floor_db: float = -18.0  # unassigned activity this far below the loud vocals costs (almost) nothing
+    loud_floor_db: float = -8.0
+    skip_w: float = 0.3  # cost per unit of onset strength left inside a syllable (>120 ms after its start)
+    max_gap: float = 45.0
+
+
+def _active_mask(voiced: np.ndarray, energy_db: Optional[np.ndarray], thr_db: float = -22.0) -> np.ndarray:
+    a = voiced.copy()
+    if energy_db is not None:
+        n = min(len(a), len(energy_db))
+        a[:n] &= energy_db[:n] > thr_db
+        a[n:] = False
+    return a
+
+
+def onset_candidates_v2(active: np.ndarray, hop: float, peak_t: np.ndarray, peak_s: np.ndarray, hz: Optional[np.ndarray],
+                        grid: float) -> tuple[np.ndarray, np.ndarray]:
+    n = len(active)
+    ts = [peak_t]
+    ss = [peak_s]
+    # voicing starts after >= 80 ms of inactivity: strong onsets
+    inact = ~active
+    starts = [i for i in range(1, n) if active[i] and inact[max(0, i - 8):i].all()]
+    if starts:
+        ts.append(np.array(starts) * hop)
+        ss.append(np.full(len(starts), 0.8))
+    if hz is not None:
+        po = onset_candidates(hz, hop)
+        if len(po):
+            ts.append(po)
+            ss.append(np.full(len(po), 0.4))
+    g = max(1, int(round(grid / hop)))
+    gi = np.where(active)[0]
+    gi = gi[gi % g == 0]
+    ts.append(gi * hop)
+    ss.append(np.zeros(len(gi)))
+    t = np.concatenate(ts)
+    s = np.concatenate(ss)
+    order = np.lexsort((-s, t))
+    t, s = t[order], s[order]
+    # merge candidates closer than 25 ms (keep the strongest)
+    keep_t, keep_s = [], []
+    for ti, si in zip(t, s):
+        if keep_t and ti - keep_t[-1] < 0.025:
+            if si > keep_s[-1]:
+                keep_t[-1], keep_s[-1] = ti, si
+            continue
+        keep_t.append(ti)
+        keep_s.append(si)
+    return np.array(keep_t), np.array(keep_s)
+
+
+def pitch_novelty(hz: np.ndarray, hop: float, win: float = 0.06) -> np.ndarray:
+    """0..1 strength of a pitch step at each frame: |median(right) - median(left)| in semitones / 2, for
+    stable-ish plateaus (vibrato-tolerant). Marks legato syllable changes that spectral flux misses."""
+    from scipy.ndimage import median_filter
+
+    v = hz > 0
+    n = len(hz)
+    if not v.any():
+        return np.zeros(n)
+    m = np.where(v, 69 + 12 * np.log2(np.where(v, hz, 1.0) / 440.0), np.nan)
+    idx = np.where(v)[0]
+    filled = m.copy()
+    filled[~v] = np.interp(np.where(~v)[0], idx, m[idx])
+    w = max(2, int(round(win / hop)))
+    med = median_filter(filled, size=w, mode="nearest")
+    # med centred at i covers [i - w/2, i + w/2); left plateau ends at i, right starts at i
+    h = w // 2
+    left = np.roll(med, h)
+    right = np.roll(med, -h)
+    d = np.abs(right - left)
+    ok = v & np.roll(v, h) & np.roll(v, -h)
+    d[~ok] = 0
+    d[:w] = 0
+    d[-w:] = 0
+    return np.clip((d - 0.5) / 1.5, 0, 1)
+
+
+def align_onsets(lyrics: Lyrics, lang: str, duration: float, hop: float, voiced: np.ndarray,
+                 onset_env: np.ndarray, energy_db: Optional[np.ndarray] = None, hz: Optional[np.ndarray] = None,
+                 params: Optional[OnsetAlignParams] = None) -> list[AlignedWord]:
+    """Place every lyric syllable on an onset candidate with one global DP over the whole song.
+
+    Within a line consecutive syllables are contiguous (silence inside a syllable costs), line breaks may span
+    pauses (unassigned vocal activity costs: ad-libs, breaths), syllable lengths follow a weak tempo prior and
+    syllables like to start on spectral-flux / voicing / pitch onsets."""
+    from .onsets import VocalFeatures
+    from .syllables import _weight, split_word
+
+    P = params or OnsetAlignParams()
+    flat = lyrics.flat_words()
+    if not flat:
+        return []
+    syl = []  # (line, word_idx, piece, weight, line_final)
+    for wi, (w, li) in enumerate(flat):
+        ps = split_word(w, lang)
+        for k, p in enumerate(ps):
+            syl.append((li, wi, p, _weight(p, k == len(ps) - 1)))
+    N = len(syl)
+    line_of = np.array([s[0] for s in syl])
+    last_in_line = np.r_[line_of[1:] != line_of[:-1], True]
+    w = np.array([s[3] for s in syl], float)
+    w = P.uniform * w.mean() + (1 - P.uniform) * w
+
+    n = max(len(voiced), int(np.ceil(duration / hop)))
+    active = np.zeros(n, bool)
+    a0 = _active_mask(voiced, energy_db)
+    active[:len(a0)] = a0
+    cumA = np.concatenate([[0.0], np.cumsum(active)]) * hop
+    edb = np.full(n, -60.0)
+    if energy_db is not None:
+        m_ = min(n, len(energy_db))
+        edb[:m_] = energy_db[:m_]
+    loudw = np.where(active, np.clip((edb - P.junk_floor_db) / -P.junk_floor_db, 0.05, 1.0), 0.0)
+    cumJ = np.concatenate([[0.0], np.cumsum(loudw)]) * hop
+    env = np.asarray(onset_env, float).copy()
+    if hz is not None and P.pitch_w > 0:
+        pn = pitch_novelty(hz, hop)
+        m = min(len(env), len(pn))
+        env[:m] = np.maximum(env[:m], P.pitch_w * pn[:m])
+    vf = VocalFeatures(hop, env, energy_db if energy_db is not None else np.zeros(len(env)))
+    pt, ps_ = vf.peaks()
+    C, S = onset_candidates_v2(active, hop, pt, ps_, hz, P.grid)
+    if len(C) < N + 1:
+        return []
+    M = len(C)
+    Cf = np.clip(np.round(C / hop).astype(int), 0, n)
+
+    # end of the active run starting at each candidate (first >= 100 ms pause at least 100 ms later)
+    gap_start = np.full(n + 1, n)
+    run = 0
+    nxt = n
+    for f in range(n - 1, -1, -1):
+        run = run + 1 if not active[f] else 0
+        if run >= 10:
+            nxt = f
+        gap_start[f] = nxt
+    off = np.array([gap_start[min(n, cf + 10)] for cf in Cf]) * hop
+    off = np.maximum(off, C + 0.1)
+
+    def act(a, b, cum=cumA):
+        ia = np.clip(np.round(a / hop).astype(int), 0, n)
+        ib = np.clip(np.round(b / hop).astype(int), 0, n)
+        return np.maximum(cum[np.maximum(ia, ib)] - cum[ia], 0)
+
+    def junk(a, b):
+        return act(a, b, cumJ)
+
+    total_w = w.sum()
+    rate = max(0.05, act(np.array([0.0]), np.array([n * hop]))[0] / total_w)
+
+    # in-line pairs
+    def pairs(lo, hi):
+        ks, js = [], []
+        for k in range(M):
+            j0 = np.searchsorted(C, C[k] + lo)
+            j1 = np.searchsorted(C, C[k] + hi, side="right")
+            if j1 > j0:
+                ks.append(np.full(j1 - j0, k))
+                js.append(np.arange(j0, j1))
+        if not ks:
+            return np.zeros(0, int), np.zeros(0, int)
+        k = np.concatenate(ks)
+        j = np.concatenate(js)
+        o = np.argsort(j, kind="stable")
+        return k[o], j[o]
+
+    pk, pj = pairs(0.07, P.max_syl)
+    pd = C[pj] - C[pk]
+    p_unv = np.maximum(0, pd - act(C[pk], C[pj]) - 0.12)
+    p_unv = P.unvoiced_w * p_unv + P.unvoiced_w2 * p_unv ** 2
+    cumS = np.concatenate([[0.0], np.cumsum(S)])
+    after = np.searchsorted(C, C + 0.12)
+
+    def inner(k, endt):
+        je = np.searchsorted(C, endt)
+        return np.maximum(cumS[je] - cumS[np.minimum(after[k], je)], 0)
+
+    p_unv = p_unv + P.skip_w * inner(pk, C[pj])
+    tk, tj = pairs(0.15, P.max_gap)
+    te = np.minimum(off[tk], C[tj])
+    t_hold = np.maximum(te - C[tk], 0.03)
+    t_unv = np.maximum(0, t_hold - act(C[tk], te) - 0.12)
+    t_unv = P.unvoiced_w * t_unv + P.unvoiced_w2 * t_unv ** 2 + P.skip_w * inner(tk, te)
+    t_junk = junk(te, C[tj])
+    t_nogap = (C[tj] - te) < 0.08
+    INF = 1e18
+
+    def group_min(cost, gj):
+        if len(cost) == 0:
+            return np.full(M, INF), np.zeros(M, int)
+        starts = np.r_[0, np.flatnonzero(gj[1:] != gj[:-1]) + 1]
+        mins = np.minimum.reduceat(cost, starts)
+        gid = np.repeat(np.arange(len(starts)), np.diff(np.r_[starts, len(cost)]))
+        hit = np.flatnonzero(cost <= mins[gid])
+        first = hit[np.r_[True, gid[hit][1:] != gid[hit][:-1]]]
+        outv = np.full(M, INF)
+        outa = np.zeros(M, int)
+        outv[gj[first]] = cost[first]
+        outa[gj[first]] = first
+        return outv, outa
+
+    from scipy.ndimage import maximum_filter1d
+
+    sm = np.convolve(edb, np.ones(5) / 5, mode="same")
+    fwdmax = maximum_filter1d(sm, 25, origin=-12)  # max over the next ~250 ms
+    loud = fwdmax[np.clip(Cf, 0, n - 1)]
+    node = -P.onset_w * S - P.loud_w * np.clip((loud - P.loud_floor_db) / -P.loud_floor_db, 0, 1)
+    D = np.full((N, M), INF)
+    BP = np.zeros((N, M), np.int32)
+    D[0] = node - P.line_onset_w * S + P.junk_w * junk(np.zeros(M), C)
+    for i in range(1, N):
+        prev = D[i - 1]
+        if line_of[i] == line_of[i - 1]:
+            exp = w[i - 1] * rate
+            cost = prev[pk] + P.dur_w * np.log(np.maximum(pd, 1e-3) / exp) ** 2 + p_unv
+            v, a = group_min(cost, pj)
+            BP[i] = np.where(v < INF, pk[a], 0)
+            D[i] = v + node
+        else:
+            exp = w[i - 1] * rate * P.hold_x
+            cost = (prev[tk] + P.hold_w * np.log(t_hold / exp) ** 2 + t_unv + P.junk_w * t_junk
+                    + P.nogap_w * t_nogap)
+            v, a = group_min(cost, tj)
+            BP[i] = np.where(v < INF, tk[a], 0)
+            D[i] = v + node - P.line_onset_w * S
+        D[i][~np.isfinite(D[i])] = INF
+    end_e = np.minimum(off, duration)
+    hold_last = np.maximum(end_e - C, 0.03)
+    fin = D[N - 1] + P.hold_w * np.log(hold_last / (w[-1] * rate * P.hold_x)) ** 2 + P.junk_w * junk(end_e, np.full(M, n * hop))
+    j = int(np.argmin(fin))
+    if fin[j] >= INF / 2:
+        return []
+    starts_idx = np.zeros(N, int)
+    for i in range(N - 1, -1, -1):
+        starts_idx[i] = j
+        j = int(BP[i, j])
+    st = C[starts_idx]
+    en = np.empty(N)
+    for i in range(N):
+        if i + 1 < N and not last_in_line[i]:
+            en[i] = st[i + 1]
+        else:
+            nx = st[i + 1] if i + 1 < N else duration
+            en[i] = min(off[starts_idx[i]], nx)
+    words: list[AlignedWord] = []
+    for wi, (wd, li) in enumerate(flat):
+        idx = [i for i in range(N) if syl[i][1] == wi]
+        b = [float(st[i]) for i in idx] + [float(en[idx[-1]])]
+        words.append(AlignedWord(wd, b[0], b[-1], 0.4, li, syl_bounds=b))
+    fix_monotonic(words)
+    return words
