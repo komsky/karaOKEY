@@ -354,6 +354,7 @@ def analyze(f0: F0Track, lyrics: Lyrics, lang: str, duration: float, audio: np.n
             job.progress("align", 0.6, "using Suno's word timings")
             lyrics, words = align_suno(lyrics, suno_words, duration)
             align_src, align_detail = "suno", "suno-aligned-lyrics"
+            words = _refine_suno(words, lyrics, lang, duration, f0, audio, sr, separated, warnings)
         except Exception as e:
             warnings.append(f"Suno timings unusable ({e}); aligned locally")
             words = None
@@ -407,6 +408,43 @@ def analyze(f0: F0Track, lyrics: Lyrics, lang: str, duration: float, audio: np.n
     job.progress("notes", 0.88, "building notes")
     notes, key = build_notes(sylls, f0, key_snap=key_snap)
     return Analysis(lyrics, words, sylls, notes, key, align_src, align_detail)
+
+
+def _features(audio: np.ndarray, sr: int, f0: F0Track):
+    from .onsets import vocal_features
+
+    return vocal_features(audio, sr)
+
+
+def _refine_suno(words: list[AlignedWord], lyrics: Lyrics, lang: str, duration: float, f0: F0Track,
+                 audio: np.ndarray, sr: int, separated: bool, warnings: list[str]) -> list[AlignedWord]:
+    """Suno timings -> global offset sync against the vocal onsets, then an anchored onset DP that snaps
+    confident words to real onsets and re-places words Suno itself flagged (success=false / low p_align)."""
+    if os.environ.get("KARAOKEY_SUNO_REFINE", "1") != "1" or not words:
+        return words
+    from .align import OnsetAlignParams, align_onsets, estimate_offset, onset_novelty, shift_words
+
+    try:
+        feats = _features(audio, sr, f0)
+        flux = feats.onset if separated else np.zeros_like(feats.onset)
+        env = onset_novelty(flux, f0.hz, f0.hop)
+        good = [w for w in words if w.confidence >= 0.5]
+        lag = estimate_offset(good or words, env, f0.hop)
+        if abs(lag) >= 0.03:
+            shift_words(words, lag, duration)
+            log.info("Suno timings shifted by %+.2f s to match the vocals", lag)
+        prm = OnsetAlignParams() if separated else OnsetAlignParams(flux_w=0.0)
+        refined = align_onsets(lyrics, lang, duration, f0.hop, f0.voiced, feats.onset, feats.energy_db, f0.hz, prm,
+                               anchors=words)
+    except Exception as e:  # never lose Suno's timings over a refinement problem
+        log.warning("Suno timing refinement failed: %s", e)
+        return words
+    if len(refined) != len(words):
+        return words
+    for r, w in zip(refined, words):
+        # keep Suno's confidence for words that stayed put; flagged words that moved get a modest one
+        r.confidence = w.confidence if abs(r.start - w.start) < 0.25 else min(0.6, max(w.confidence, 0.4))
+    return refined
 
 
 def _song_dir(lib: Path, artist: str, title: str, audio_hash: str) -> Path:

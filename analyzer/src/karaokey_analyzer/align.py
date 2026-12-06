@@ -127,6 +127,16 @@ def align_suno(lyrics: Lyrics, suno_words, duration: float) -> tuple[Lyrics, lis
                 known[k] = True
     if not any(known):
         raise RuntimeError("Suno aligned words did not match the lyrics")
+    # words Suno itself flags (success=false / low p_align) are often collapsed or displaced by seconds; drop
+    # their times and re-derive them from confident neighbours (the audio refinement then places them on onsets)
+    doubtful = [k and words[i].confidence < 0.45 for i, k in enumerate(known)]
+    if sum(doubtful) <= 0.5 * sum(known):
+        known = [k and not d for k, d in zip(known, doubtful)]
+    # a confident word that still goes backwards in time vs. its confident neighbours is an outlier too
+    ks = [i for i, k in enumerate(known) if k]
+    for a, b, c in zip(ks, ks[1:], ks[2:]):
+        if words[b].start < words[a].start - 0.05 and words[c].start >= words[a].start:
+            known[b] = False
     interpolate_missing(words, known, duration)
     fix_monotonic(words)
     return lyrics, words
@@ -528,6 +538,11 @@ class OnsetAlignParams:
     nogap_w: float = 0.6  # cost for a line break without any pause
     grid: float = 0.05  # weak candidate spacing inside active regions (syllables without a clear onset)
     max_syl: float = 3.5
+    anchor_w: float = 1.0  # pull towards anchor (e.g. Suno) word starts, x confidence
+    anchor_sigma: float = 0.1
+    anchor_min_conf: float = 0.45
+    anchor_cap: float = 25.0
+    voiced_lead: float = 0.03  # consonant lead before voicing/pitch onsets
     active_close: float = 0.0  # close activity gaps up to this long (s); helps on a full mix with patchy f0
     pitch_w: float = 0.8  # pitch-change novelty mixed into the onset envelope
     flux_w: float = 1.0  # spectral-flux onsets (lower on a full mix: drums leak into the flux)
@@ -549,7 +564,8 @@ def _active_mask(voiced: np.ndarray, energy_db: Optional[np.ndarray], thr_db: fl
 
 
 def onset_candidates_v2(active: np.ndarray, hop: float, peak_t: np.ndarray, peak_s: np.ndarray, hz: Optional[np.ndarray],
-                        grid: float) -> tuple[np.ndarray, np.ndarray]:
+                        grid: float, lead: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
+    """`lead`: voicing/pitch onsets lag the syllable's consonant; move them this much earlier."""
     n = len(active)
     ts = [peak_t]
     ss = [peak_s]
@@ -557,12 +573,12 @@ def onset_candidates_v2(active: np.ndarray, hop: float, peak_t: np.ndarray, peak
     inact = ~active
     starts = [i for i in range(1, n) if active[i] and inact[max(0, i - 8):i].all()]
     if starts:
-        ts.append(np.array(starts) * hop)
+        ts.append(np.maximum(0.0, np.array(starts) * hop - lead))
         ss.append(np.full(len(starts), 0.8))
     if hz is not None:
         po = onset_candidates(hz, hop)
         if len(po):
-            ts.append(po)
+            ts.append(np.maximum(0.0, po - lead))
             ss.append(np.full(len(po), 0.4))
     g = max(1, int(round(grid / hop)))
     gi = np.where(active)[0]
@@ -614,12 +630,17 @@ def pitch_novelty(hz: np.ndarray, hop: float, win: float = 0.06) -> np.ndarray:
 
 def align_onsets(lyrics: Lyrics, lang: str, duration: float, hop: float, voiced: np.ndarray,
                  onset_env: np.ndarray, energy_db: Optional[np.ndarray] = None, hz: Optional[np.ndarray] = None,
-                 params: Optional[OnsetAlignParams] = None) -> list[AlignedWord]:
+                 params: Optional[OnsetAlignParams] = None, anchors: Optional[Sequence[AlignedWord]] = None
+                 ) -> list[AlignedWord]:
     """Place every lyric syllable on an onset candidate with one global DP over the whole song.
 
     Within a line consecutive syllables are contiguous (silence inside a syllable costs), line breaks may span
     pauses (unassigned vocal activity costs: ad-libs, breaths), syllable lengths follow a weak tempo prior and
-    syllables like to start on spectral-flux / voicing / pitch onsets."""
+    syllables like to start on spectral-flux / voicing / pitch onsets.
+
+    `anchors` (one AlignedWord per lyric word, e.g. Suno's timings) pull each word's first syllable towards the
+    anchor start, weighted by its confidence: confident words get snapped to the nearest real onset, unreliable
+    ones (success=false / low p_align) are re-placed by the audio evidence."""
     from .onsets import VocalFeatures
     from .syllables import _weight, split_word
 
@@ -661,7 +682,9 @@ def align_onsets(lyrics: Lyrics, lang: str, duration: float, hop: float, voiced:
         env[:m] = np.maximum(env[:m], P.pitch_w * pn[:m])
     vf = VocalFeatures(hop, env, energy_db if energy_db is not None else np.zeros(len(env)))
     pt, ps_ = vf.peaks()
-    C, S = onset_candidates_v2(active, hop, pt, ps_, hz, P.grid)
+    if P.flux_w <= 0:  # peaks come from pitch novelty only
+        pt = np.maximum(0.0, pt - P.voiced_lead)
+    C, S = onset_candidates_v2(active, hop, pt, ps_, hz, P.grid, P.voiced_lead)
     if len(C) < N + 1:
         return []
     M = len(C)
@@ -746,10 +769,27 @@ def align_onsets(lyrics: Lyrics, lang: str, duration: float, hop: float, voiced:
     sm = np.convolve(edb, np.ones(5) / 5, mode="same")
     fwdmax = maximum_filter1d(sm, 25, origin=-12)  # max over the next ~250 ms
     loud = fwdmax[np.clip(Cf, 0, n - 1)]
+    anc_t = np.full(N, np.nan)
+    anc_c = np.zeros(N)
+    if anchors is not None and len(anchors) == len(flat):
+        first_syl = {}
+        for i in range(N):
+            first_syl.setdefault(syl[i][1], i)
+        for wi, aw in enumerate(anchors):
+            anc_t[first_syl[wi]] = aw.start
+            # words the source itself doubts (success=false / low p_align) are left to the audio evidence
+            anc_c[first_syl[wi]] = aw.confidence if aw.confidence >= P.anchor_min_conf else 0.0
+
+    def anchor_cost(i):
+        if np.isnan(anc_t[i]) or anc_c[i] <= 0:
+            return 0.0
+        z = (C - anc_t[i]) / P.anchor_sigma
+        return P.anchor_w * anc_c[i] * np.minimum(z * z, P.anchor_cap)
+
     node = -P.onset_w * S - P.loud_w * np.clip((loud - P.loud_floor_db) / -P.loud_floor_db, 0, 1)
     D = np.full((N, M), INF)
     BP = np.zeros((N, M), np.int32)
-    D[0] = node - P.line_onset_w * S + P.junk_w * junk(np.zeros(M), C)
+    D[0] = node - P.line_onset_w * S + P.junk_w * junk(np.zeros(M), C) + anchor_cost(0)
     for i in range(1, N):
         prev = D[i - 1]
         if line_of[i] == line_of[i - 1]:
@@ -757,14 +797,14 @@ def align_onsets(lyrics: Lyrics, lang: str, duration: float, hop: float, voiced:
             cost = prev[pk] + P.dur_w * np.log(np.maximum(pd, 1e-3) / exp) ** 2 + p_unv
             v, a = group_min(cost, pj)
             BP[i] = np.where(v < INF, pk[a], 0)
-            D[i] = v + node
+            D[i] = v + node + anchor_cost(i)
         else:
             exp = w[i - 1] * rate * P.hold_x
             cost = (prev[tk] + P.hold_w * np.log(t_hold / exp) ** 2 + t_unv + P.junk_w * t_junk
                     + P.nogap_w * t_nogap)
             v, a = group_min(cost, tj)
             BP[i] = np.where(v < INF, tk[a], 0)
-            D[i] = v + node - P.line_onset_w * S
+            D[i] = v + node - P.line_onset_w * S + anchor_cost(i)
         D[i][~np.isfinite(D[i])] = INF
     end_e = np.minimum(off, duration)
     hold_last = np.maximum(end_e - C, 0.03)
@@ -791,3 +831,52 @@ def align_onsets(lyrics: Lyrics, lang: str, duration: float, hop: float, voiced:
         words.append(AlignedWord(wd, b[0], b[-1], 0.4, li, syl_bounds=b))
     fix_monotonic(words)
     return words
+
+
+def onset_novelty(onset_env: np.ndarray, hz: Optional[np.ndarray], hop: float, pitch_w: float = 0.8) -> np.ndarray:
+    env = np.asarray(onset_env, float).copy()
+    if hz is not None:
+        pn = pitch_novelty(hz, hop)
+        m = min(len(env), len(pn))
+        env[:m] = np.maximum(env[:m], pitch_w * pn[:m])
+        v = hz > 0
+        vs = np.r_[False, v[1:] & ~v[:-1]]
+        m = min(len(env), len(vs))
+        env[:m] = np.maximum(env[:m], 0.8 * vs[:m])
+    return env
+
+
+def estimate_offset(words: Sequence[AlignedWord], env: np.ndarray, hop: float, max_lag: float = 1.0,
+                    min_gain: float = 0.08) -> float:
+    """Global sync: lag (s) that best lines up the chart's word onsets with the vocal onset envelope
+    (cross-correlation of a confidence-weighted impulse train, ±50 ms tolerance). 0 when there is no clear win."""
+    n = len(env)
+    if n == 0 or not words:
+        return 0.0
+    from scipy.ndimage import maximum_filter1d
+
+    e = maximum_filter1d(np.asarray(env, float), 5)  # +-20 ms tolerance
+    L = int(round(max_lag / hop))
+    idx = np.array([int(round(w.start / hop)) for w in words])
+    wt = np.array([max(0.05, w.confidence) for w in words])
+    lags = np.arange(-L, L + 1)
+    score = np.zeros(len(lags))
+    for k, lag in enumerate(lags):
+        j = idx + lag
+        ok = (j >= 0) & (j < n)
+        score[k] = float(np.sum(wt[ok] * e[j[ok]])) / max(1e-9, wt.sum())
+    # smooth a little so a single lucky frame does not win
+    score = np.convolve(score, np.ones(3) / 3, mode="same")
+    best = int(np.argmax(score))
+    zero = score[L]
+    if score[best] - zero < min_gain * max(score[best], 1e-9):
+        return 0.0
+    return float(lags[best] * hop)
+
+
+def shift_words(words: list[AlignedWord], lag: float, duration: float) -> None:
+    for w in words:
+        w.start = float(min(max(0.0, w.start + lag), duration))
+        w.end = float(min(max(w.start, w.end + lag), duration))
+        if w.syl_bounds:
+            w.syl_bounds = [float(min(max(0.0, b + lag), duration)) for b in w.syl_bounds]

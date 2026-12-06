@@ -138,7 +138,7 @@ def test_import_from_suno_mocked(synth_song, tmp_path, monkeypatch):
     assert sd.name == "DJ Test - Neon Heart"
     a = json.loads((sd / "analysis.json").read_text())
     assert a["alignmentSource"] == "suno"
-    assert a["words"][0]["start"] == pytest.approx(1.5, abs=0.01)
+    assert a["words"][0]["start"] == pytest.approx(1.5, abs=0.03)  # Suno time, snapped to the audio onset
     meta = json.loads((sd / "meta.json").read_text())
     assert meta == {**meta, "source": "suno", "sunoId": UUID, "styleTags": "synthpop"}
     assert (sd / "audio.mp3").exists()
