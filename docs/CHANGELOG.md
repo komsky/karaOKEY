@@ -4,6 +4,14 @@ The newest version is at the top. The app shows the top section after an update,
 download page uses it as its release notes. Keep it short and friendly: one line per change, written
 for singers, not developers.
 
+## 0.1.9
+
+- Tournament mode: 4 to 8 singers battle through a bracket to crown tonight's champion.
+- Achievements to unlock, like Golden throat and Marathon, shown as badges on the leaderboard.
+- End the night with an awards show: MVP, Golden voice, Best duet and more.
+- KaraOKEY now tells you when a new version is out and installs it in one click.
+- Faster start-up and lower memory use over a long party night.
+
 ## 0.1.8
 
 - Your library now handles hundreds of songs smoothly, with favourites, playlists, quick filters and sorting.

@@ -1912,7 +1912,7 @@ dependencies = [
 
 [[package]]
 name = "karaokey"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "encoding_rs",
  "if-addrs",
