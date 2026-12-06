@@ -157,3 +157,11 @@
 .kst-themed .kst-blob, .kst-themed .kst-cover { display: none; }
 .kst-themed .kst-bg { background: var(--kst-base, #0E0B1F); }
 .kst-themed .kst-bg-glow { background: radial-gradient(closest-side, color-mix(in srgb, var(--kst-a2) 18%, transparent), color-mix(in srgb, var(--kst-a0) 5%, transparent) 60%, rgba(0,0,0,0)); }
+
+/* ---------- background video (videoBg.ts) ---------- */
+.kst-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 800ms ease; filter: brightness(0.5) saturate(1.05); pointer-events: none; }
+.kst-video.kst-on { opacity: 1; }
+.kst-hasvideo .kst-themebg, .kst-hasvideo .kst-blob, .kst-hasvideo .kst-cover { display: none; }
+.kst-hasvideo .kst-bg-glow { display: none; }
+/* extra shade behind the lyrics so text stays readable over bright footage */
+.kst-hasvideo .kst-vignette { background: radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 50%, rgba(5,3,14,0.7) 100%), linear-gradient(180deg, rgba(5,3,14,0.25) 0%, rgba(5,3,14,0) 20%, rgba(5,3,14,0) 55%, rgba(5,3,14,0.6) 75%, rgba(5,3,14,0.7) 100%); }

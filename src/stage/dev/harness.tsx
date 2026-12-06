@@ -4,7 +4,9 @@
  * practice (start in practice mode), transpose=<semitones> & noise=<cents> (flat/sharp demo singer),
  * song=<part of fixture id/title> (bundled fixtures via platform), code (song built in code), silent (no audio),
  * theme=classic (force the classic look), tags=<style tags> (override meta.styleTags, e.g. tags=surf-pop,doo-wop),
- * seek=<sec> (jump there once playing).
+ * seek=<sec> (jump there once playing), video=<url> (background video; e.g. a test clip made with
+ *   ffmpeg -f lavfi -i testsrc2=size=1280x720:rate=30:duration=90 -c:v libvpx -b:v 1M src/stage/dev/bg-test.webm
+ *   then video=/src/stage/dev/bg-test.webm), longline (very long Polish line as the first line).
  */
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -38,6 +40,8 @@ async function loadEntry(): Promise<SongEntry> {
 function tweak(e: SongEntry): SongEntry {
   const tags = q.get("tags");
   if (tags !== null) e = { ...e, meta: { ...e.meta, styleTags: tags } };
+  const video = q.get("video");
+  if (video) e.song.header.video = new URL(video, location.href).href;
   return e;
 }
 

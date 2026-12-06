@@ -12,6 +12,7 @@ import { createDemoMic, createScorer, getAudioEngine, noteWeight, platform } fro
 import { createClockPlayer } from "./clockPlayer";
 import { BeatTracker, coverColors, deriveTheme, type Theme } from "./theme";
 import { ThemeBackground } from "./themeBg";
+import { VideoBackground, videoGap } from "./videoBg";
 
 export type Phase = "loading" | "countdown" | "playing" | "paused" | "outro" | "done";
 
@@ -235,6 +236,11 @@ export class StageEngine {
   private analyserNode: AnalyserNode | null = null;
   private fftBuf: Uint8Array<ArrayBuffer> | null = null;
   private beat = new BeatTracker();
+  private bgEl: HTMLDivElement;
+  private themeMode: "auto" | "classic";
+  /** song background video (only while it actually plays frames) */
+  private video: VideoBackground | null = null;
+  private videoOn = false;
 
   constructor(
     private root: HTMLElement,
@@ -246,7 +252,8 @@ export class StageEngine {
   ) {
     root.classList.add("kst-root");
     // background layers
-    const bg = el("div", "kst-bg", root);
+    const bg = (this.bgEl = el("div", "kst-bg", root));
+    this.themeMode = opts.theme === "classic" ? "classic" : "auto";
     if (entry.coverUrl) {
       const img = el("img", "kst-cover", bg) as HTMLImageElement;
       img.src = entry.coverUrl;
@@ -473,6 +480,7 @@ export class StageEngine {
         }
       }
       if (!player) player = createClockPlayer(this.lastNoteEnd + 4);
+      void this.setupVideo();
       if (this.disposed) {
         player.dispose();
         return;
@@ -513,6 +521,39 @@ export class StageEngine {
     } catch (e) {
       console.error("[stage] start failed", e);
       this.cb.onToast("Something went wrong starting the song.");
+    }
+  }
+
+  /**
+   * Background video: #VIDEO from the chart, else the Suno video asset saved as background.mp4.
+   * Tried in order; a file that is missing or can't be decoded is skipped silently.
+   */
+  private async setupVideo() {
+    if (this.themeMode === "classic") return;
+    const h = this.entry.song.header;
+    const cands = [h.video, "background.mp4"].filter((x, i, a): x is string => !!x && a.indexOf(x) === i);
+    const gap = videoGap(h.extra);
+    for (const rel of cands) {
+      let url: string;
+      if (/^(https?:|blob:|data:)/i.test(rel)) url = rel;
+      else {
+        try {
+          url = await platform.fileUrl(this.entry, rel);
+        } catch {
+          continue;
+        }
+      }
+      if (this.disposed) return;
+      const ok = await new Promise<boolean>((res) => {
+        this.video = new VideoBackground(this.bgEl, this.bgGlow, url, gap, res);
+      });
+      if (this.disposed) return;
+      if (ok) {
+        this.videoOn = true;
+        this.root.classList.add("kst-hasvideo");
+        return;
+      }
+      this.video = null;
     }
   }
 
@@ -855,6 +896,8 @@ export class StageEngine {
     }
     this.player?.pause();
     this.player?.dispose();
+    this.video?.dispose();
+    this.video = null;
     this.root.innerHTML = "";
   }
 
@@ -1049,7 +1092,8 @@ export class StageEngine {
     this.updateBeat(dt);
 
     const j0 = performance.now();
-    this.themeBg.draw(wall / 1000, this.beat.pulse, this.beat.level);
+    if (this.videoOn) this.video!.sync(now, this.phase === "playing", this.appliedRate);
+    else this.themeBg.draw(wall / 1000, this.beat.pulse, this.beat.level);
     this.draw(now, dt);
     this.updateDom(now, dt);
     const js = performance.now() - j0;
