@@ -33,6 +33,7 @@ export const PRACTICE_RATES = [1, 0.75, 0.5];
 const GOLD = "#FFC53D";
 const GOLD_CHECK_DELAY = 0.12; // s after a golden note ends before its celebration (let late frames land)
 const COUNTDOWN_SEC = 3;
+const END_CARD_MS = 2600;
 const AHEAD_SEC = 3.6;
 const PLAYHEAD = 0.22; // fraction of highway width
 const TRAIL_CAP = 512;
@@ -251,7 +252,10 @@ export class StageEngine {
       root.classList.add("kst-practicing");
     }
     this.intro = this.buildIntro();
-    this.countdownEl = el("div", "kst-countdown", this.hud);
+    // countdown lives inside the intro card
+    const cdWrap = el("div", "kst-intro-cdwrap", this.intro.querySelector(".kst-intro-text") as HTMLElement);
+    el("span", "kst-intro-cdlabel", cdWrap, "Get ready");
+    this.countdownEl = el("div", "kst-countdown", cdWrap);
 
     this.ro = new ResizeObserver(() => this.layout());
     this.ro.observe(root);
@@ -355,6 +359,7 @@ export class StageEngine {
       if (i) el("span", "kst-intro-vs", who, this.lanes.length > 1 ? "&" : "vs");
       const s = el("span", "kst-intro-player", who, p.name);
       s.style.setProperty("--pc", p.color);
+      el("span", "kst-intro-diff", s, p.difficulty);
     });
     return intro;
   }
@@ -478,6 +483,7 @@ export class StageEngine {
     clearTimeout(this.outroTimer);
     this.player.pause();
     this.player.seek(0);
+    this.root.querySelector(".kst-end")?.remove();
     if (this.loop) {
       this.loop = null;
       this.practiceChanged();
@@ -660,11 +666,33 @@ export class StageEngine {
       const s = p.scorer.finish() as StageResult;
       return { ...s, stage: this.practiceUsed ? { ...this.stats(p), practice: true } : this.stats(p) };
     });
+    this.showEndCard(results);
     this.outroTimer = window.setTimeout(() => {
       if (this.disposed) return;
       this.setPhase("done");
       this.cb.onFinish(results);
-    }, 1400);
+    }, END_CARD_MS);
+  }
+
+  /** "Song complete" card shown for END_CARD_MS before the results screen */
+  private showEndCard(results: StageResult[]) {
+    this.root.querySelector(".kst-end")?.remove();
+    const h = this.entry.song.header;
+    const card = el("div", "kst-end", this.root);
+    const inner = el("div", "kst-end-inner", card);
+    el("div", "kst-end-kicker", inner, this.practiceUsed ? "Practice complete" : "Song complete");
+    el("div", "kst-end-title", inner, h.title);
+    el("div", "kst-end-artist", inner, h.artist);
+    const row = el("div", "kst-end-row", inner);
+    this.setups.forEach((s, i) => {
+      const chip = el("div", "kst-end-player", row);
+      chip.style.setProperty("--pc", s.color);
+      chip.style.animationDelay = 250 + i * 140 + "ms";
+      el("span", "kst-end-name", chip, s.name);
+      el("span", "kst-end-score", chip, (results[i]?.total ?? 0).toLocaleString("en-US"));
+    });
+    void card.offsetWidth;
+    card.classList.add("kst-show");
   }
 
   private stats(p: PRt) {

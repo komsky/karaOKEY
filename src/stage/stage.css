@@ -95,9 +95,31 @@
 .kst-intro-artist { font: 500 3.6vmin/1.2 Inter, sans-serif; color: #C9C3E0; }
 .kst-intro-who { margin-top: 1.6vmin; display: flex; gap: 1.4vmin; align-items: center; font: 600 2.6vmin Inter, sans-serif; color: #A9A2C6; }
 .kst-intro-player { color: #fff; padding: 0.6vmin 1.8vmin; border-radius: 99vmin; border: 0.25vmin solid var(--pc); background: color-mix(in srgb, var(--pc) 18%, transparent); }
-.kst-countdown { position: absolute; left: 50%; top: 80%; transform: translate(-50%, -50%); font: 700 11vmin/1 "Space Grotesk", sans-serif; color: #fff; opacity: 0; text-shadow: 0 0 4vmin rgba(255,61,139,0.7); }
+.kst-intro-player { display: inline-flex; align-items: baseline; gap: 1vmin; }
+.kst-intro-diff { font: 600 1.7vmin Inter, sans-serif; text-transform: uppercase; letter-spacing: 0.12em; color: color-mix(in srgb, var(--pc) 55%, white); opacity: 0.85; }
+.kst-intro-cdwrap { margin-top: 2.6vmin; display: flex; align-items: center; gap: 1.8vmin; min-height: 9vmin; }
+.kst-intro-cdlabel { font: 600 2vmin Inter, sans-serif; letter-spacing: 0.2em; text-transform: uppercase; color: #8D86AD; }
+.kst-countdown { width: 9vmin; height: 9vmin; border-radius: 50%; display: flex; align-items: center; justify-content: center; box-sizing: border-box;
+  border: 0.4vmin solid rgba(255,61,139,0.85); box-shadow: 0 0 3vmin rgba(255,61,139,0.45), inset 0 0 2vmin rgba(255,61,139,0.3);
+  font: 700 5.4vmin/1 "Space Grotesk", sans-serif; color: #fff; text-shadow: 0 0 2vmin rgba(255,61,139,0.7); opacity: 0; }
 .kst-cd-go { animation: kstCd 1s ease-out forwards; }
-@keyframes kstCd { 0% { opacity: 0; transform: translate(-50%, -50%) scale(1.8); } 25% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 85% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -50%) scale(0.85); } }
+@keyframes kstCd { 0% { opacity: 0; transform: scale(1.5); } 22% { opacity: 1; transform: scale(1); } 88% { opacity: 1; } 100% { opacity: 0.2; transform: scale(0.9); } }
+
+/* ---------- end card ---------- */
+.kst-end { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; opacity: 0; transition: opacity 500ms ease;
+  background: radial-gradient(ellipse at 50% 50%, rgba(14,11,31,0.9) 30%, rgba(14,11,31,0.5) 75%, rgba(14,11,31,0) 100%); }
+.kst-end.kst-show { opacity: 1; }
+.kst-end-inner { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 0.8vmin; max-width: 86vw; transform: scale(0.94); transition: transform 700ms cubic-bezier(.2,.9,.3,1); }
+.kst-show .kst-end-inner { transform: none; }
+.kst-end-kicker { font: 700 2.4vmin "Space Grotesk", Inter, sans-serif; letter-spacing: 0.3em; text-transform: uppercase; color: #FFC53D; text-shadow: 0 0 2vmin rgba(255,197,61,0.5); }
+.kst-end-title { font: 700 9vmin/1.02 "Space Grotesk", Inter, sans-serif; color: #fff; letter-spacing: -0.02em; text-shadow: 0 0 4vmin rgba(255,61,139,0.45); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; padding: 3vmin 6vmin; margin: -3vmin -6vmin; box-sizing: content-box; }
+.kst-end-artist { font: 500 3.2vmin Inter, sans-serif; color: #C9C3E0; }
+.kst-end-row { margin-top: 3vmin; display: flex; gap: 3vmin; }
+.kst-end-player { display: flex; flex-direction: column; align-items: center; gap: 0.4vmin; padding: 1.4vmin 3.4vmin; border-radius: 2vmin; border: 0.25vmin solid var(--pc);
+  background: color-mix(in srgb, var(--pc) 14%, rgba(20,15,43,0.85)); box-shadow: 0 0 3vmin color-mix(in srgb, var(--pc) 30%, transparent); animation: kstEndChip 600ms cubic-bezier(.3,1.6,.5,1) both; }
+.kst-end-name { font: 700 1.9vmin "Space Grotesk", Inter, sans-serif; letter-spacing: 0.14em; text-transform: uppercase; color: color-mix(in srgb, var(--pc) 70%, white); }
+.kst-end-score { font: 700 5vmin/1 "Space Grotesk", Inter, sans-serif; color: #fff; font-variant-numeric: tabular-nums; }
+@keyframes kstEndChip { from { opacity: 0; transform: translateY(2vmin) scale(0.85); } to { opacity: 1; transform: none; } }
 
 /* ---------- React overlays: pause menu, toast, outro ---------- */
 .kst-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(8,6,20,0.72); animation: kstFade 200ms ease-out; }

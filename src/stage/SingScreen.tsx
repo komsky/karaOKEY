@@ -130,7 +130,6 @@ export function SingScreen({ entry, players, onFinish, onQuit, demo, practice }:
     <div className={"kst-wrap" + (cursor || phase === "paused" ? " kst-cursor" : "")} onMouseMove={() => !cursor && setCursor(true)}>
       <div ref={rootRef} className="kst-root" />
       {phase === "loading" && <div className="kst-loading">Warming up the stage…</div>}
-      {phase === "outro" && <div className="kst-outro">That's a wrap!</div>}
       {phase !== "paused" && phase !== "outro" && phase !== "done" && (
         <button className="kst-pausebtn" aria-label="Pause" onClick={() => engRef.current?.pause()}>
           II
