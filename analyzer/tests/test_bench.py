@@ -1,0 +1,71 @@
+"""Timing/pitch regression thresholds on the synthetic benchmark songs (see `karaokey-analyzer bench`).
+
+Numbers reached when these were written (mean of the 3 variants, % of words starting within 0.2 s):
+stem 92.6, mix 42.5, suno 99.7, suno-mix 95.9 (before: 15.3, 0.6, 83.9, 78.8). Thresholds leave some slack."""
+import time
+
+import numpy as np
+import pytest
+
+from karaokey_analyzer import bench
+from karaokey_analyzer.synthsong import VARIANTS, Variant, make_song
+
+pytestmark = pytest.mark.filterwarnings("ignore::RuntimeWarning")
+
+
+@pytest.fixture(scope="module")
+def results():
+    return bench.run(list(VARIANTS), bench.MODES, out=lambda *_: None)
+
+
+def _mean(results, mode, field):
+    return float(np.mean([getattr(r, field) for r in results if r.mode == mode]))
+
+
+@pytest.mark.parametrize("mode,within_200,max_mean,pitch", [
+    ("stem", 88.0, 0.10, 97.0),
+    ("mix", 35.0, 1.00, 62.0),
+    ("suno", 97.0, 0.05, 97.0),
+    ("suno-mix", 92.0, 0.10, 68.0),
+])
+def test_benchmark_thresholds(results, mode, within_200, max_mean, pitch):
+    assert _mean(results, mode, "within_200") >= within_200
+    assert _mean(results, mode, "mean_err") <= max_mean
+    assert _mean(results, mode, "pitch_hit") >= pitch
+
+
+def test_every_variant_stem_and_suno(results):
+    for r in results:
+        if r.mode == "stem":
+            assert r.within_200 >= 80.0, r
+        if r.mode == "suno":
+            assert r.within_200 >= 95.0 and r.median_err <= 0.05, r  # Suno's 0.15 s offset is synced away
+
+
+def test_mix_f0_degrades_gracefully(results):
+    assert _mean(results, "mix", "f0_rpa") >= 70.0  # raw mix through SwiftF0 was ~62
+    assert _mean(results, "mix", "f0_fa") <= 20.0  # pads/bass reported as voice: was ~57%
+
+
+def test_held_out_3min_song_fast_and_accurate():
+    """A 3-minute song the parameters were not tuned on: accurate on the stem, and fast on CPU."""
+    song = make_song(Variant("held-out-74", bpm=74, seed=5))
+    assert 170 < song.duration < 200
+    t0 = time.time()
+    r = bench.run_one(song, "stem")
+    assert time.time() - t0 < 60
+    assert r.within_200 >= 85.0
+    t0 = time.time()
+    r = bench.run_one(song, "mix")
+    assert time.time() - t0 < 60
+    assert r.within_200 >= 30.0
+
+
+def test_synth_ground_truth_consistent():
+    s = make_song(Variant("tiny", sections=1, seed=4))
+    from karaokey_analyzer.lyrics import parse_lyrics
+
+    ly = parse_lyrics(s.lyrics)
+    assert [w for w, _ in ly.flat_words()] == [w.word for w in s.words]
+    assert all(a.start < b.start for a, b in zip(s.words, s.words[1:]))
+    assert s.adlibs and np.abs(s.mix).max() <= 0.9

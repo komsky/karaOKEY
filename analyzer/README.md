@@ -10,20 +10,39 @@ uv run karaokey-analyzer import --audio song.mp3 --lyrics lyrics.txt --out "%USE
 uv run karaokey-analyzer import --suno-url URL --audio "Song title.mp3" --out ...   # Suno metadata + your downloaded MP3, no token
 uv run karaokey-analyzer suno-info URL [URL...]                                   # title/artist/duration per link
 uv run karaokey-analyzer ping | models | download-models | repitch <songDir> --lines 0 3
+uv run karaokey-analyzer bench [--variant en-female-96] [--mode stem|mix|suno|suno-mix]   # timing/pitch benchmark
 uv run --group dev pytest
 ```
 
 Pipeline: Suno clip JSON / CDN download (+ unofficial aligned-lyrics endpoint when a token is given)
 -> Mel-Band RoFormer separation (audio-separator; htdemucs fallback; full mix if none)
--> word timing: Suno aligned words > MMS CTC forced alignment (torch, CPU) > model-free fallback
-(lines/syllables distributed over voiced regions + pitch onsets)
+-> word timing: Suno aligned words (repaired + synced, below) > MMS CTC forced alignment (torch, CPU) > model-free
+fallback: one global DP places every lyric syllable on an onset candidate (spectral flux on the vocal stem, pitch-step
+novelty, voicing starts), with silence-inside-a-line, ad-lib/breath ("junk") loudness-weighted, held-line-end and
+tempo costs (`align.align_onsets`)
 -> pyphen syllables (en_US / pl_PL) -> SwiftF0 f0 at 10 ms (RMVPE if its model is installed; numpy YIN last resort)
 -> notes (median pitch per syllable, melisma splits, octave fix, key snap, golden notes), BPM 500 (30 ms beats), GAP = first note.
+
+Suno timings: words with `success=false` / low `p_align` (and non-monotonic outliers) are dropped and interpolated
+from confident neighbours, the whole word list is shifted by the lag that best matches the vocal onset envelope
+(cross-correlation, ±1 s), then the onset DP re-runs anchored on Suno's confident words (snaps them to real onsets,
+re-places the flagged ones). `KARAOKEY_SUNO_REFINE=0` keeps Suno's raw times.
+
+No separation (full mix): f0 and onsets run on a vocal-enhanced mix (HPSS drops drums, a per-bin running low percentile
+removes sustained pads/bass, 90-7000 Hz band), f0 frames far below the loud vocals are unvoiced, and the aligner uses
+pitch/voicing onsets only (drums leak into broadband flux).
+
+Benchmark (`bench.py`, `synthsong.py`): synthetic songs with ground truth: glottal-pulse singer through vowel formant
+filters, consonant noise bursts/plosives/nasal murmurs at syllable onsets, vibrato, portamento, breaths, held line ends,
+sung (ad-libs) and echo lines that are not in the ground truth, repeated choruses, reverb; backing = kick/snare/hats,
+bass, chord pads in the vocal range. Variants: English female 96 BPM, English male 128 BPM, Polish female 110 BPM.
+`tests/test_bench.py` asserts the reached numbers (catches regressions). Real-song accuracy is not measured here.
 
 Cache: `<libraryDir>/.cache/<audio sha256>/` (stems, f0, alignment) and `.cache/suno/<id>/`.
 Models: `%LOCALAPPDATA%\KaraOKEY\models` (override `KARAOKEY_MODELS`).
 
 Env: `KARAOKEY_DEVICE=cpu|dml|cuda`, `KARAOKEY_F0=auto|swift|rmvpe|yin`, `KARAOKEY_ALIGN=auto|fallback`,
+`KARAOKEY_FALLBACK=onsets|legacy` (fallback aligner), `KARAOKEY_SUNO_REFINE=1|0`,
 `KARAOKEY_SEPARATION_MODEL=<audio-separator model file>`, `KARAOKEY_SKIP_SEPARATION=1`.
 
 Extra request params beyond the contract (optional): `instrumentalPath`, `coverPath`, `keySnap` (default true);
