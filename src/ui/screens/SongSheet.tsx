@@ -17,6 +17,9 @@ import { useMics, micOptions, DIFFICULTY_OPTIONS, CHANNEL_OPTIONS } from "../hoo
 import { schedulePreview, stopPreview, usePreview } from "../preview";
 import type { PlayerSetup } from "../deps";
 import { useT, isDefaultPlayerName } from "../../i18n";
+import { useIsFavourite, useLibraryPrefs } from "../../state/libraryPrefs";
+import { PlaylistPicker } from "./library/PlaylistDialogs";
+import { IconHeart, IconPlaylist } from "./library/icons";
 
 interface Draft {
   name: string;
@@ -61,6 +64,9 @@ function SheetBody({ entry, onClose }: { entry: SongEntry; onClose: () => void }
   const dur = useSongDuration(entry);
   const top = useSongScores(entry.id);
   const singerMap = useScores((s) => s.singers);
+  const fav = useIsFavourite(entry.id);
+  const [picker, setPicker] = useState(false);
+  const inLists = useLibraryPrefs((s) => s.playlists.filter((p) => p.songIds.includes(entry.id)).length);
 
   const count = mode === "solo" ? 1 : 2;
   const h = entry.song.header;
@@ -132,7 +138,7 @@ function SheetBody({ entry, onClose }: { entry: SongEntry; onClose: () => void }
     <div className="sheet">
       <div className="sheet__hero">
         <div className="sheet__cover">
-          <Cover entry={entry} />
+          <Cover entry={entry} full />
         </div>
         <div className="sheet__heroinfo">
           <div className="row">
@@ -168,6 +174,27 @@ function SheetBody({ entry, onClose }: { entry: SongEntry; onClose: () => void }
               {t("sheet.testMic")}
             </Button>
           </div>
+          <div className="row">
+            <Button
+              size="sm"
+              variant="ghost"
+              className={fav ? "is-fav" : undefined}
+              aria-pressed={fav}
+              data-testid="sheet-fav"
+              icon={<IconHeart filled={fav} />}
+              onClick={() => {
+                const on = useLibraryPrefs.getState().toggleFavourite(entry.id);
+                toast(t(on ? "library.favAdded" : "library.favRemoved", { title: h.title }), "ok");
+              }}
+            >
+              {fav ? t("library.removeFavourite") : t("library.addFavourite")}
+            </Button>
+            <Button size="sm" variant="ghost" icon={<IconPlaylist />} data-testid="sheet-playlist" onClick={() => setPicker(true)}>
+              {t("library.addToPlaylist")}
+              {inLists > 0 ? ` · ${inLists}` : ""}
+            </Button>
+          </div>
+          <PlaylistPicker entry={entry} open={picker} onClose={() => setPicker(false)} />
         </div>
       </div>
 

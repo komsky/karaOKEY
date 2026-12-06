@@ -7,6 +7,29 @@ import { useMemo } from "react";
 import type { SongEntry } from "../chart/types";
 import { platform } from "../platform";
 import { searchKey } from "../platform/common";
+import { stressCount, makeStressSongs, installStressRedirects } from "./stress";
+
+export * from "./organize";
+
+/** Timings for the library (also on `window.__karaokeyPerf` for e2e / perf checks). */
+export const libraryPerf: { listSongsMs?: number; listSongsDoneAt?: number; songs?: number; stress?: number } = {};
+if (typeof window !== "undefined") (window as unknown as { __karaokeyPerf?: object }).__karaokeyPerf = libraryPerf;
+
+/** platform.listSongs(), plus the `?stress=N` virtual songs in web mode (see stress.ts). */
+async function loadSongs(): Promise<SongEntry[]> {
+  const t0 = performance.now();
+  let songs = await platform.listSongs();
+  const n = platform.kind === "web" ? stressCount() : 0;
+  if (n > 0) {
+    installStressRedirects(platform, (id) => useLibrary.getState().songs.find((s) => s.id === id));
+    songs = [...songs, ...makeStressSongs(songs, n)];
+  }
+  libraryPerf.listSongsMs = Math.round((performance.now() - t0) * 10) / 10;
+  libraryPerf.songs = songs.length;
+  libraryPerf.stress = n;
+  libraryPerf.listSongsDoneAt = performance.now();
+  return songs;
+}
 
 export interface LibraryState {
   songs: SongEntry[];
@@ -56,8 +79,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
   refresh() {
     if (inflight) return inflight;
     set({ loading: true, error: undefined });
-    inflight = platform
-      .listSongs()
+    inflight = loadSongs()
       .then((songs) => set({ songs, loading: false }))
       .catch((e) => set({ loading: false, error: e instanceof Error ? e.message : String(e) }))
       .finally(() => {

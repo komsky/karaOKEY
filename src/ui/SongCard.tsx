@@ -8,6 +8,8 @@ import { useScores } from "../state/scores";
 import { BestBadge } from "./Scores";
 import { schedulePreview, stopPreview, usePreview } from "./preview";
 import { useT, type MsgKey } from "../i18n";
+import { useIsFavourite } from "../state/libraryPrefs";
+import { IconHeart } from "./screens/library/icons";
 
 const STATUS_KEY: Record<SongEntry["status"], MsgKey> = { ready: "status.ready", "needs-review": "status.needsReview", importing: "status.importing", failed: "status.failed" };
 
@@ -31,10 +33,11 @@ export const SongCard = memo(function SongCard({ entry, onOpen, autoFocusNav }: 
   const h = entry.song.header;
   const dur = useSongDuration(entry);
   const best = useScores((s) => s.bySong[entry.id]?.[0]?.score);
+  const fav = useIsFavourite(entry.id);
   return (
     <button
       type="button"
-      className={cx("song-card", previewing && "is-previewing")}
+      className={cx("song-card", previewing && "is-previewing", fav && "is-fav")}
       data-autofocus={autoFocusNav ? "" : undefined}
       data-song-id={entry.id}
       onClick={() => onOpen(entry)}
@@ -42,7 +45,7 @@ export const SongCard = memo(function SongCard({ entry, onOpen, autoFocusNav }: 
       onBlur={stopPreview}
       onMouseEnter={() => schedulePreview(entry, 900)}
       onMouseLeave={stopPreview}
-      aria-label={t("card.aria", { title: h.title, artist: h.artist, status: t(STATUS_KEY[entry.status]).toLowerCase(), best: best ? t("card.ariaBest", { score: best }) : "" })}
+      aria-label={t("card.aria", { title: h.title, artist: h.artist, status: t(STATUS_KEY[entry.status]).toLowerCase(), best: best ? t("card.ariaBest", { score: best }) : "" }) + (fav ? t("library.cardFav") : "")}
     >
       <div className="song-card__art">
         <Cover entry={entry} />
@@ -51,6 +54,11 @@ export const SongCard = memo(function SongCard({ entry, onOpen, autoFocusNav }: 
           <StatusBadge entry={entry} />
           {isDuet(entry) && <Badge tone="p2">{t("common.duet")}</Badge>}
         </div>
+        {fav && (
+          <span className="song-card__fav" aria-hidden="true" data-testid="card-fav">
+            <IconHeart filled size="1.1rem" />
+          </span>
+        )}
         <div className="song-card__eq" aria-hidden="true">
           <i />
           <i />
