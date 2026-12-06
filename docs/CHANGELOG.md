@@ -4,6 +4,10 @@ The newest version is at the top. The app shows the top section after an update,
 download page uses it as its release notes. Keep it short and friendly: one line per change, written
 for singers, not developers.
 
+## 0.1.12
+
+- Much more accurate lyric timing on AI imports: words that the aligner put in the wrong place are now caught and fixed using the singer's actual voice.
+
 ## 0.1.11
 
 - Sign in to Suno right inside KaraOKEY: no more copying tokens, and you stay signed in.
