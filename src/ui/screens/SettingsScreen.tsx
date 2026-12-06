@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { platform, getAudioEngine } from "../deps";
-import { useSettings, DEFAULT_LATENCY_MS } from "../../state/settings";
+import { useSettings, DEFAULT_LATENCY_MS, UI_SCALES, type UiScale } from "../../state/settings";
+import { useRouter } from "../../state/router";
 import { useLibraryStore } from "../../state/library";
 import { toast } from "../../state/toasts";
 import { Button, Card, Field, Select, Slider, Tabs, Toggle, Badge } from "../components";
-import { IconFolder, IconMic, IconWave, IconExpand, IconLink, IconLibrary } from "../Icons";
+import { IconFolder, IconMic, IconWave, IconExpand, IconLink, IconLibrary, IconSparkle } from "../Icons";
 import { useMics, micOptions, DIFFICULTY_OPTIONS, CHANNEL_OPTIONS } from "../hooks";
 import "./settings.css";
 
@@ -54,6 +55,11 @@ export function SettingsScreen() {
           <h1>Sound check</h1>
           <p className="lede">Set up the mic once before the party. Everything is saved on this computer.</p>
         </div>
+        <div className="row">
+          <Button size="lg" icon={<IconSparkle />} onClick={() => useRouter.getState().go({ name: "setup" })}>
+            Run setup again
+          </Button>
+        </div>
       </div>
 
       <div className="settings__grid">
@@ -72,6 +78,9 @@ export function SettingsScreen() {
             </div>
             <Button size="sm" variant="ghost" onClick={() => void refresh(true)}>
               Refresh list
+            </Button>
+            <Button size="sm" variant="cyan" icon={<IconMic />} onClick={() => useRouter.getState().go({ name: "micCheck" })}>
+              Test mic
             </Button>
           </div>
           <div className="k-field">
@@ -147,6 +156,18 @@ export function SettingsScreen() {
             <h2 className="section-title">
               <IconExpand /> Display
             </h2>
+            <div className="k-field">
+              <span className="k-field__label">Text size</span>
+              <Tabs<UiScale>
+                label="Text size"
+                value={s.uiScale}
+                onChange={(v) => s.set("uiScale", v)}
+                options={UI_SCALES.map((o) => ({ value: o.value, label: o.label }))}
+              />
+              <small className="k-field__hint">
+                {UI_SCALES.find((o) => o.value === s.uiScale)?.hint}. Menus only; the sing screen sizes itself to the TV.
+              </small>
+            </div>
             <Toggle
               label="Fullscreen"
               hint="F11 toggles it anywhere"

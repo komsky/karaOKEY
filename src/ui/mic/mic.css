@@ -1,0 +1,317 @@
+/* Mic level meter + live pitch monitor (wizard step 3, Mic check screen) */
+
+/* ---------- level meter ---------- */
+.mic-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+.mic-meter__row {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+.mic-meter__icon {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  flex: none;
+  border-radius: 50%;
+  font-size: 1.4rem;
+  color: var(--mute);
+  background: var(--panel-2);
+  border: 1px solid var(--line-2);
+  transition: color var(--t-med), box-shadow var(--t-med), border-color var(--t-med);
+}
+.mic-meter.is-ok .mic-meter__icon {
+  color: var(--ok);
+  border-color: rgba(124, 240, 169, 0.6);
+  box-shadow: 0 0 1.4rem rgba(124, 240, 169, 0.35);
+}
+.mic-meter.is-flat .mic-meter__icon {
+  color: var(--danger);
+  border-color: rgba(255, 93, 108, 0.6);
+}
+.mic-meter__bar {
+  --lvl: 0;
+  --peak: 0;
+  position: relative;
+  flex: 1;
+  height: 2.4rem;
+  border-radius: 0.6rem;
+  overflow: hidden;
+  background: var(--stage-deep);
+  border: 1px solid var(--line-2);
+}
+.mic-meter--compact .mic-meter__bar {
+  height: 1.6rem;
+}
+.mic-meter__fill {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, #2bd47f 0%, var(--ok) 55%, var(--gold) 78%, var(--p1) 96%);
+  clip-path: inset(0 calc((1 - var(--lvl)) * 100%) 0 0);
+}
+.mic-meter__ticks {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, transparent 0 calc(100% / 40 - 0.22rem), var(--stage-deep) calc(100% / 40 - 0.22rem) calc(100% / 40));
+}
+.mic-meter__peak {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0.3rem;
+  left: calc(var(--peak) * 100% - 0.3rem);
+  background: #fff;
+  box-shadow: 0 0 0.6rem #fff;
+  opacity: calc(var(--peak) * 4);
+}
+.mic-meter__db {
+  width: 5.2rem;
+  flex: none;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.mic-meter__verdict {
+  min-height: 1.6em;
+  font-size: var(--fs-lg);
+}
+.mic-meter--compact .mic-meter__verdict {
+  font-size: var(--fs-md);
+}
+.mic-ok,
+.mic-warn,
+.mic-hint {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  line-height: 1.35;
+}
+.mic-ok svg,
+.mic-warn svg,
+.mic-hint svg {
+  flex: none;
+  margin-top: 0.15em;
+}
+.mic-ok {
+  color: var(--ok);
+  font-weight: 600;
+}
+.mic-hint {
+  color: var(--amber);
+}
+.mic-warn {
+  color: var(--ink);
+  padding: 0.8rem 1rem;
+  border-radius: var(--r-md);
+  background: rgba(255, 93, 108, 0.12);
+  border: 1px solid rgba(255, 93, 108, 0.45);
+  font-size: var(--fs-md);
+}
+.mic-warn svg {
+  color: var(--danger);
+}
+.mic-warn b {
+  color: var(--danger);
+}
+
+/* ---------- pitch monitor ---------- */
+.pitchmon {
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+  --tone: var(--mute);
+}
+.pitchmon[data-tone="in"] {
+  --tone: var(--ok);
+}
+.pitchmon[data-tone="flat"] {
+  --tone: var(--p2);
+}
+.pitchmon[data-tone="sharp"] {
+  --tone: var(--p1);
+}
+.pitchmon__top {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 2.4rem;
+}
+.pitchmon__note {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  min-width: 11rem;
+  font-family: var(--font-display);
+  font-weight: 700;
+  line-height: 0.9;
+  color: var(--tone);
+  text-shadow: 0 0 2.4rem color-mix(in srgb, var(--tone) 55%, transparent);
+  transition: color var(--t-fast), opacity var(--t-med);
+}
+.pitchmon[data-state="idle"] .pitchmon__note {
+  color: var(--line-2);
+  text-shadow: none;
+}
+.pitchmon[data-state="held"] .pitchmon__note {
+  opacity: 0.55;
+}
+.pitchmon__letter {
+  font-size: 8.5rem;
+  letter-spacing: -0.04em;
+}
+.pitchmon__oct {
+  font-size: 3.6rem;
+  margin-left: 0.2rem;
+  opacity: 0.85;
+}
+.pitchmon--compact .pitchmon__letter {
+  font-size: 6rem;
+}
+.pitchmon--compact .pitchmon__oct {
+  font-size: 2.6rem;
+}
+.pitchmon__tuner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+.pitchmon__readout {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.pitchmon__cents {
+  font-family: var(--font-display);
+  font-size: var(--fs-2xl);
+  font-weight: 700;
+  color: var(--tone);
+  font-variant-numeric: tabular-nums;
+}
+.pitchmon[data-state="idle"] .pitchmon__cents {
+  color: var(--ink-2);
+  font-size: var(--fs-xl);
+  font-weight: 500;
+}
+.pitchmon__hz {
+  color: var(--mute);
+  font-size: var(--fs-lg);
+  font-variant-numeric: tabular-nums;
+}
+.pitchmon__scale {
+  position: relative;
+  height: 3.4rem;
+  border-radius: 0.8rem;
+  background: linear-gradient(90deg, rgba(61, 224, 255, 0.18), rgba(255, 255, 255, 0.03) 40%, rgba(255, 255, 255, 0.03) 60%, rgba(255, 61, 139, 0.18));
+  border: 1px solid var(--line-2);
+}
+.pitchmon__zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 40%;
+  width: 20%;
+  background: rgba(124, 240, 169, 0.14);
+  border-left: 1px solid rgba(124, 240, 169, 0.4);
+  border-right: 1px solid rgba(124, 240, 169, 0.4);
+}
+.pitchmon__tick {
+  position: absolute;
+  top: 25%;
+  bottom: 25%;
+  width: 2px;
+  margin-left: -1px;
+  background: rgba(201, 195, 224, 0.35);
+}
+.pitchmon__tick.is-zero {
+  top: 8%;
+  bottom: 8%;
+  background: rgba(124, 240, 169, 0.8);
+}
+.pitchmon__needle {
+  --cents: 0;
+  position: absolute;
+  top: -0.5rem;
+  bottom: -0.5rem;
+  left: calc(50% + var(--cents) * 1%);
+  width: 0.55rem;
+  margin-left: -0.275rem;
+  border-radius: 0.3rem;
+  background: var(--tone);
+  box-shadow: 0 0 1.2rem var(--tone);
+  transition: left 90ms linear, background var(--t-fast);
+}
+.pitchmon[data-state="idle"] .pitchmon__needle {
+  background: var(--line-2);
+  box-shadow: none;
+}
+.pitchmon__scalelbl {
+  display: flex;
+  justify-content: space-between;
+  color: var(--mute);
+  font-size: var(--fs-sm);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-weight: 600;
+}
+.pitchmon__trace {
+  display: block;
+  width: 100%;
+  height: clamp(7rem, calc(100vh - 44rem), 14rem);
+  border-radius: var(--r-lg);
+  background:
+    linear-gradient(90deg, rgba(8, 6, 26, 0.9), rgba(8, 6, 26, 0.55)),
+    var(--stage-deep);
+  border: 1px solid var(--line);
+}
+.pitchmon--compact .pitchmon__trace {
+  height: clamp(7rem, calc(100vh - 47rem), 12rem);
+}
+@media (prefers-reduced-motion: reduce) {
+  .pitchmon__needle {
+    transition: none;
+  }
+}
+
+/* ---------- picker + panel ---------- */
+.mic-picker {
+  display: flex;
+  align-items: flex-end;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.mic-picker__select {
+  flex: 1 1 18rem;
+}
+.mic-check {
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+}
+.miccheck {
+  max-width: 90rem;
+  margin: 0 auto;
+  width: 100%;
+}
+.miccheck__card {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+.miccheck__hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: -0.4rem;
+}
+.miccheck__sep {
+  width: 100%;
+  margin: 0.2rem 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}

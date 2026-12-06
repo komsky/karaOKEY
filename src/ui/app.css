@@ -314,3 +314,12 @@
   gap: 0.4rem;
   align-items: center;
 }
+
+/* ---------- global UI scale (Settings > Display > Text size) ----------
+ * :root:root beats the base rule in styles.css regardless of CSS order. */
+:root:root {
+  font-size: calc(max(14px, 1.66vmin) * var(--ui-scale, 1));
+}
+.app__main--wizard {
+  overflow: hidden;
+}

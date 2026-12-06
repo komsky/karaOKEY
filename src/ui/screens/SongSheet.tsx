@@ -4,11 +4,12 @@ import type { Difficulty } from "../../score/types";
 import { Modal, Button, Tabs, Badge, Select, Avatar } from "../components";
 import { Cover } from "../Cover";
 import { StatusBadge } from "../SongCard";
-import { IconDuet, IconEdit, IconMic, IconQueue, IconSwords, IconPlay, IconPause } from "../Icons";
+import { IconDuet, IconEdit, IconMic, IconQueue, IconSwords, IconPlay, IconPause, IconWave } from "../Icons";
 import { useSettings } from "../../state/settings";
 import { useParty, type SingMode, PLAYER_COLORS } from "../../state/party";
 import { fmtDuration, isDuet, songDuration } from "../../state/library";
 import { startQuickSing, openEditor } from "../../state/flow";
+import { useRouter } from "../../state/router";
 import { toast } from "../../state/toasts";
 import { useMics, micOptions, DIFFICULTY_OPTIONS, CHANNEL_OPTIONS } from "../hooks";
 import { schedulePreview, stopPreview, usePreview } from "../preview";
@@ -71,6 +72,7 @@ function SheetBody({ entry, onClose }: { entry: SongEntry; onClose: () => void }
     if (drafts[0].name.trim()) settings.set("playerName", drafts[0].name.trim());
     if (drafts[0].micDeviceId !== (settings.micDeviceId ?? "default"))
       settings.set("micDeviceId", drafts[0].micDeviceId === "default" ? undefined : drafts[0].micDeviceId);
+    if (drafts[0].channel !== settings.micChannel) settings.set("micChannel", drafts[0].channel);
     onClose();
     startQuickSing(entry, players);
   };
@@ -100,14 +102,27 @@ function SheetBody({ entry, onClose }: { entry: SongEntry; onClose: () => void }
             {fmtDuration(songDuration(entry))} · {entry.song.tracks[0]?.lines.length ?? 0} lines
             {h.language ? ` · ${h.language}` : ""}
           </div>
-          <Button
-            size="sm"
-            variant="ghost"
-            icon={previewing ? <IconPause /> : <IconPlay />}
-            onClick={() => (previewing ? stopPreview() : schedulePreview(entry, 0))}
-          >
-            {previewing ? "Stop preview" : "Preview"}
-          </Button>
+          <div className="row">
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={previewing ? <IconPause /> : <IconPlay />}
+              onClick={() => (previewing ? stopPreview() : schedulePreview(entry, 0))}
+            >
+              {previewing ? "Stop preview" : "Preview"}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<IconWave />}
+              onClick={() => {
+                onClose();
+                useRouter.getState().go({ name: "micCheck" });
+              }}
+            >
+              Test mic
+            </Button>
+          </div>
         </div>
       </div>
 

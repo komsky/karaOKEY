@@ -13,6 +13,21 @@ export interface Settings {
   guideVolume: number;
   sunoToken: string;
   fullscreen: boolean;
+  /** first-run setup wizard finished (or skipped) */
+  firstRunDone: boolean;
+  /** global UI scale for TV distance (sing screen scales by itself) */
+  uiScale: UiScale;
+}
+
+export type UiScale = "s" | "m" | "l" | "xl";
+export const UI_SCALES: { value: UiScale; label: string; factor: number; hint: string }[] = [
+  { value: "s", label: "S", factor: 0.85, hint: "Desk / laptop" },
+  { value: "m", label: "M", factor: 1, hint: "Living room" },
+  { value: "l", label: "L", factor: 1.18, hint: "Across the room" },
+  { value: "xl", label: "XL", factor: 1.36, hint: "Big room / far sofa" },
+];
+export function uiScaleFactor(v: UiScale | undefined): number {
+  return UI_SCALES.find((s) => s.value === v)?.factor ?? 1;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -24,6 +39,8 @@ export const DEFAULT_SETTINGS: Settings = {
   guideVolume: 30,
   sunoToken: "",
   fullscreen: false,
+  firstRunDone: false,
+  uiScale: "m",
 };
 
 export { DEFAULT_LATENCY_MS } from "../audio";

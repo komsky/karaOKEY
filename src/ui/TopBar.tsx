@@ -41,7 +41,7 @@ export function TopBar() {
   const players = useParty((s) => s.players.length);
   const queued = useParty((s) => s.queue.length);
   const fullscreen = useSettings((s) => s.fullscreen);
-  const active: RouteName = route === "nextUp" || route === "leaderboard" ? "party" : route;
+  const active: RouteName = route === "nextUp" || route === "leaderboard" ? "party" : route === "micCheck" ? "settings" : route;
   return (
     <header className="topbar">
       <Logo />

@@ -10,6 +10,8 @@ export type Route =
   | { name: "library" }
   | { name: "import"; tab?: "suno" | "files" }
   | { name: "settings" }
+  | { name: "setup" }
+  | { name: "micCheck" }
   | { name: "party" }
   | { name: "nextUp" }
   | { name: "leaderboard"; final?: boolean }

@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useRouter, isImmersive, type Route } from "./state/router";
-import { useSettings } from "./state/settings";
+import { useSettings, uiScaleFactor } from "./state/settings";
 import { useLibraryStore } from "./state/library";
 import { installNav, focusFirst } from "./ui/nav";
 import { ToastHost } from "./ui/components";
@@ -9,6 +9,8 @@ import { StageBackdrop } from "./ui/StageBackdrop";
 import { LibraryScreen } from "./ui/screens/LibraryScreen";
 import { ImportScreen } from "./ui/screens/ImportScreen";
 import { SettingsScreen } from "./ui/screens/SettingsScreen";
+import { SetupWizard } from "./ui/screens/SetupWizard";
+import { MicCheckScreen } from "./ui/screens/MicCheckScreen";
 import { PartyLobby } from "./party/PartyLobby";
 import { NextUpScreen } from "./party/NextUpScreen";
 import { LeaderboardScreen } from "./party/LeaderboardScreen";
@@ -19,6 +21,16 @@ import { listenForSongDrops } from "./platform";
 import { toast } from "./state/toasts";
 import "./ui/ui.css";
 import "./ui/app.css";
+
+/**
+ * Show the first-run wizard? Automated browsers (Playwright screenshots of other screens) skip it
+ * unless the URL asks for it with ?setup.
+ */
+function wantsFirstRun(done: boolean) {
+  if (/[?&]setup\b/.test(location.search)) return true;
+  if (done) return false;
+  return !(typeof navigator !== "undefined" && navigator.webdriver);
+}
 
 async function toggleFullscreen() {
   const s = useSettings.getState();
@@ -33,6 +45,13 @@ async function toggleFullscreen() {
 
 export default function App() {
   const route = useRouter((s) => s.route);
+  const uiScale = useSettings((s) => s.uiScale);
+
+  // global UI scale (rem-based screens); the sing screen sizes itself by vmin
+  useEffect(() => {
+    document.documentElement.style.setProperty("--ui-scale", String(uiScaleFactor(uiScale)));
+    document.documentElement.dataset.uiScale = uiScale;
+  }, [uiScale]);
 
   useEffect(() => {
     void useSettings
@@ -41,6 +60,7 @@ export default function App() {
       .then(() => {
         const s = useSettings.getState();
         if (s.fullscreen && platform.kind === "tauri") void platform.setFullscreen(true).catch(() => undefined);
+        if (wantsFirstRun(s.firstRunDone) && useRouter.getState().route.name === "library") useRouter.getState().go({ name: "setup" });
       });
     void useLibraryStore.getState().refresh();
     const dispose = installNav({
@@ -96,6 +116,18 @@ export default function App() {
     );
   }
 
+  if (route.name === "setup") {
+    return (
+      <div className="app">
+        <StageBackdrop />
+        <main className="app__main app__main--wizard" data-screen="setup">
+          <SetupWizard />
+        </main>
+        <ToastHost />
+      </div>
+    );
+  }
+
   return (
     <div className="app">
       <StageBackdrop />
@@ -116,6 +148,8 @@ function Screen({ route }: { route: Route }) {
       return <ImportScreen />;
     case "settings":
       return <SettingsScreen />;
+    case "micCheck":
+      return <MicCheckScreen />;
     case "party":
       return <PartyLobby />;
     case "nextUp":
