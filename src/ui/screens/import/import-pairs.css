@@ -120,6 +120,11 @@
 .pair__status small {
   font-size: var(--fs-xs);
 }
+/* the "downloads with your sign-in" / "needs sign-in" labels are sentences, not file names: wrap, don't cut */
+.pair__status--token b,
+.pair__status--blocked b {
+  white-space: normal;
+}
 .pair__status--ok > svg {
   color: var(--ok);
 }
@@ -274,6 +279,9 @@
 }
 .pairs__bar .k-toggle {
   flex: 0 1 auto;
+}
+.pairs__hint {
+  flex-basis: 100%;
 }
 .pair--pick {
   grid-template-columns: 2.4rem 3.4rem minmax(0, 1fr) minmax(0, 1.15fr);

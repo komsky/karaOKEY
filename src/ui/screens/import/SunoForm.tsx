@@ -200,6 +200,7 @@ export function SunoForm({ desktop, canImport = desktop }: { desktop: boolean; c
             onChange={setSkipExisting}
             hint={inLibrary > 0 ? t("suno.skipExistingHint", { count: inLibrary }) : undefined}
           />
+          {hasToken && <small className="k-field__hint pairs__hint">{t("suno.tokenExpiry")}</small>}
         </div>
       )}
 
@@ -415,7 +416,8 @@ function PairRow({
             <IconSparkle />
             <span>
               <b>{t("suno.withToken")}</b>
-              <small className="muted">{t("suno.tokenExpiry")}</small>
+              {/* a list repeats this on every row: the list shows it once under the bar instead */}
+              {!onCheck && <small className="muted">{t("suno.tokenExpiry")}</small>}
             </span>
           </span>
         ) : (

@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { test, expect, fastForward, horizontalOverflow, type Page } from "./fixtures";
-import { translate, type Lang, type MsgKey } from "../src/i18n";
+import { loadLanguage, translate, type Lang, type MsgKey } from "../src/i18n";
 
 /**
  * @qa matrix: every main screen x language (en, pl) x viewport (720p, 1080p, 4K). Each screen is screenshot to
@@ -48,6 +48,9 @@ const HISTORY = [
   },
 ];
 
+// catalogs other than English load lazily (src/i18n): load them before the specs translate names
+test.beforeAll(() => Promise.all(LANGS.map((l) => loadLanguage(l))));
+
 type Issue = { screen: string; kind: string; detail: string };
 
 /** In-page audit. Returns problems as strings "kind|detail". Kept self-contained: it runs in the browser. */
@@ -62,6 +65,8 @@ function auditInPage(opts: { minFont: number; contrast: boolean }): string[] {
   const scope: HTMLElement = scopes.length ? scopes[scopes.length - 1] : document.body;
   const shown = (el: HTMLElement) => {
     if (el.closest("[inert]")) return false;
+    const closed = el.closest("details:not([open])");
+    if (closed && !el.closest("summary")) return false; // folded away (content-visibility: the box still measures)
     const r = el.getBoundingClientRect();
     if (r.width < 1 || r.height < 1) return false;
     const cs = getComputedStyle(el);

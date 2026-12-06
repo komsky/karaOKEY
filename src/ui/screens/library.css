@@ -100,7 +100,9 @@
   z-index: 3;
   padding: 0.6rem 0;
   margin: -0.6rem 0;
-  background: linear-gradient(180deg, rgba(14, 11, 31, 0.92) 70%, rgba(14, 11, 31, 0));
+  /* opaque down to the bottom padding: when the bar wraps to 2-3 rows (720p, L/XL text) the old 92% / 70% stop
+   * let the filter chips scrolled under it show through behind the second row */
+  background: linear-gradient(180deg, rgb(14, 11, 31) calc(100% - 0.6rem), rgba(14, 11, 31, 0));
 }
 .search {
   position: relative;

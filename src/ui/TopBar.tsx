@@ -94,7 +94,9 @@ export function TopBar() {
         {(players > 0 || queued > 0) && (
           <button type="button" className="party-chip" onClick={() => tab({ name: "party" })}>
             <span className="party-chip__dot" />
-            {t("nav.partyChip", { singers: t("common.singers", { count: players }), queued: t("nav.queued", { count: queued }) })}
+            <span className="party-chip__text">
+              {t("nav.partyChip", { singers: t("common.singers", { count: players }), queued: t("nav.queued", { count: queued }) })}
+            </span>
           </button>
         )}
         <button

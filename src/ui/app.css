@@ -152,6 +152,7 @@
   color: transparent;
 }
 .topbar__nav {
+  flex: none;
   display: flex;
   gap: 0.4rem;
   padding: 0.3rem;
@@ -171,6 +172,7 @@
   background: transparent;
   color: var(--ink-2);
   font-weight: 600;
+  white-space: nowrap; /* "Dodaj piosenki" must not wrap at L/XL text size */
   cursor: pointer;
   transition: background var(--t-fast), color var(--t-fast);
 }
@@ -185,6 +187,7 @@
 }
 .topbar__right {
   margin-left: auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 0.8rem;
@@ -216,8 +219,16 @@
   font-weight: 600;
   font-size: var(--fs-sm);
   cursor: pointer;
+  min-width: 0;
+}
+.party-chip__text {
+  /* one line; shortened with an ellipsis when the nav is wide (L/XL text, Polish) */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .party-chip__dot {
+  flex: none;
   width: 0.55rem;
   height: 0.55rem;
   border-radius: 50%;
@@ -319,6 +330,11 @@
  * :root:root beats the base rule in styles.css regardless of CSS order. */
 :root:root {
   font-size: calc(max(14px, 1.66vmin) * var(--ui-scale, 1));
+}
+/* The timing editor is a dense desk tool laid out for 1x (at L/XL its panels spill into the transport bar):
+ * like the sing screen, it keeps its own size whatever the menu text size is. */
+:root:root:has(.ke-root) {
+  font-size: max(14px, 1.66vmin);
 }
 .app__main--wizard {
   overflow: hidden;
