@@ -3,7 +3,8 @@
 Numbers reached when these were written (mean of the 3 variants, % of words starting within 0.2 s):
 stem 92.6, mix 60.7, suno 99.7, suno-mix 96.0 (before: 15.3, 0.6, 83.9, 78.8). Thresholds leave some slack.
 Simulated MMS CTC output through `refine_alignment` (round 3): ctc 94.8, ctc-mix 86.4 (raw CTC: 85.9, 82.8;
-mean error 0.177 -> 0.041 s and 0.178 -> 0.090 s)."""
+mean error 0.177 -> 0.041 s and 0.178 -> 0.090 s). With the CTC onset guard (real MMS CTC misplaces whole lines on
+singing): ctc 94.5, ctc-mix 85.2."""
 import time
 
 import numpy as np
@@ -76,7 +77,10 @@ def test_synth_ground_truth_consistent():
 
 
 def test_refine_alignment_improves_ctc_output(monkeypatch):
-    """Any aligner's output passes through pipeline.refine_alignment: offset sync + onset snapping + DP repair."""
+    """Any aligner's output passes through pipeline.refine_alignment: offset sync + onset snapping + DP repair.
+    (The CTC onset guard is off here: in this song the onset DP itself drifts 0.5-0.9 s inside one line where the
+    simulated CTC is right, and the guard sides with the onsets; test_ctc_guard_* cover the guard.)"""
+    monkeypatch.setenv("KARAOKEY_CTC_GUARD", "0")
     song = make_song(Variant("ctc-short", sections=2, seed=9))
     monkeypatch.setenv("KARAOKEY_REFINE", "0")
     raw = bench.run_one(song, "ctc")
@@ -159,3 +163,85 @@ def test_synth_import_score_roundtrip(tmp_path):
     (tmp_path / "analysis.json").write_text(json.dumps({"words": words, "separation": "x"}), encoding="utf-8")
     s = bench.score_import(tmp_path / "analysis.json", tmp_path / "truth.json")
     assert s["within100"] == 100.0 and abs(s["meanErr"] - 0.05) < 1e-3
+
+
+def _bad_ctc(song, shift_every=3, jumps=4, seed=1):
+    """Simulated CTC output with the gross errors real MMS CTC makes on singing (CI logs, bench real-ctc): whole
+    lines displaced by seconds with ordinary confidence, plus single words jumping 1.5 s."""
+    from karaokey_analyzer.synthsong import ctc_like_words
+
+    words = ctc_like_words(song, offset=0.12)
+    lines = sorted({w.line for w in words})
+    for k, li in enumerate(lines[1::shift_every]):
+        d = 2.5 if k % 2 == 0 else -3.0
+        for w in words:
+            if w.line == li:
+                w.start, w.end, w.confidence = w.start + d, w.end + d, 0.9
+    rng = np.random.default_rng(seed)
+    for i in rng.choice(len(words), jumps, replace=False):
+        words[i].start += float(rng.choice([-1.5, 1.5]))
+        words[i].end, words[i].confidence = words[i].start + 0.3, 0.8
+    return words
+
+
+def _score(words, truth):
+    e = np.array([abs(w.start - t.start) for w, t in zip(words, truth) if t is not None])
+    return float(np.mean(e <= 0.2) * 100), float(e.mean())
+
+
+def test_ctc_guard_repairs_displaced_lines(monkeypatch):
+    """Real MMS CTC on sung vocals misplaces whole lines by seconds; refine_alignment's onset guard must undo that
+    (never worse than the model-free onset aligner alone). Without the guard the anchored DP follows them."""
+    from karaokey_analyzer.lyrics import parse_lyrics
+    from karaokey_analyzer.pipeline import analyze, vocal_f0, vocal_signal
+
+    song = make_song(Variant("ctc-guard", sections=2, seed=9))
+    audio, sr = vocal_signal(song.vocals, song.sr, True)
+    f0 = vocal_f0(audio, sr, True, song.duration)
+    truth = song.truth_for_written()
+    bad = _bad_ctc(song)
+    raw_hit, _ = _score(bad, truth)
+
+    def run(ctc):
+        ly = parse_lyrics(song.lyrics)
+        steps: list[str] = []
+        res = analyze(f0, ly, song.variant.lang, song.duration, audio, sr, ctc_words=[
+            type(w)(w.word, w.start, w.end, w.confidence, w.line) for w in ctc] if ctc else None,
+            allow_ctc=False, steps=steps)
+        return _score(res.words, truth), steps
+
+    (onset_hit, onset_mean), _ = run(None)
+    (hit, mean), steps = run(bad)
+    assert any(s.startswith("guard:") for s in steps), steps
+    assert raw_hit < 75
+    assert hit >= onset_hit - 2 and hit >= 90 and mean <= onset_mean + 0.02, (hit, mean, onset_hit, onset_mean)
+    monkeypatch.setenv("KARAOKEY_CTC_GUARD", "0")
+    (unguarded, _), _ = run(bad)
+    assert unguarded < hit - 10, unguarded  # the test bites: without the guard the displaced lines stay displaced
+
+
+def test_guard_with_onsets_rules():
+    from karaokey_analyzer.align import AlignedWord
+    from karaokey_analyzer.pipeline import GUARD_CONF, guard_with_onsets
+
+    def words(starts, lines, conf=0.9):
+        return [AlignedWord(f"w{i}", s, s + 0.2, conf, li) for i, (s, li) in enumerate(zip(starts, lines))]
+
+    lines = [0, 0, 0, 1, 1, 1, 2, 2, 2]
+    ref = words([1, 1.3, 1.6, 5, 5.3, 5.6, 9, 9.3, 9.6], lines, 0.4)
+    # line 0: one word off by 2 s (only that word demoted); line 1: two of three off (whole line demoted);
+    # line 2: agrees within the tolerance (kept, aligner times and confidence)
+    ctc = words([1.05, 3.3, 1.65, 7, 7.3, 5.65, 9.2, 9.3, 9.55], lines)
+    n = guard_with_onsets(ctc, ref)
+    assert n == 4
+    assert [w.confidence == GUARD_CONF for w in ctc] == [False, True, False, True, True, True, False, False, False]
+    assert ctc[1].start == 1.3 and ctc[3].start == 5 and ctc[5].start == 5.6
+    assert ctc[6].start == 9.2 and ctc[6].confidence == 0.9
+    # most words disagree: the aligner failed on this audio, nothing anchors
+    ctc = words([3, 3.3, 3.6, 7, 7.3, 7.6, 9.2, 9.3, 9.55], lines)
+    assert guard_with_onsets(ctc, ref) == 9 and all(w.confidence == GUARD_CONF for w in ctc)
+    # words the onset DP left unsung are not judged; mismatched lengths are left alone
+    ref[0].unsung = ref[1].unsung = ref[2].unsung = True
+    ctc = words([3, 3.3, 3.6, 5, 5.3, 5.6, 9, 9.3, 9.6], lines)
+    assert guard_with_onsets(ctc, ref) == 0 and ctc[0].start == 3
+    assert guard_with_onsets(ctc, ref[:-1]) == 0

@@ -21,7 +21,10 @@ fallback: one global DP places every lyric syllable on an onset candidate (spect
 novelty, voicing starts), with silence-inside-a-line, ad-lib/breath ("junk") loudness-weighted, held-line-end and
 tempo costs (`align.align_onsets`)
 -> `pipeline.refine_alignment` for every aligner's output (Suno, MMS CTC): collapsed / out-of-order words flagged,
-global offset sync, anchored onset DP (snaps to onsets, re-places flagged words, repairs lines, may leave a line unsung)
+global offset sync, (MMS CTC) cross-check against the model-free onset alignment: words > 0.5 s off it (1 s on a full
+mix) stop anchoring, so do whole lines where most words are off and every word when most of the song is (CTC on singing
+misplaces runs of words by seconds; `KARAOKEY_CTC_GUARD=0` skips this), anchored onset DP (snaps to onsets, re-places flagged words,
+repairs lines, may leave a line unsung)
 -> pyphen syllables (en_US / pl_PL) -> SwiftF0 f0 at 10 ms (RMVPE if its model is installed; numpy YIN last resort)
 -> notes (median pitch per syllable, melisma splits, octave fix, key snap, golden notes), BPM 500 (30 ms beats), GAP = first note.
 

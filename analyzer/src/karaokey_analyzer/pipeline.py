@@ -493,15 +493,60 @@ def flag_doubtful(words: list[AlignedWord], min_len: float = 0.06) -> None:
                 w.confidence = min(w.confidence, 0.3)
 
 
+# the forced-aligner guard (refine_alignment): how far (s) a CTC word may start from the model-free onset alignment
+# before it stops anchoring (the onset DP is less reliable on a full mix: a wider margin there)
+GUARD_TOL = 0.5
+GUARD_TOL_MIX = 1.0
+GUARD_CONF = 0.4  # below OnsetAlignParams.anchor_min_conf: no anchor pull, but not "doubted" (< 0.35) either
+
+
+def guard_with_onsets(words: list[AlignedWord], ref: list[AlignedWord], tol: float = GUARD_TOL,
+                      line_frac: float = 0.5, all_frac: float = 0.5, conf: float = GUARD_CONF) -> int:
+    """Cross-check a forced aligner's words against the model-free onset alignment `ref` of the same audio, in place.
+
+    MMS CTC on singing is mostly exact, but it drops whole runs of words seconds away from where they are sung
+    (into a neighbouring line or an instrumental gap) with ordinary confidence, and the anchored onset DP then
+    follows them. The onset DP alone does not make that kind of error (it slips by a few hundred ms inside a
+    line, rarely more). So a word whose start is more than `tol` s from the onset alignment's, and every word of a line where
+    more than `line_frac` of the words are, stops anchoring: it gets `conf` (below the DP's anchor threshold) and
+    the onset alignment's times, and the audio places it. Words that agree keep the aligner's timing and confidence:
+    they fix the onset DP's in-line slips. When more than `all_frac` of all words disagree the aligner failed on
+    this audio and no word anchors. Words the onset DP left unsung are not judged. Returns the count demoted."""
+    if not ref or len(ref) != len(words):
+        return 0
+    bad = [not r.unsung and abs(w.start - r.start) > tol for w, r in zip(words, ref)]
+    by_line: dict[int, list[int]] = {}
+    for i, w in enumerate(words):
+        by_line.setdefault(w.line, []).append(i)
+    for idx in by_line.values():
+        judged = [i for i in idx if not ref[i].unsung]
+        if judged and sum(bad[i] for i in judged) > line_frac * len(judged):
+            for i in judged:
+                bad[i] = True
+    judged_all = sum(1 for r in ref if not r.unsung)
+    if sum(bad) > all_frac * max(1, judged_all):
+        bad = [True] * len(words)
+    n = 0
+    for i, (w, r) in enumerate(zip(words, ref)):
+        if bad[i]:
+            w.start, w.end, w.syl_bounds = r.start, r.end, None
+            w.confidence = min(w.confidence, conf) if r.unsung else conf
+            n += 1
+    fix_monotonic(words)
+    return n
+
+
 def refine_alignment(words: list[AlignedWord], lyrics: Lyrics, lang: str, duration: float, f0: F0Track,
                      audio: np.ndarray, sr: int, separated: bool, source: str = "",
                      steps: Optional[list[str]] = None) -> list[AlignedWord]:
     """One post-process for every aligner's output (Suno words, MMS CTC, ...):
     1. collapsed / out-of-order words are flagged (low confidence),
     2. global offset sync: the lag that best matches the word onsets to the vocal onset envelope (+-1 s),
+       MMS CTC only: words far from the model-free onset alignment stop anchoring (`guard_with_onsets`),
     3. anchored onset DP over the whole song: confident words snap to real onsets, flagged words are re-placed
        from the audio, lines are repaired (silence inside a line, held line ends).
-    `KARAOKEY_REFINE=0` (or `KARAOKEY_SUNO_REFINE=0` for Suno) keeps the aligner's raw times."""
+    `KARAOKEY_REFINE=0` (or `KARAOKEY_SUNO_REFINE=0` for Suno) keeps the aligner's raw times; `KARAOKEY_CTC_GUARD=0`
+    skips the onset cross-check."""
     if not words or os.environ.get("KARAOKEY_REFINE", "1") != "1":
         return words
     if source.startswith("suno") and os.environ.get("KARAOKEY_SUNO_REFINE", "1") != "1":
@@ -526,6 +571,14 @@ def refine_alignment(words: list[AlignedWord], lyrics: Lyrics, lang: str, durati
             if steps is not None:
                 steps.append(f"offset:{lag:+.2f}s")
         prm = OnsetAlignParams() if separated else MIX_ALIGN_PARAMS
+        if source == "mms-ctc" and os.environ.get("KARAOKEY_CTC_GUARD", "1") == "1":
+            ref = align_onsets(lyrics, lang, duration, f0.hop, f0.voiced, feats.onset, feats.energy_db, f0.hz, prm)
+            n_bad = guard_with_onsets(words, ref, GUARD_TOL if separated else GUARD_TOL_MIX)
+            if n_bad:
+                log.info("%d of %d aligner words disagree with the vocal onsets; placed from the audio",
+                         n_bad, len(words))
+                if steps is not None:
+                    steps.append(f"guard:{n_bad}")
         refined = align_onsets(lyrics, lang, duration, f0.hop, f0.voiced, feats.onset, feats.energy_db, f0.hz, prm,
                                anchors=words)
     except Exception as e:  # never lose the aligner's timings over a refinement problem
