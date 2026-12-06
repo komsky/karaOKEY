@@ -5,11 +5,14 @@
  * - `useT()` returns `t` and re-renders the component when the language changes.
  * - The language setting ("auto" | "en" | "pl") lives in the settings store (`language`); it is mirrored in
  *   localStorage so the very first paint is already in the right language. "auto" follows navigator.language.
+ * - Catalogs load lazily: English is bundled (key source of truth and fallback); any other language is a
+ *   separate chunk. This module awaits the active language's catalog at top level, so everything that imports
+ *   it (the whole UI) starts with `t()` already synchronous. Switching to a language that is not loaded yet
+ *   loads it first, then re-renders. The other catalogs are prefetched when the app is idle.
  */
 import { useSyncExternalStore } from "react";
 import { en, type MsgKey } from "./en";
-import { pl } from "./pl";
-import type { Lang, LangSetting, Msg, PluralMsg } from "./types";
+import { LANGS, type Lang, type LangSetting, type Msg, type PluralMsg } from "./types";
 
 export type { Lang, LangSetting, Msg, PluralMsg, MsgKey };
 export { LANGS } from "./types";
@@ -17,7 +20,35 @@ export { LANGS } from "./types";
 export type Vars = Record<string, string | number | undefined | null>;
 export type TFn = (key: MsgKey, vars?: Vars) => string;
 
-const CATALOGS: Record<Lang, Record<MsgKey, Msg>> = { en, pl };
+type Catalog = Record<MsgKey, Msg>;
+const CATALOGS: Partial<Record<Lang, Catalog>> = { en };
+const LOADERS: Record<Exclude<Lang, "en">, () => Promise<Catalog>> = {
+  pl: () => import("./pl").then((m) => m.pl),
+};
+const loading = new Map<Lang, Promise<void>>();
+
+/** True when the catalog for `l` is in memory (English always is). */
+export function isLangLoaded(l: Lang): boolean {
+  return !!CATALOGS[l];
+}
+
+/** Load a language's catalog (no-op when loaded). A failed load leaves English as the fallback. */
+export function loadLanguage(l: Lang): Promise<void> {
+  if (CATALOGS[l]) return Promise.resolve();
+  let p = loading.get(l);
+  if (!p) {
+    p = LOADERS[l as Exclude<Lang, "en">]()
+      .then((cat) => {
+        CATALOGS[l] = cat;
+      })
+      .catch((e) => {
+        console.warn(`[i18n] could not load the ${l} catalog`, e);
+      })
+      .finally(() => loading.delete(l));
+    loading.set(l, p);
+  }
+  return p;
+}
 const STORAGE_KEY = "karaokey.uiLang"; // not "karaokey.language": web platform settings live under karaokey.<key>
 /** BCP-47 tags used for Intl formatting */
 const LOCALE: Record<Lang, string> = { en: "en-US", pl: "pl-PL" };
@@ -43,6 +74,10 @@ function readStored(): LangSetting {
 let setting: LangSetting = readStored();
 let lang: Lang = resolveLang(setting);
 const listeners = new Set<() => void>();
+
+// Bootstrap: the active catalog is in memory before any importer runs (first render included).
+await loadLanguage(lang);
+if (!CATALOGS[lang]) lang = "en";
 
 function applyDocLang() {
   if (typeof document !== "undefined") document.documentElement.lang = lang;
@@ -72,11 +107,32 @@ export function setLanguage(s: LangSetting | string | undefined | null) {
     /* ignore */
   }
   const resolved = resolveLang(next);
+  if (CATALOGS[resolved]) switchTo(resolved);
+  // not loaded yet: switch once it is, unless the setting changed again meanwhile
+  else void loadLanguage(resolved).then(() => resolveLang(setting) === resolved && CATALOGS[resolved] && switchTo(resolved));
+}
+
+function switchTo(resolved: Lang) {
   if (resolved === lang) return;
   lang = resolved;
   tCache = makeT(lang);
   applyDocLang();
   for (const fn of listeners) fn();
+}
+
+/** Resolves when the current language setting's catalog is loaded and active (tests, e2e). */
+export async function languageReady(): Promise<void> {
+  const want = resolveLang(setting);
+  await loadLanguage(want);
+  if (resolveLang(setting) === want && CATALOGS[want]) switchTo(want);
+}
+
+// Prefetch the other catalogs when idle: instant language switch, and isDefaultPlayerName()
+// recognises default names in every language.
+if (typeof window !== "undefined") {
+  const idle = (window as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
+  const prefetch = () => LANGS.forEach((l) => void loadLanguage(l));
+  window.setTimeout(() => (idle ? idle(prefetch, { timeout: 5000 }) : prefetch()), 4000);
 }
 
 export function subscribeLang(fn: () => void): () => void {
@@ -108,7 +164,7 @@ function interpolate(s: string, vars?: Vars): string {
 
 /** Translate in a given language (tests, phone pages). */
 export function translate(l: Lang, key: MsgKey, vars?: Vars): string {
-  const msg = CATALOGS[l][key] ?? CATALOGS.en[key];
+  const msg = CATALOGS[l]?.[key] ?? en[key];
   if (msg === undefined) return key;
   const count = typeof vars?.count === "number" ? vars.count : undefined;
   return interpolate(pick(msg, count, l), vars);
@@ -163,9 +219,9 @@ export function fmtList(items: string[], l: Lang = lang): string {
   return items.join(", ");
 }
 
-/** "Singer 2" / "Gracz 2" in any language: a placeholder name the user has not changed. */
+/** "Singer 2" / "Gracz 2" in any loaded language: a placeholder name the user has not changed. */
 export function isDefaultPlayerName(name: string): boolean {
-  return (["en", "pl"] as Lang[]).some((l) => {
+  return LANGS.filter(isLangLoaded).some((l) => {
     const pat = translate(l, "player.default", { n: "__N__" }).replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("__N__", "\\d+");
     return new RegExp(`^${pat}$`).test(name);
   });

@@ -6,6 +6,7 @@ mod analyzer;
 mod commands;
 mod diagnostics;
 mod guests;
+mod library_index;
 mod tls;
 mod paths;
 mod redact;
@@ -34,6 +35,7 @@ pub fn run() {
         })
         .manage(analyzer::AnalyzerState::default())
         .manage(commands::SettingsLock::default())
+        .manage(library_index::ScanState::default())
         .manage(guests::GuestState::default())
         .manage(updates::UpdateState::default())
         .setup(|app| {
@@ -56,6 +58,7 @@ pub fn run() {
             commands::library_dir,
             commands::set_library_dir,
             commands::list_song_dirs,
+            library_index::scan_library,
             commands::list_dir,
             commands::path_exists,
             commands::read_text,

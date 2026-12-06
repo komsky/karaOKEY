@@ -3,7 +3,8 @@
  * Picks the Tauri implementation when running inside the desktop shell, else the browser one.
  */
 import type { Platform } from "./types";
-import { tauriPlatform, addSongPaths } from "./tauri";
+import type { SongEntry } from "../chart/types";
+import { tauriPlatform, addSongPaths, listSongsProgressive as tauriListSongsProgressive } from "./tauri";
 import { webPlatform, addDroppedItems } from "./web";
 
 export * from "./types";
@@ -12,6 +13,14 @@ export { songStatus, LOW_CONFIDENCE } from "./common";
 export const isTauri: boolean = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 export const platform: Platform = isTauri ? tauriPlatform : webPlatform;
+
+/**
+ * `platform.listSongs()` that can show the library before every song is parsed: on the desktop,
+ * `onPartial` gets the first screenful, then the growing list (web: the full list at the end only).
+ */
+export function listSongsProgressive(onPartial?: (soFar: SongEntry[]) => void): Promise<SongEntry[]> {
+  return isTauri ? tauriListSongsProgressive(onPartial) : platform.listSongs();
+}
 
 /**
  * Accept dropped UltraStar folders/files anywhere on the window and add them to the library.

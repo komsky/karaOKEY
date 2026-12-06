@@ -122,10 +122,102 @@ dash and pass arrays.
 
 ## Not done (outside this pass's files)
 
-- `platform.listSongs()` loads songs one after another, in both `web.ts` and `tauri.ts`. On
-  Tauri, each song is a separate round of IPC reads. With 500 songs, running a few at a time in
-  parallel would cut library load the most. This is the biggest remaining startup item.
-- The two locale catalogs (en and pl, about 100 KB) are always in the startup bundle. Loading only
-  the active language would need an async step in `src/i18n`.
+- Done in the next section: on Tauri, `platform.listSongs()` now uses one `scan_library` call. The
+  web build (`web.ts`) still loads its songs one after another, but it only holds the fixtures and
+  dropped folders.
+- Done in the next section: only the active language catalog loads at startup.
 - `state/settings` imports the audio engine, so the engine (about 40 KB with pitch and recorder)
   stays in the startup bundle.
+
+## Desktop library load and lazy language catalogs
+
+This pass closes the first two "Not done" items above. Numbers come from a 4-core Linux CI container
+(release Rust build, Node 22 for the parse figures). A Linux run of the real Tauri app was not part of
+this pass, so the IPC cost is described, not measured.
+
+### `scan_library`: one IPC call for the whole library
+
+Before, `tauriPlatform.listSongs()` called `list_song_dirs`, then for each song, one after another:
+`read_text(song.txt)`, `read_text(analysis.json)` and `read_text(meta.json)` (plus `readDir` for a
+community chart name). With 500 songs, that is about 1,500 to 2,000 IPC round trips in series. Each
+one is a WebView2 message and a JSON reply, so this is the cost that grows with the library.
+
+Now `scan_library` (`src-tauri/src/library_index.rs`, documented in `src-tauri/COMMANDS.md`) returns
+every song folder with its raw chart, analysis and meta texts in one call. It walks the same folders as
+`list_song_dirs`, level by level, on up to 8 threads (std scoped threads, no new crates). A persistent
+index (`<app cache>/library-index-<hash>.bin`, a length-prefixed binary file, so loading it is about
+one file read) remembers each folder's files by name, size and mtime. Folders that did not change are
+not read again. The index stays in memory between calls, so a refresh after an import or a drop only
+walks and stats the folders. It is written on a background thread after the reply. The old commands
+(`list_song_dirs`, `read_text` and the rest) are unchanged, and `tauri.ts` falls back to them if
+`scan_library` fails.
+
+Benchmark: `cargo test --release bench_500 -- --nocapture` in `src-tauri`. It makes 500 synthetic
+song folders in a temp dir: a ~6 KB chart, a 280-word `analysis.json`, `meta.json`, a cover and 3
+audio stubs each, a third of them under artist folders. That is 12 MB of text in total. Set
+`KARAOKEY_BENCH_COLD_DISK=1` (Linux, as root) to drop the OS page cache before each phase, which is
+like the first start after a reboot. The "old" column is the same walk and file reads done in series
+in Rust, so it leaves out the ~1,500 IPC round trips the old JS path also paid.
+
+| 500 songs | Page cache warm | Page cache dropped |
+| --- | ---: | ---: |
+| Old: walk, then 3 reads per song in series (no IPC) | 14 ms | 118 ms |
+| `scan_library`, first run (no index) | 15 ms | 57 ms |
+| `scan_library`, next start (index file, nothing changed) | 20 ms (11 ms of it is loading the index) | 41 ms |
+| `scan_library`, refresh in the same session, 1 song changed | 8 ms | 8 ms |
+| Index write (background, not on the critical path) | 10 ms | 10 ms |
+| Reply size / serialise | 13.8 MB / 19 ms | same |
+
+With a warm page cache, Linux reads small files so fast that the index barely helps. It pays off when
+opening files is slow: after a reboot (−65 % vs the old reads), and on Windows, where NTFS and
+Defender's real-time scan add a cost to every file open.
+
+### Parsing: sliced on the main thread, first screenful first
+
+`src/library/parse-bench.test.ts` (runs in `pnpm vitest run`) parses 500 scanned songs of the same
+shape. Medians:
+
+| 500 songs | Time |
+| --- | ---: |
+| `JSON.parse` of the IPC reply (14.5 MB) | 16 ms |
+| Parse charts, `analysis.json` and `meta.json` (`buildEntry`) | 123 ms |
+| Parse charts only | 78 ms |
+| Parse the first 60 | 12 ms |
+| Receive 500 parsed songs from a Web Worker (structured-clone deserialize only) | 118 ms |
+| Sliced parse: first 60 songs shown | 16 ms |
+| Sliced parse: all 500 parsed | 135 ms |
+| Sliced parse: longest main-thread task | 16 ms |
+
+Parsing 500 songs takes ~120 ms, which is over the 50 ms budget for one task. A Web Worker does not
+help, though. Handing the parsed songs back to the main thread costs about as much as parsing them,
+because structured clone rebuilds every note object. So `parseScannedSliced()` (`src/platform/scan.ts`)
+parses on the main thread in slices instead:
+
+- It first orders the folders as the library shows them (artist, then title, read from the header
+  tags only).
+- It parses the first 60 at once and hands them to the library store, so the first screen of cards
+  renders after ~16 ms of parsing.
+- It parses the rest in slices of at most 8 ms, with `scheduler.yield()` (or a `MessageChannel` task)
+  between slices, and pushes the growing list at most every 100 ms.
+
+`useLibrary.refresh()` uses this progressive path only for the first load. A later refresh keeps the
+old list until the new one is complete, so nothing flickers. On the desktop,
+`window.__karaokeyPerf.firstSongsMs` records when the first screenful arrived, and `scanPerf` in
+`src/platform/tauri.ts` keeps the IPC and parse split.
+
+### Lazy language catalogs
+
+`src/i18n/index.ts` now bundles only English. English is the source of truth for keys and the
+fallback, so `MsgKey` typing is unchanged. Polish is a separate chunk loaded with `import("./pl")`.
+The module awaits the active language's catalog at top level, so the UI's first render, and every
+`t()` call, is still synchronous and already in the right language. Switching to a language that has
+not loaded yet loads it, then re-renders. Both catalogs are prefetched when the app is idle (4 s after
+start), so switching is instant and `isDefaultPlayerName()` still knows "Gracz 2".
+
+| Production build (`vite build`) | Before | After |
+| --- | ---: | ---: |
+| JS in `index.html` (entry + modulepreload) | 557 KB (183 KB gzip) in 10 files | 505 KB (170 KB gzip) in 19 files |
+| Polish catalog | in the startup `i18n` chunk | `pl-*.js`, 57 KB, loaded only for Polish |
+
+The top-level await makes Rolldown split the old entry chunk into more, smaller preloaded files. They
+all load in parallel from `modulepreload`.

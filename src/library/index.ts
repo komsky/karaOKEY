@@ -5,20 +5,36 @@
 import { create } from "zustand";
 import { useMemo } from "react";
 import type { SongEntry } from "../chart/types";
-import { platform } from "../platform";
+import { listSongsProgressive, platform } from "../platform";
 import { searchKey } from "../platform/common";
 import { stressCount, makeStressSongs, installStressRedirects } from "./stress";
 
 export * from "./organize";
 
 /** Timings for the library (also on `window.__karaokeyPerf` for e2e / perf checks). */
-export const libraryPerf: { listSongsMs?: number; listSongsDoneAt?: number; songs?: number; stress?: number } = {};
+export const libraryPerf: {
+  listSongsMs?: number;
+  listSongsDoneAt?: number;
+  /** desktop: time until the first screenful of songs was parsed and shown */
+  firstSongsMs?: number;
+  songs?: number;
+  stress?: number;
+} = {};
 if (typeof window !== "undefined") (window as unknown as { __karaokeyPerf?: object }).__karaokeyPerf = libraryPerf;
 
-/** platform.listSongs(), plus the `?stress=N` virtual songs in web mode (see stress.ts). */
-async function loadSongs(): Promise<SongEntry[]> {
+/**
+ * platform.listSongs(), plus the `?stress=N` virtual songs in web mode (see stress.ts).
+ * `onPartial` (desktop): the first screenful of parsed songs, then the growing list.
+ */
+async function loadSongs(onPartial?: (soFar: SongEntry[]) => void): Promise<SongEntry[]> {
   const t0 = performance.now();
-  let songs = await platform.listSongs();
+  let songs = await listSongsProgressive(
+    onPartial &&
+      ((soFar) => {
+        libraryPerf.firstSongsMs ??= Math.round((performance.now() - t0) * 10) / 10;
+        onPartial(soFar);
+      }),
+  );
   const n = platform.kind === "web" ? stressCount() : 0;
   if (n > 0) {
     installStressRedirects(platform, (id) => useLibrary.getState().songs.find((s) => s.id === id));
@@ -79,7 +95,9 @@ export const useLibrary = create<LibraryState>((set, get) => ({
   refresh() {
     if (inflight) return inflight;
     set({ loading: true, error: undefined });
-    inflight = loadSongs()
+    // Progressive rendering only for the first load: a refresh keeps the old list until the new one is complete.
+    const first = get().songs.length === 0;
+    inflight = loadSongs(first ? (soFar) => set({ songs: soFar }) : undefined)
       .then((songs) => set({ songs, loading: false }))
       .catch((e) => set({ loading: false, error: e instanceof Error ? e.message : String(e) }))
       .finally(() => {

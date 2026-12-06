@@ -1,7 +1,39 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { en } from "./en";
 import { pl } from "./pl";
-import { translate, detectLang, resolveLang, fmtOrdinal, isDefaultPlayerName, pluralCategory, type Msg } from "./index";
+import {
+  translate,
+  detectLang,
+  resolveLang,
+  fmtOrdinal,
+  isDefaultPlayerName,
+  pluralCategory,
+  isLangLoaded,
+  loadLanguage,
+  setLanguage,
+  languageReady,
+  getLang,
+  t,
+  type Msg,
+} from "./index";
+
+describe("lazy catalogs", () => {
+  it("loads only the active language at startup, English bundled; switching loads the next one", async () => {
+    // node: navigator.language is not Polish and nothing is stored, so only English is in memory
+    expect(getLang()).toBe("en");
+    expect(isLangLoaded("en")).toBe(true);
+    expect(isLangLoaded("pl")).toBe(false);
+    // an unloaded language falls back to English instead of failing
+    expect(translate("pl", "common.close")).toBe("Close");
+    setLanguage("pl");
+    expect(t("common.close")).toBe("Close"); // still English until the catalog arrives
+    await languageReady();
+    expect(getLang()).toBe("pl");
+    expect(t("common.close")).toBe("Zamknij");
+    setLanguage("en");
+    expect(t("common.close")).toBe("Close"); // loaded: switches synchronously
+  });
+});
 
 const values = (m: Msg): string[] => (typeof m === "string" ? [m] : Object.values(m).filter((v): v is string => typeof v === "string"));
 const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
@@ -46,6 +78,7 @@ describe("message catalogs", () => {
 });
 
 describe("t()", () => {
+  beforeAll(() => loadLanguage("pl"));
   it("interpolates and picks Polish plural forms", () => {
     expect(translate("en", "common.songs", { count: 1 })).toBe("1 song");
     expect(translate("en", "common.songs", { count: 5 })).toBe("5 songs");

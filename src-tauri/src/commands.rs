@@ -89,6 +89,12 @@ fn scan(dir: &Path, depth: usize, max_depth: usize, out: &mut Vec<String>) {
     }
 }
 
+/// Old desktop walk (`list_song_dirs`), for the `library_index` benchmark baseline.
+#[cfg(test)]
+pub(crate) fn scan_dirs_for_bench(root: &Path, out: &mut Vec<String>) {
+    scan(root, 0, 3, out);
+}
+
 /// Folders under `root` (root itself + 3 levels down) that contain an UltraStar .txt (#TITLE).
 #[tauri::command]
 pub async fn list_song_dirs(app: AppHandle, root: String) -> Res<Vec<String>> {

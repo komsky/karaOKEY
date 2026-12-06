@@ -12,6 +12,7 @@ import { fetchSunoInfoDirect } from "./suno";
 import { tauriGuests, tauriPhoneMics } from "./guests-tauri";
 import { createTauriRecordings } from "./recordings-tauri";
 import { tauriUpdates } from "./updates-tauri";
+import { parseScannedSliced, type ScanResult } from "./scan";
 
 /* ------------------------------------------------------------- small helpers */
 
@@ -88,24 +89,68 @@ async function copyDir(src: string, dest: string): Promise<void> {
   }
 }
 
+/** Timings of the last desktop library load (also on `window.__karaokeyPerf.scan`). */
+export const scanPerf: { scanMs?: number; ipcMs?: number; parseMs?: number; firstBatchMs?: number; via?: "scan_library" | "per-file"; stats?: ScanResult["stats"] } = {};
+
+/** Old path: list_song_dirs, then a few IPC reads per song (kept for backends without scan_library). */
+async function listSongsPerFile(root: string): Promise<SongEntry[]> {
+  const paths = await invoke<string[]>("list_song_dirs", { root });
+  const out: SongEntry[] = [];
+  for (const p of paths) {
+    const { folder, chart } = splitSongPath(p);
+    try {
+      out.push(await loadEntry(folder, chart));
+    } catch (e) {
+      console.warn("[platform/tauri] skipping song", p, e);
+    }
+  }
+  return out;
+}
+
+/**
+ * Every song in the library. One `scan_library` call returns all chart / analysis / meta texts
+ * (src-tauri/src/library_index.rs); they are parsed in short slices. `onPartial` gets the first
+ * screenful (display order) as soon as it is parsed, then the growing list.
+ */
+export async function listSongsProgressive(onPartial?: (soFar: SongEntry[]) => void): Promise<SongEntry[]> {
+  const root = await libDir();
+  const t0 = performance.now();
+  let res: ScanResult;
+  try {
+    res = await invoke<ScanResult>("scan_library", { root });
+  } catch (e) {
+    console.warn("[platform/tauri] scan_library failed, reading songs one by one", e);
+    scanPerf.via = "per-file";
+    const out = sortEntries(await listSongsPerFile(root));
+    scanPerf.scanMs = performance.now() - t0;
+    return out;
+  }
+  const t1 = performance.now();
+  const out = await parseScannedSliced(
+    res.songs,
+    (entry, s) => {
+      folderById.set(entry.id, s.dir);
+      chartById.set(entry.id, s.chart);
+      if (entry.song.header.cover) entry.coverUrl = convertFileSrc(joinPath(s.dir, entry.song.header.cover));
+    },
+    onPartial &&
+      ((soFar) => {
+        scanPerf.firstBatchMs ??= performance.now() - t0;
+        onPartial(soFar);
+      }),
+  );
+  const t2 = performance.now();
+  Object.assign(scanPerf, { via: "scan_library", stats: res.stats, ipcMs: t1 - t0, parseMs: t2 - t1, scanMs: t2 - t0 });
+  return sortEntries(out);
+}
+
 /* ------------------------------------------------------------- platform */
 
 export const tauriPlatform: Platform = {
   kind: "tauri",
 
-  async listSongs() {
-    const root = await libDir();
-    const paths = await invoke<string[]>("list_song_dirs", { root });
-    const out: SongEntry[] = [];
-    for (const p of paths) {
-      const { folder, chart } = splitSongPath(p);
-      try {
-        out.push(await loadEntry(folder, chart));
-      } catch (e) {
-        console.warn("[platform/tauri] skipping song", p, e);
-      }
-    }
-    return sortEntries(out);
+  listSongs() {
+    return listSongsProgressive();
   },
 
   async getSong(id) {
