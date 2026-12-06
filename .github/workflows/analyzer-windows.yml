@@ -1,0 +1,180 @@
+name: Analyzer (Windows, real models)
+
+# Proves the Python analyzer works on real Windows with the real AI models: installs it exactly like the
+# app's "Set up AI analyzer" (uv sync --python 3.11 --no-dev + extras, same UV_* / KARAOKEY_* env, under
+# %LOCALAPPDATA%\KaraOKEY), runs pytest + self-test, downloads the models (Hugging Face / GitHub), then
+# benchmarks fallback vs real models on the synthetic songs and imports one end to end with quality "best".
+# Results table -> job summary; song folders + logs -> artifact.
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths:
+      - "analyzer/**"
+      - ".github/workflows/analyzer-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CLONE_URL: https://github.com/${{ github.repository }}.git
+  # extras the app installs (src-tauri/src/analyzer.rs extras_attempts: every extra but "full" = full)
+  EXTRAS: --extra separation --extra align --extra rmvpe
+
+jobs:
+  analyzer:
+    name: Analyzer with real models (Windows CPU)
+    runs-on: windows-latest
+    timeout-minutes: 180
+    concurrency:
+      group: analyzer-windows-${{ github.ref }}
+      cancel-in-progress: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Clone (SHA-256 repo)
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" \
+            clone --depth 50 --branch "${GITHUB_REF_NAME}" "$CLONE_URL" .
+          if git cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then git checkout --detach "$GITHUB_SHA"; fi
+          echo "Testing $(git rev-parse HEAD)"
+
+      - name: App-like environment (%LOCALAPPDATA%\KaraOKEY)
+        run: |
+          R="$(cygpath -w "$LOCALAPPDATA")\\KaraOKEY"
+          {
+            echo "KROOT=$R"
+            echo "UV_PROJECT_ENVIRONMENT=$R\\analyzer-venv"
+            echo "UV_PYTHON_INSTALL_DIR=$R\\python"
+            echo "UV_CACHE_DIR=$R\\uv-cache"
+            echo "UV_PYTHON_PREFERENCE=only-managed"
+            echo "UV_LINK_MODE=copy"
+            echo "UV_NO_PROGRESS=1"
+            echo "NO_COLOR=1"
+            echo "KARAOKEY_MODELS=$R\\models"
+            echo "HF_HOME=$R\\models\\hf"
+            echo "TORCH_HOME=$R\\models\\torch"
+            echo "PYTHONUTF8=1"
+            echo "PYTHONIOENCODING=utf-8"
+            echo "PYTHONUNBUFFERED=1"
+            echo "OUT=$(cygpath -w "$RUNNER_TEMP")\\kout"
+          } >> "$GITHUB_ENV"
+          mkdir -p "$(cygpath -u "$RUNNER_TEMP")/kout/logs"
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+
+      - name: Cache uv packages + managed Python
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.KROOT }}\uv-cache
+            ${{ env.KROOT }}\python
+          key: analyzer-uv-win-${{ hashFiles('analyzer/uv.lock', 'analyzer/pyproject.toml') }}
+          restore-keys: analyzer-uv-win-
+
+      - name: Cache models
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.KROOT }}\models
+          key: analyzer-models-win-${{ hashFiles('analyzer/src/karaokey_analyzer/models.py', 'analyzer/src/karaokey_analyzer/separate.py', 'analyzer/src/karaokey_analyzer/align.py', 'analyzer/src/karaokey_analyzer/f0.py') }}
+          restore-keys: analyzer-models-win-
+
+      - name: uv sync (exactly as the app)
+        timeout-minutes: 40
+        working-directory: analyzer
+        run: |
+          uv --version
+          set -o pipefail
+          time uv sync --project . --python 3.11 --no-dev $EXTRAS 2>&1 | tee "$OUT/logs/uv-sync.log"
+          uv run --no-sync python -c "import sys, torch, transformers, audio_separator, onnxruntime as o; print(sys.version); print('torch', torch.__version__, 'transformers', transformers.__version__); print('onnxruntime', o.__version__, o.get_available_providers())" 2>&1 | tee -a "$OUT/logs/uv-sync.log"
+          uv pip list 2>&1 | grep -i -E "onnx|torch|audio-separator|transformers|rmvpe|numpy" | tee -a "$OUT/logs/uv-sync.log"
+
+      - name: pytest
+        timeout-minutes: 40
+        working-directory: analyzer
+        run: |
+          uv sync --project . --python 3.11 $EXTRAS --group dev
+          uv run --no-sync pytest -q -p no:cacheprovider 2>&1 | tee "$OUT/logs/pytest.log"; exit ${PIPESTATUS[0]}
+
+      - name: self-test
+        timeout-minutes: 10
+        working-directory: analyzer
+        run: uv run --no-sync karaokey-analyzer self-test > "$OUT/selftest.json" 2> "$OUT/logs/selftest.log"; s=$?; cat "$OUT/selftest.json"; exit $s
+
+      - name: models (before download)
+        working-directory: analyzer
+        run: uv run --no-sync karaokey-analyzer models
+
+      - name: download-models (Hugging Face / GitHub)
+        timeout-minutes: 40
+        working-directory: analyzer
+        run: |
+          time uv run --no-sync karaokey-analyzer download-models > "$OUT/download-models.ndjson" 2> "$OUT/logs/download-models.log"
+          tail -c 3000 "$OUT/logs/download-models.log"
+          tail -n 1 "$OUT/download-models.ndjson" | tee "$OUT/models.json"
+          uv run --no-sync python -c "import json,sys; m=json.load(open(sys.argv[1],encoding='utf-8')); bad=[r['name'] for r in m['models'] if not r['installed']]; print('errors:', m.get('errors'), 'not installed:', bad); sys.exit(1 if bad or m.get('errors') else 0)" "$OUT/models.json"
+          du -sh "$(cygpath -u "$KARAOKEY_MODELS")"/* || true
+
+      - name: Benchmark, fallback (no models, SwiftF0)
+        timeout-minutes: 20
+        working-directory: analyzer
+        env:
+          KARAOKEY_F0: swift
+        run: |
+          echo "## Analyzer on Windows ($(git rev-parse --short=12 HEAD))" >> "$GITHUB_STEP_SUMMARY"
+          time uv run --no-sync karaokey-analyzer bench --markdown "$GITHUB_STEP_SUMMARY" \
+            --title "Fallback: simulated aligners, model-free onset aligner, SwiftF0" 2>&1 | tee "$OUT/logs/bench-fallback.log"
+
+      - name: Benchmark, real models (separation + MMS CTC + RMVPE)
+        timeout-minutes: 100
+        working-directory: analyzer
+        run: |
+          time uv run --no-sync karaokey-analyzer bench --strict --markdown "$GITHUB_STEP_SUMMARY" \
+            --mode stem --mode mix --mode sep --mode sep-ctc --mode real-ctc --mode real-ctc-mix \
+            --title "Real models: Mel-Band RoFormer separation, MMS CTC aligner, f0 auto (RMVPE when installed)" \
+            2>&1 | tee "$OUT/logs/bench-real.log"; exit ${PIPESTATUS[0]}
+
+      - name: End-to-end import (quality best) of a synthetic song
+        timeout-minutes: 40
+        working-directory: analyzer
+        run: |
+          uv run --no-sync karaokey-analyzer synth --variant en-male-128 --out "$OUT/synth"
+          time uv run --no-sync karaokey-analyzer import --audio "$OUT/synth/mix.wav" --lyrics "$OUT/synth/lyrics.txt" \
+            --out "$OUT/library" --title "Synthetic Night" --artist "KaraOKEY Bench" --language en --quality best \
+            > "$OUT/import.json" 2> "$OUT/logs/import.log"; s=$?
+          tail -c 4000 "$OUT/logs/import.log"; cat "$OUT/import.json"
+          [ $s -eq 0 ] || exit $s
+          SONG="$(cygpath -u "$(uv run --no-sync python -c "import json,sys; print(json.load(open(sys.argv[1],encoding='utf-8'))['songDir'])" "$OUT/import.json")")"
+          ls -la "$SONG"
+          uv run --no-sync karaokey-analyzer score "$(cygpath -w "$SONG/analysis.json")" "$OUT/synth/truth.json" | tee "$OUT/import-score.json"
+          head -n 20 "$SONG/song.txt"
+          uv run --no-sync python - "$OUT/import.json" "$OUT/import-score.json" >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          import json, sys
+          r = json.load(open(sys.argv[1], encoding="utf-8")); s = json.load(open(sys.argv[2], encoding="utf-8"))
+          print("### End-to-end import (quality best, en-male-128 full mix)\n")
+          print(f"status `{r['status']}`, separation `{r['separation']}`, aligner `{r['alignmentDetail']}`, "
+                f"f0 `{s['f0Engine']}`, notes {r['notes']}\n")
+          print(f"word starts: mean {s['meanErr']} s, median {s['medianErr']} s, <0.1 s {s['within100']} %, "
+                f"<0.2 s {s['within200']} % ({s['words']} words)\n")
+          print("steps: `" + " ".join(r["steps"]) + "`\n")
+          if r.get("warnings"):
+              print("warnings: " + "; ".join(r["warnings"]) + "\n")
+          ok = r["separation"] not in ("none", "") and r["alignmentDetail"] == "mms-ctc"
+          sys.exit(0 if ok else 1)
+          EOF
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: analyzer-windows-${{ github.run_number }}
+          path: ${{ env.OUT }}
+          if-no-files-found: warn
+          retention-days: 14

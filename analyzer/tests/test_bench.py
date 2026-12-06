@@ -133,3 +133,29 @@ def test_repeated_chorus_expanded(robust):
     r = robust["repeat-chorus"]
     assert all(x.words == 112 for x in r.values())
     assert r["stem"].within_200 >= 92 and r["suno"].within_200 >= 97 and r["mix"].within_200 >= 65
+
+
+def test_real_modes_never_fall_back_silently(monkeypatch, tmp_path):
+    """Real-model bench modes raise / report when their model cannot run, instead of benchmarking the fallback."""
+    from karaokey_analyzer import align, separate
+
+    monkeypatch.setattr(separate, "separator_available", lambda: False)
+    monkeypatch.setattr(align, "ctc_available", lambda: False)
+    song = make_song(Variant("tiny-real", bpm=120, seed=9, sections=1))
+    for mode in bench.REAL_MODES:
+        with pytest.raises(bench.ModelNotRun):
+            bench.run_one(song, mode, {})
+    md = bench.markdown([bench.run_one(song, "stem")], ("stem",), [("tiny-real", "sep", "not installed")], "t")
+    assert "| tiny-real | stem |" in md and "FAILED: not installed" in md
+
+
+def test_synth_import_score_roundtrip(tmp_path):
+    import json
+
+    info = bench.write_synth("pl-female-110", tmp_path)
+    truth = json.loads((tmp_path / "truth.json").read_text(encoding="utf-8"))
+    assert info["words"] == len(truth["words"]) > 20 and (tmp_path / "mix.wav").exists()
+    words = [{"start": (w["start"] + 0.05) if w else 0.0} for w in truth["words"]]
+    (tmp_path / "analysis.json").write_text(json.dumps({"words": words, "separation": "x"}), encoding="utf-8")
+    s = bench.score_import(tmp_path / "analysis.json", tmp_path / "truth.json")
+    assert s["within100"] == 100.0 and abs(s["meanErr"] - 0.05) < 1e-3

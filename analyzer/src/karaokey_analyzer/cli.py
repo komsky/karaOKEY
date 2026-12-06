@@ -35,9 +35,19 @@ def main(argv: list[str] | None = None) -> int:
     imp.add_argument("--title")
     imp.add_argument("--artist")
     imp.add_argument("--language", choices=["en", "pl", "auto"], default="auto")
+    imp.add_argument("--quality", choices=["best", "fast"], default="best")
     bp = sub.add_parser("bench", help="timing/pitch benchmark on synthetic songs with ground truth")
-    bp.add_argument("--variant", action="append")
-    bp.add_argument("--mode", action="append")
+    from .bench import add_args as bench_args
+
+    bench_args(bp)
+    st = sub.add_parser("self-test", help="the Settings > Run self-test checks; exit 1 if any fails")
+    st.add_argument("--steps", nargs="*")
+    sy = sub.add_parser("synth", help="write a synthetic test song (mix.wav, vocals.wav, lyrics.txt, truth.json)")
+    sy.add_argument("--variant", default="en-female-96")
+    sy.add_argument("--out", required=True)
+    sc = sub.add_parser("score", help="word timing of an imported synthetic song vs its truth.json")
+    sc.add_argument("analysis_json")
+    sc.add_argument("truth_json")
     rp = sub.add_parser("repitch")
     rp.add_argument("song_dir")
     rp.add_argument("--lines", type=int, nargs="*")
@@ -79,7 +89,8 @@ def main(argv: list[str] | None = None) -> int:
 
         params = {"jobId": "cli-" + uuid.uuid4().hex[:6], "libraryDir": args.out, "audioPath": args.audio,
                   "vocalsPath": args.vocals, "instrumentalPath": args.instrumental, "sunoUrl": args.suno_url,
-                  "sunoToken": args.suno_token, "title": args.title, "artist": args.artist, "language": args.language}
+                  "sunoToken": args.suno_token, "title": args.title, "artist": args.artist, "language": args.language,
+                  "quality": args.quality}
         if args.lyrics:
             with open(args.lyrics, encoding="utf-8-sig") as f:
                 params["lyrics"] = f.read()
@@ -96,10 +107,25 @@ def main(argv: list[str] | None = None) -> int:
 
         emit(suno_info(args.urls, args.suno_token))
     elif args.cmd == "bench":
-        from .bench import MODES, run
+        from .bench import run_args
 
         logging.getLogger().setLevel(logging.WARNING)
-        run(args.variant, tuple(args.mode or MODES))
+        return run_args(args)
+    elif args.cmd == "self-test":
+        from .selftest import self_test
+        from .util import Job
+
+        res = self_test({"steps": args.steps} if args.steps else {}, Job("self-test", lambda e: None))
+        emit(res)
+        return 0 if res["ok"] else 1
+    elif args.cmd == "synth":
+        from .bench import write_synth
+
+        emit(write_synth(args.variant, args.out))
+    elif args.cmd == "score":
+        from .bench import score_import
+
+        emit(score_import(args.analysis_json, args.truth_json))
     elif args.cmd == "repitch":
         from .repitch import repitch
 
