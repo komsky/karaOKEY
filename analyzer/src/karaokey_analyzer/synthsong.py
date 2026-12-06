@@ -504,3 +504,30 @@ def suno_like_words(song: SynthSong, seed: int = 7, offset: float = 0.0, bad_fra
         sw._line = li  # type: ignore[attr-defined]
         out.append(sw)
     return out
+
+
+def ctc_like_words(song: SynthSong, seed: int = 11, offset: float = 0.12, collapsed_frac: float = 0.08,
+                   late_frac: float = 0.06) -> list:
+    """Simulated MMS CTC forced-aligner output (what `align.align_ctc` returns) for a synthetic song: words in
+    the right order, jittered boundaries, a global bias (`offset`), peaky starts that land late on some words,
+    a few words collapsed to (near) zero length onto their neighbour, ends extended to the next word."""
+    from .align import AlignedWord, extend_ends, fix_monotonic
+
+    rng = np.random.default_rng(seed)
+    ly = parse_lyrics(song.lyrics)
+    out: list[AlignedWord] = []
+    for (w, li), tw in zip(ly.flat_words(), song.words):
+        s = tw.start + offset + rng.normal(0, 0.05)
+        e = tw.end + offset + rng.normal(0, 0.06)
+        conf = float(rng.uniform(0.35, 0.9))
+        r = rng.random()
+        if r < collapsed_frac and out:
+            s = e = out[-1].end  # collapsed onto the previous word
+            conf = float(rng.uniform(0.05, 0.3))
+        elif r < collapsed_frac + late_frac:
+            s = min(e - 0.05, s + rng.uniform(0.15, 0.35))  # spike on a late letter
+        out.append(AlignedWord(w, max(0.0, float(s)), max(0.0, float(e)), conf, li))
+    fix_monotonic(out)
+    extend_ends(out, song.duration)
+    fix_monotonic(out)
+    return out

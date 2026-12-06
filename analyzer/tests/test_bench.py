@@ -1,7 +1,9 @@
 """Timing/pitch regression thresholds on the synthetic benchmark songs (see `karaokey-analyzer bench`).
 
 Numbers reached when these were written (mean of the 3 variants, % of words starting within 0.2 s):
-stem 92.6, mix 60.7, suno 99.7, suno-mix 96.0 (before: 15.3, 0.6, 83.9, 78.8). Thresholds leave some slack."""
+stem 92.6, mix 60.7, suno 99.7, suno-mix 96.0 (before: 15.3, 0.6, 83.9, 78.8). Thresholds leave some slack.
+Simulated MMS CTC output through `refine_alignment` (round 3): ctc 94.8, ctc-mix 86.4 (raw CTC: 85.9, 82.8;
+mean error 0.177 -> 0.041 s and 0.178 -> 0.090 s)."""
 import time
 
 import numpy as np
@@ -27,6 +29,8 @@ def _mean(results, mode, field):
     ("mix", 52.0, 0.40, 72.0),
     ("suno", 97.0, 0.05, 97.0),
     ("suno-mix", 92.0, 0.10, 74.0),
+    ("ctc", 91.0, 0.06, 97.0),
+    ("ctc-mix", 80.0, 0.13, 74.0),
 ])
 def test_benchmark_thresholds(results, mode, within_200, max_mean, pitch):
     assert _mean(results, mode, "within_200") >= within_200
@@ -69,3 +73,15 @@ def test_synth_ground_truth_consistent():
     assert [w for w, _ in ly.flat_words()] == [w.word for w in s.words]
     assert all(a.start < b.start for a, b in zip(s.words, s.words[1:]))
     assert s.adlibs and np.abs(s.mix).max() <= 0.9
+
+
+def test_refine_alignment_improves_ctc_output(monkeypatch):
+    """Any aligner's output passes through pipeline.refine_alignment: offset sync + onset snapping + DP repair."""
+    song = make_song(Variant("ctc-short", sections=2, seed=9))
+    monkeypatch.setenv("KARAOKEY_REFINE", "0")
+    raw = bench.run_one(song, "ctc")
+    monkeypatch.setenv("KARAOKEY_REFINE", "1")
+    ref = bench.run_one(song, "ctc")
+    assert raw.median_err > 0.09  # the simulated aligner's 120 ms bias
+    assert ref.median_err < 0.04 and ref.mean_err < 0.6 * raw.mean_err
+    assert ref.within_100 >= raw.within_100 + 30

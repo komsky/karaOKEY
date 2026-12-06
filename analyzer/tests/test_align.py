@@ -97,3 +97,13 @@ def test_align_ctc_with_fake_emissions(monkeypatch):
     assert words[1].start == pytest.approx(1.2, abs=0.03)
     assert words[0].confidence > 0.8
     assert words[2].confidence <= 0.2 and words[2].start >= words[1].end  # no letters -> interpolated
+
+
+def test_flag_doubtful_marks_collapsed_and_backwards_words():
+    from karaokey_analyzer.align import AlignedWord
+    from karaokey_analyzer.pipeline import flag_doubtful
+
+    ws = [AlignedWord("a", 1.0, 1.4, 0.9, 0), AlignedWord("b", 1.4, 1.42, 0.9, 0),
+          AlignedWord("c", 0.5, 1.6, 0.9, 0), AlignedWord("d", 1.7, 2.0, 0.9, 0)]
+    flag_doubtful(ws)
+    assert [w.confidence for w in ws] == [0.9, 0.3, 0.3, 0.9]

@@ -354,9 +354,12 @@ class Analysis:
 def analyze(f0: F0Track, lyrics: Lyrics, lang: str, duration: float, audio: np.ndarray, sr: int, *,
             suno_words=None, ctc_cache: Optional[Path] = None, job: Optional[Job] = None,
             warnings: Optional[list[str]] = None, key_snap: bool = True, separated: bool = True,
-            allow_ctc: Optional[bool] = None, ctc_audio: Optional[tuple[np.ndarray, int]] = None) -> Analysis:
-    """Word timing (Suno > CTC > fallback) -> syllables -> notes. `audio` is the vocal stem (or the mix when
-    `separated` is False) at `sr`; f0 must cover `duration`."""
+            allow_ctc: Optional[bool] = None, ctc_audio: Optional[tuple[np.ndarray, int]] = None,
+            ctc_words: Optional[list[AlignedWord]] = None, steps: Optional[list[str]] = None) -> Analysis:
+    """Word timing (Suno > CTC > fallback) -> refine_alignment -> syllables -> notes. `audio` is the vocal stem
+    (or the mix when `separated` is False) at `sr`; f0 must cover `duration`. `ctc_words`: forced-aligner output
+    computed elsewhere (tests / bench). `steps` collects what ran."""
+    steps = steps if steps is not None else []
     job = job or Job("analyze")
     warnings = warnings if warnings is not None else []
     words: Optional[list[AlignedWord]] = None
@@ -367,12 +370,14 @@ def analyze(f0: F0Track, lyrics: Lyrics, lang: str, duration: float, audio: np.n
             job.progress("align", 0.6, "using Suno's word timings")
             lyrics, words = align_suno(lyrics, suno_words, duration)
             align_src, align_detail = "suno", "suno-aligned-lyrics"
-            words = _refine_suno(words, lyrics, lang, duration, f0, audio, sr, separated, warnings)
         except Exception as e:
             warnings.append(f"Suno timings unusable ({e}); aligned locally")
             words = None
     if allow_ctc is None:
         allow_ctc = os.environ.get("KARAOKEY_ALIGN", "auto") != "fallback"
+    if words is None and ctc_words is not None:
+        words = [AlignedWord(w.word, w.start, w.end, w.confidence, w.line) for w in ctc_words]
+        align_src, align_detail = "ctc", "mms-ctc"
     if words is None:
         if ctc_cache is not None and ctc_cache.exists():
             words = [AlignedWord(**w) for w in read_json(ctc_cache)]
@@ -408,6 +413,10 @@ def analyze(f0: F0Track, lyrics: Lyrics, lang: str, duration: float, audio: np.n
         if words is None:
             words = align_fallback(f0.voiced, f0.hop, lyrics, lang, duration, f0.hz)
         align_src, align_detail = "ctc", "fallback-vocal-activity"
+    steps.append("align:" + {"suno-aligned-lyrics": "suno", "mms-ctc": "mms-ctc"}.get(align_detail, "onsets"))
+    if align_detail != "fallback-vocal-activity":  # the fallback is already placed on the audio's onsets
+        job.progress("align", 0.72, "fitting word timing to the vocal onsets")
+        words = refine_alignment(words, lyrics, lang, duration, f0, audio, sr, separated, align_detail, steps)
     _trim_to_voiced(words, f0)
     job.progress("align", 0.75, f"aligned {len(words)} words ({align_detail})")
     job.check()
@@ -441,14 +450,40 @@ def _features(audio: np.ndarray, sr: int, f0: F0Track, separated: bool = True):
     return feats
 
 
-def _refine_suno(words: list[AlignedWord], lyrics: Lyrics, lang: str, duration: float, f0: F0Track,
-                 audio: np.ndarray, sr: int, separated: bool, warnings: list[str]) -> list[AlignedWord]:
-    """Suno timings -> global offset sync against the vocal onsets, then an anchored onset DP that snaps
-    confident words to real onsets and re-places words Suno itself flagged (success=false / low p_align)."""
-    if os.environ.get("KARAOKEY_SUNO_REFINE", "1") != "1" or not words:
+def flag_doubtful(words: list[AlignedWord], min_len: float = 0.06) -> None:
+    """Aligner words that are collapsed (near zero length, typical of CTC/Suno misses) or jump backwards
+    relative to their neighbours get a low confidence, so refinement re-places them from the audio."""
+    for i, w in enumerate(words):
+        if w.end - w.start < min_len:
+            w.confidence = min(w.confidence, 0.3)
+        if 0 < i < len(words) - 1:
+            a, c = words[i - 1], words[i + 1]
+            if w.start < a.start - 0.05 and c.start >= a.start:
+                w.confidence = min(w.confidence, 0.3)
+
+
+def refine_alignment(words: list[AlignedWord], lyrics: Lyrics, lang: str, duration: float, f0: F0Track,
+                     audio: np.ndarray, sr: int, separated: bool, source: str = "",
+                     steps: Optional[list[str]] = None) -> list[AlignedWord]:
+    """One post-process for every aligner's output (Suno words, MMS CTC, ...):
+    1. collapsed / out-of-order words are flagged (low confidence),
+    2. global offset sync: the lag that best matches the word onsets to the vocal onset envelope (+-1 s),
+    3. anchored onset DP over the whole song: confident words snap to real onsets, flagged words are re-placed
+       from the audio, lines are repaired (silence inside a line, held line ends).
+    `KARAOKEY_REFINE=0` (or `KARAOKEY_SUNO_REFINE=0` for Suno) keeps the aligner's raw times."""
+    if not words or os.environ.get("KARAOKEY_REFINE", "1") != "1":
+        return words
+    if source.startswith("suno") and os.environ.get("KARAOKEY_SUNO_REFINE", "1") != "1":
         return words
     from .align import OnsetAlignParams, align_onsets, estimate_offset, onset_novelty, shift_words
 
+    words = [AlignedWord(w.word, w.start, w.end, w.confidence, w.line, w.syl_bounds) for w in words]
+    if source == "mms-ctc":
+        # CTC posteriors on singing are low in absolute terms: rank them against the song's own median
+        med = float(np.median([w.confidence for w in words])) or 1e-3
+        for w in words:
+            w.confidence = float(min(1.0, 0.8 * w.confidence / med))
+    flag_doubtful(words)
     try:
         feats = _features(audio, sr, f0, separated)
         env = onset_novelty(feats.onset if separated else 0.3 * feats.onset, f0.hz, f0.hop)
@@ -456,18 +491,22 @@ def _refine_suno(words: list[AlignedWord], lyrics: Lyrics, lang: str, duration: 
         lag = estimate_offset(good or words, env, f0.hop)
         if abs(lag) >= 0.03:
             shift_words(words, lag, duration)
-            log.info("Suno timings shifted by %+.2f s to match the vocals", lag)
+            log.info("%s timings shifted by %+.2f s to match the vocals", source or "aligner", lag)
+            if steps is not None:
+                steps.append(f"offset:{lag:+.2f}s")
         prm = OnsetAlignParams() if separated else MIX_ALIGN_PARAMS
         refined = align_onsets(lyrics, lang, duration, f0.hop, f0.voiced, feats.onset, feats.energy_db, f0.hz, prm,
                                anchors=words)
-    except Exception as e:  # never lose Suno's timings over a refinement problem
-        log.warning("Suno timing refinement failed: %s", e)
+    except Exception as e:  # never lose the aligner's timings over a refinement problem
+        log.warning("timing refinement failed: %s", e)
         return words
     if len(refined) != len(words):
         return words
     for r, w in zip(refined, words):
-        # keep Suno's confidence for words that stayed put; flagged words that moved get a modest one
+        # keep the aligner's confidence for words that stayed put; flagged words that moved get a modest one
         r.confidence = w.confidence if abs(r.start - w.start) < 0.25 else min(0.6, max(w.confidence, 0.4))
+    if steps is not None:
+        steps.append("refine:onsets")
     return refined
 
 

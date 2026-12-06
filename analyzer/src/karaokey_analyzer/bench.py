@@ -5,6 +5,8 @@ Modes:
   mix       full mix only, no separation and no model (worst case)
   suno      vocal stem + Suno-like aligned words (jitter, global offset, ~12% bad words with low p_align)
   suno-mix  full mix + Suno-like aligned words
+  ctc       vocal stem + simulated MMS CTC output (order right, jittered/late/collapsed words, +120 ms bias)
+  ctc-mix   full mix + simulated CTC output
 """
 from __future__ import annotations
 
@@ -14,9 +16,9 @@ from dataclasses import dataclass
 import numpy as np
 
 from .lyrics import parse_lyrics
-from .synthsong import VARIANTS, SynthSong, make_song, suno_like_words
+from .synthsong import VARIANTS, SynthSong, ctc_like_words, make_song, suno_like_words
 
-MODES = ("stem", "mix", "suno", "suno-mix")
+MODES = ("stem", "mix", "suno", "suno-mix", "ctc", "ctc-mix")
 
 
 @dataclass
@@ -62,7 +64,7 @@ def run_one(song: SynthSong, mode: str, f0_cache: dict | None = None) -> Result:
     from .pipeline import analyze, vocal_f0, vocal_signal
 
     t0 = time.time()
-    separated = mode in ("stem", "suno")
+    separated = mode in ("stem", "suno", "ctc")
     key = (song.variant.name, separated)
     if f0_cache is not None and key in f0_cache:
         f0, audio, sr = f0_cache[key]
@@ -73,7 +75,8 @@ def run_one(song: SynthSong, mode: str, f0_cache: dict | None = None) -> Result:
             f0_cache[key] = (f0, audio, sr)
     lyrics = parse_lyrics(song.lyrics)
     suno = suno_like_words(song, offset=0.15) if mode.startswith("suno") else None
-    res = analyze(f0, lyrics, song.variant.lang, song.duration, audio, sr, suno_words=suno,
+    ctc = ctc_like_words(song, offset=0.12) if mode.startswith("ctc") else None
+    res = analyze(f0, lyrics, song.variant.lang, song.duration, audio, sr, suno_words=suno, ctc_words=ctc,
                   separated=separated, allow_ctc=False)
     secs = time.time() - t0
     errs = np.array([abs(p.start - t.start) for p, t in zip(res.words, song.words)])
