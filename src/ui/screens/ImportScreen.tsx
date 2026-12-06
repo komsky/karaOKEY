@@ -12,6 +12,7 @@ import { FilesForm } from "./import/FilesForm";
 import { explainImportError } from "./import/errors";
 import { pickAudioPaths, stripExt, baseName } from "./import/sources";
 import "./import.css";
+import { ImportHealth } from "../diagnostics";
 
 export function ImportScreen() {
   const route = useRouter((s) => s.route);
@@ -42,6 +43,7 @@ export function ImportScreen() {
         </div>
       )}
 
+      <ImportHealth />
       <div className="import__grid">
         <Card className="import__form">
           <Tabs

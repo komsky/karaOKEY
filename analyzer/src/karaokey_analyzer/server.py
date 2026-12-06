@@ -31,6 +31,7 @@ class Server:
             "repitch": self.repitch,
             "models": self.models,
             "download_models": self.download_models,
+            "self_test": self.self_test,
             "cancel": self.cancel,
             "shutdown": self.shutdown,
         }
@@ -101,6 +102,8 @@ class Server:
             "python": platform.python_version(),
             "providers": ort_providers(),
             "features": {"separation": separator_available(), "ctc": ctc_available(), "f0": available_engines()},
+            "os": platform.platform(),
+            "packages": _package_versions(),
         }
 
     def _job(self, params: dict, rid: Any, default: str) -> Job:
@@ -169,6 +172,22 @@ class Server:
         finally:
             self.jobs.pop(job.job_id, None)
 
+    def self_test(self, params: dict, rid: Any) -> dict:
+        """{steps?: [names]} -> {ok, steps: [{name, label, ok, ms, detail}]} (see selftest.py)."""
+        from .selftest import self_test
+
+        job = self._job(params, rid, "self-test")
+        try:
+            if not self.heavy.acquire(blocking=False):
+                job.progress("selftest", 0.0, "self-test waiting for the running import / download")
+                self.heavy.acquire()
+            try:
+                return self_test(params, job)
+            finally:
+                self.heavy.release()
+        finally:
+            self.jobs.pop(job.job_id, None)
+
     def cancel(self, params: dict, rid: Any) -> dict:
         job = self.jobs.get(str(params.get("jobId")))
         if job:
@@ -178,6 +197,25 @@ class Server:
     def shutdown(self, params: dict, rid: Any) -> dict:
         self._stop.set()
         return {"ok": True}
+
+
+_PACKAGES = ("numpy", "scipy", "soundfile", "onnxruntime", "onnxruntime-directml", "swift-f0", "imageio-ffmpeg",
+             "requests", "torch", "transformers", "huggingface-hub", "audio-separator", "rmvpe-onnx")
+
+
+def _package_versions() -> dict:
+    """Installed versions of the packages that matter for diagnostics (missing ones are left out)."""
+    from importlib.metadata import PackageNotFoundError, version
+
+    out = {}
+    for name in _PACKAGES:
+        try:
+            out[name] = version(name)
+        except PackageNotFoundError:
+            pass
+        except Exception:
+            pass
+    return out
 
 
 def main_serve() -> int:

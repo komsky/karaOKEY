@@ -1,0 +1,109 @@
+{
+ "jwt": "eyJhbGciOiAiUlMyNTYiLCAidHlwIjogIkpXVCJ9.eyJzdWIiOiAiZmFrZS11c2VyLTAwMDAiLCAicGhvbmUiOiAiKzQ0MDAwMDAwMDAwMCIsICJleHAiOiAxfQ.c2lnbmF0dXJlLWZha2UtZmFrZS1mYWtlLWZha2U",
+ "cases": [
+  {
+   "input": "Authorization: Bearer eyJhbGciOiAiUlMyNTYiLCAidHlwIjogIkpXVCJ9.eyJzdWIiOiAiZmFrZS11c2VyLTAwMDAiLCAicGhvbmUiOiAiKzQ0MDAwMDAwMDAwMCIsICJleHAiOiAxfQ.c2lnbmF0dXJlLWZha2UtZmFrZS1mYWtlLWZha2U",
+   "absent": [
+    "eyJhbGciOiAiUlMyNTYiLCAidHlwIjogIkpXVCJ9.eyJzdWIiOiAiZmFrZS11c2VyLTAwMDAiLCAicGhvbmUiOiAiKzQ0MDAwMDAwMDAwMCIsICJleHAiOiAxfQ.c2lnbmF0dXJlLWZha2UtZmFrZS1mYWtlLWZha2U",
+    "eyJzdWIiOiAiZmFrZS11c2VyLTAwMDAiLCAicGhvbmUiOiAiKzQ0MDAwMDAwMDAwMCIsICJleHAiOiAxfQ"
+   ]
+  },
+  {
+   "input": "authorization=bearer opaque-bearer-value-123",
+   "absent": [
+    "opaque-bearer-value-123"
+   ]
+  },
+  {
+   "input": "failed with token eyJhbGciOiAiUlMyNTYiLCAidHlwIjogIkpXVCJ9.eyJzdWIiOiAiZmFrZS11c2VyLTAwMDAiLCAicGhvbmUiOiAiKzQ0MDAwMDAwMDAwMCIsICJleHAiOiAxfQ.c2lnbmF0dXJlLWZha2UtZmFrZS1mYWtlLWZha2U here",
+   "absent": [
+    "eyJhbGciOiAiUlMyNTYiLCAidHlwIjogIkpXVCJ9.eyJzdWIiOiAiZmFrZS11c2VyLTAwMDAiLCAicGhvbmUiOiAiKzQ0MDAwMDAwMDAwMCIsICJleHAiOiAxfQ.c2lnbmF0dXJlLWZha2UtZmFrZS1mYWtlLWZha2U",
+    "eyJzdWIiOiAiZmFrZS11c2VyLTAwMDAiLCAicGhvbmUiOiAiKzQ0MDAwMDAwMDAwMCIsICJleHAiOiAxfQ"
+   ],
+   "present": [
+    "failed with token",
+    "here"
+   ]
+  },
+  {
+   "input": "Cookie: __session=sess-value-abc; __client=client-value-def",
+   "absent": [
+    "sess-value-abc",
+    "client-value-def"
+   ]
+  },
+  {
+   "input": "cookie header was __client=cl13nt-v4lue&x=1",
+   "absent": [
+    "cl13nt-v4lue"
+   ]
+  },
+  {
+   "input": "https://cdn1.suno.ai/x.mp3?X-Amz-Signature=sig123abc&X-Amz-Credential=cred456&Expires=1",
+   "absent": [
+    "sig123abc",
+    "cred456"
+   ],
+   "present": [
+    "https://cdn1.suno.ai/x.mp3",
+    "Expires=1"
+   ]
+  },
+  {
+   "input": "https://example.com/a?token=tok-999&sig=s1g-888&b=2",
+   "absent": [
+    "tok-999",
+    "s1g-888"
+   ],
+   "present": [
+    "b=2"
+   ]
+  },
+  {
+   "input": "{\"sunoToken\": \"opaque-suno-token-xyz\", \"title\": \"Song\"}",
+   "absent": [
+    "opaque-suno-token-xyz"
+   ],
+   "present": [
+    "\"title\": \"Song\""
+   ]
+  },
+  {
+   "input": "{'cookie': 'raw-cookie-value-1', 'x': 1}",
+   "absent": [
+    "raw-cookie-value-1"
+   ]
+  },
+  {
+   "input": "password=hunter2hunter2&user=bob",
+   "absent": [
+    "hunter2hunter2"
+   ],
+   "present": [
+    "user=bob"
+   ]
+  },
+  {
+   "input": "set-cookie: __session=zzz-secret-cookie; Path=/",
+   "absent": [
+    "zzz-secret-cookie"
+   ]
+  },
+  {
+   "input": "plain message with C:\\Users\\Ania\\Music\\KaraOKEY and 220 Hz",
+   "absent": [],
+   "present": [
+    "plain message with C:\\Users\\Ania\\Music\\KaraOKEY and 220 Hz"
+   ],
+   "exact": true
+  },
+  {
+   "input": "Suno link https://suno.com/song/97a4391c-46fe-4b38-84c8-1cddb65a362e imported",
+   "absent": [],
+   "present": [
+    "https://suno.com/song/97a4391c-46fe-4b38-84c8-1cddb65a362e"
+   ],
+   "exact": true
+  }
+ ]
+}

@@ -155,16 +155,22 @@ export const tauriPlatform: Platform = {
   async startImport(req: ImportRequest, onProgress: (p: ImportProgress) => void): Promise<string> {
     const jobId = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `job-${Date.now()}`;
     if (req.audioFile && !req.audioPath) throw new Error("Pick the audio file with the desktop file picker");
+    let last: ImportProgress = { jobId, stage: "ingest", progress: 0 };
     const un = await listen<Record<string, unknown>>("analyzer-event", (e) => {
       const ev = e.payload;
       if (!ev || ev.jobId !== jobId) return;
-      if (ev.event === undefined || ev.event === "progress")
-        onProgress({
+      if (ev.event === undefined || ev.event === "progress") {
+        last = {
           jobId,
           stage: (ev.stage as ImportProgress["stage"]) ?? "ingest",
           progress: Number(ev.progress ?? 0),
           message: ev.message as string | undefined,
-        });
+        };
+        onProgress(last);
+      } else if (ev.event === "stuck") {
+        // supervisor heartbeat (src-tauri/src/sidecar.rs): no progress for 5 min; the import keeps running
+        onProgress({ ...last, message: String(ev.message ?? "No progress for a while; the analyzer may be stuck.") });
+      }
     });
     try {
       const sunoToken = await tauriPlatform.getSetting<string>("sunoToken", "");

@@ -23,7 +23,16 @@ _REDACT_PATTERNS = [
     (re.compile(r"eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*"), "[redacted-token]"),
     (re.compile(r"(__session[\w-]*|__client[\w-]*|__refresh[\w-]*)=([^;\s\"'&]+)"), r"\1=[redacted]"),
     (re.compile(r"(?i)((?:x-amz-)?(?:signature|credential|security-token)|token|sig)=([^&\s\"']+)"), r"\1=[redacted]"),
+    (re.compile(r"(?i)(password|passwd|api[_-]?key|client[_-]?secret|session[_-]?id)=([^&\s\"']+)"), r"\1=[redacted]"),
+    # HTTP headers echoed into logs / exception texts
+    (re.compile(r"(?im)^(\s*(?:set-)?cookie\s*:\s*)\S[^\r\n]*"), r"\1[redacted]"),
+    (re.compile(r"(?i)(['\"]?(?:authorization|cookie|set-cookie)['\"]?\s*[:=]\s*['\"]?)(?!\[redacted)[^'\"\r\n,}]+"), r"\1[redacted]"),
+    # JSON / dict reprs: "sunoToken": "...", 'cookie': '...'
+    (re.compile(r"(?i)(['\"](?:[a-z_]*token|[a-z_]*secret|password|cookie|session)['\"]\s*:\s*['\"])(?!\[redacted)[^'\"]+"), r"\1[redacted]"),
 ]
+
+# Keys whose values are secrets in structured data (params, settings): matched case-insensitively as substrings.
+_SECRET_KEY = re.compile(r"(?i)(token|cookie|secret|passw|authoriz|session|signature|credential|api[_-]?key|private[_-]?key)")
 
 
 def register_secret(value: Optional[str]) -> None:
@@ -44,6 +53,27 @@ def redact(text: Any) -> str:
     for pat, rep in _REDACT_PATTERNS:
         s = pat.sub(rep, s)
     return s
+
+
+def is_secret_key(key: Any) -> bool:
+    return isinstance(key, str) and bool(_SECRET_KEY.search(key))
+
+
+def redact_obj(obj: Any) -> Any:
+    """Deep copy of JSON-like data with secret-named keys blanked and every string passed through redact()."""
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if is_secret_key(k) and v not in (None, "", False):
+                out[k] = "[redacted]"
+            else:
+                out[k] = redact_obj(v)
+        return out
+    if isinstance(obj, (list, tuple)):
+        return [redact_obj(v) for v in obj]
+    if isinstance(obj, str):
+        return redact(obj)
+    return obj
 
 
 class _RedactingFormatter(logging.Formatter):

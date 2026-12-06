@@ -14,69 +14,63 @@
 //!   %LOCALAPPDATA%\KaraOKEY\models          KARAOKEY_MODELS
 //!   %LOCALAPPDATA%\KaraOKEY\logs\analyzer.log
 
-use std::collections::{HashMap, VecDeque};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
-use tokio::sync::oneshot;
 
 use crate::paths::{self, err, Res};
+use crate::redact;
+use crate::sidecar::{for_each_line, Sink, Supervisor};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
-
-struct Proc {
-    child: Child,
-    stdin: ChildStdin,
-    alive: Arc<AtomicBool>,
-    pending: Pending,
-}
-
 #[derive(Default)]
 pub struct AnalyzerState {
-    proc: Mutex<Option<Proc>>,
-    next_id: AtomicU64,
+    pub sup: Supervisor,
     setup_running: AtomicBool,
-    stderr_tail: Arc<Mutex<VecDeque<String>>>,
+    /// last `import` request (redacted) + outcome, for diagnostics; also persisted to logs/last-import.json
+    pub last_import: Mutex<Option<Value>>,
 }
 
 impl AnalyzerState {
     /// Stop the sidecar (if any): close stdin (graceful), then kill; fail its pending calls.
     pub fn stop(&self) {
-        let taken = self.proc.lock().ok().and_then(|mut g| g.take());
-        if let Some(p) = taken {
-            shutdown(p);
-        }
+        self.sup.stop();
     }
 }
 
-fn shutdown(p: Proc) {
-    let Proc { mut child, stdin, alive, pending } = p;
-    alive.store(false, Ordering::SeqCst);
-    drop(stdin); // EOF -> analyzer leaves its read loop
-    for _ in 0..15 {
-        if matches!(child.try_wait(), Ok(Some(_))) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-    fail_all(&pending, "analyzer stopped");
+/// Tauri side of the supervisor: `analyzer-event` / `analyzer-log` events + logs/analyzer.log (redacted).
+pub struct TauriSink<R: Runtime> {
+    app: AppHandle<R>,
+    file: Mutex<Option<std::fs::File>>,
+    secrets: Vec<String>,
 }
 
-fn fail_all(pending: &Pending, msg: &str) {
-    if let Ok(mut map) = pending.lock() {
-        for (_, tx) in map.drain() {
-            let _ = tx.send(Err(msg.to_string()));
+impl<R: Runtime> TauriSink<R> {
+    pub fn new(app: &AppHandle<R>) -> Self {
+        let mut secrets = vec![];
+        redact::collect_secrets(&paths::read_settings(app), &mut secrets);
+        TauriSink { app: app.clone(), file: Mutex::new(log_file(app)), secrets }
+    }
+}
+
+impl<R: Runtime> Sink for TauriSink<R> {
+    fn event(&self, v: Value) {
+        let _ = self.app.emit("analyzer-event", v);
+    }
+    fn log(&self, line: &str) {
+        let line = redact::redact(line, &self.secrets);
+        let _ = self.app.emit("analyzer-log", &line);
+        if let Ok(mut f) = self.file.lock() {
+            if let Some(f) = f.as_mut() {
+                let _ = writeln!(f, "{line}");
+            }
         }
     }
 }
@@ -140,7 +134,7 @@ fn source_project<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     res.join("pyproject.toml").is_file().then_some(res)
 }
 
-fn runtime<R: Runtime>(app: &AppHandle<R>) -> Res<Rt> {
+pub(crate) fn runtime<R: Runtime>(app: &AppHandle<R>) -> Res<Rt> {
     let root = paths::app_data_root(app)?;
     let uv = find_uv(app).ok_or_else(|| {
         "uv not found (expected bundled resources/bin/uv.exe or uv on PATH)".to_string()
@@ -158,7 +152,7 @@ fn is_bundled<R: Runtime>(app: &AppHandle<R>, p: &Path) -> bool {
     app.path().resource_dir().map(|r| p.starts_with(r)).unwrap_or(false)
 }
 
-fn venv_ready(rt: &Rt) -> bool {
+pub(crate) fn venv_ready(rt: &Rt) -> bool {
     rt.venv.join("pyvenv.cfg").is_file()
 }
 
@@ -192,37 +186,22 @@ fn log_file<R: Runtime>(app: &AppHandle<R>) -> Option<std::fs::File> {
     std::fs::OpenOptions::new().create(true).append(true).open(dir.join("analyzer.log")).ok()
 }
 
+pub fn log_path<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    Some(paths::app_data_root(app).ok()?.join("logs").join("analyzer.log"))
+}
+
 fn emit_log<R: Runtime>(app: &AppHandle<R>, file: &mut Option<std::fs::File>, line: &str) {
-    let _ = app.emit("analyzer-log", line);
+    let line = redact::redact(line, &[]);
+    let _ = app.emit("analyzer-log", &line);
     if let Some(f) = file.as_mut() {
         let _ = writeln!(f, "{line}");
     }
 }
 
-/// Reads `r` splitting on `\n` and `\r` (uv progress), lossy UTF-8, calling `f` per non-empty line.
-fn for_each_line(r: impl Read, mut f: impl FnMut(&str)) {
-    let mut reader = BufReader::new(r);
-    let mut buf = Vec::new();
-    loop {
-        buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {
-                let s = String::from_utf8_lossy(&buf);
-                for part in s.split('\r') {
-                    let t = part.trim_end();
-                    if !t.is_empty() {
-                        f(t);
-                    }
-                }
-            }
-        }
-    }
-}
-
 // ---------------------------------------------------------------- sidecar process
 
-fn spawn<R: Runtime>(app: &AppHandle<R>, state: &AnalyzerState) -> Res<Proc> {
+/// The command that starts the sidecar (stdio is configured by the supervisor).
+fn sidecar_command<R: Runtime>(app: &AppHandle<R>) -> Res<Command> {
     let rt = runtime(app)?;
     if !venv_ready(&rt) {
         return Err("Analyzer is not set up yet (run Set up AI analyzer)".into());
@@ -233,11 +212,7 @@ fn spawn<R: Runtime>(app: &AppHandle<R>, state: &AnalyzerState) -> Res<Proc> {
     }
     // Preferred: the venv's interpreter directly (one process, so kill() really stops it).
     // Fallback: `uv run --no-sync karaokey-analyzer serve` as in docs/contracts.md.
-    let py = if cfg!(windows) {
-        rt.venv.join("Scripts").join("python.exe")
-    } else {
-        rt.venv.join("bin").join("python")
-    };
+    let py = venv_python(&rt);
     let has_main = rt.project.join("src").join("karaokey_analyzer").join("__main__.py").is_file();
     let mut cmd;
     if py.is_file() && has_main && std::env::var_os("KARAOKEY_ANALYZER_VIA_UV").is_none() {
@@ -252,7 +227,6 @@ fn spawn<R: Runtime>(app: &AppHandle<R>, state: &AnalyzerState) -> Res<Proc> {
             .arg("karaokey-analyzer")
             .arg("serve");
     }
-    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     apply_env(&mut cmd, &rt);
     if let Some(bin) = py.parent() {
         let mut dirs = vec![bin.to_path_buf()];
@@ -263,108 +237,58 @@ fn spawn<R: Runtime>(app: &AppHandle<R>, state: &AnalyzerState) -> Res<Proc> {
             cmd.env("PATH", joined);
         }
     }
-    let mut child = cmd.spawn().map_err(|e| format!("failed to start analyzer: {e}"))?;
-    let stdin = child.stdin.take().ok_or("no stdin")?;
-    let stdout = child.stdout.take().ok_or("no stdout")?;
-    let stderr = child.stderr.take().ok_or("no stderr")?;
-    let alive = Arc::new(AtomicBool::new(true));
-    let pending: Pending = Default::default();
-
-    // stderr -> analyzer-log (+ log file + tail for error messages)
-    {
-        let app = app.clone();
-        let tail = state.stderr_tail.clone();
-        std::thread::spawn(move || {
-            let mut file = log_file(&app);
-            for_each_line(stderr, |line| {
-                if let Ok(mut t) = tail.lock() {
-                    if t.len() >= 30 {
-                        t.pop_front();
-                    }
-                    t.push_back(line.to_string());
-                }
-                emit_log(&app, &mut file, line);
-            });
-        });
-    }
-
-    // stdout -> responses / events
-    {
-        let app = app.clone();
-        let alive = alive.clone();
-        let pending = pending.clone();
-        let tail = state.stderr_tail.clone();
-        std::thread::spawn(move || {
-            let mut file = log_file(&app);
-            for_each_line(stdout, |line| {
-                let parsed: Option<Value> = serde_json::from_str(line).ok();
-                match parsed {
-                    Some(v) if v.get("event").is_some() => {
-                        let _ = app.emit("analyzer-event", v);
-                    }
-                    Some(v) if v.get("id").and_then(|i| i.as_u64()).is_some() => {
-                        let id = v["id"].as_u64().unwrap();
-                        let tx = pending.lock().ok().and_then(|mut m| m.remove(&id));
-                        if let Some(tx) = tx {
-                            let res = match v.get("error") {
-                                Some(e) if !e.is_null() => Err(e
-                                    .get("message")
-                                    .and_then(|m| m.as_str())
-                                    .map(str::to_string)
-                                    .unwrap_or_else(|| e.to_string())),
-                                _ => Ok(v.get("result").cloned().unwrap_or(Value::Null)),
-                            };
-                            let _ = tx.send(res);
-                        }
-                    }
-                    _ => emit_log(&app, &mut file, line),
-                }
-            });
-            alive.store(false, Ordering::SeqCst);
-            // give the stderr thread a moment to collect the traceback
-            std::thread::sleep(Duration::from_millis(300));
-            let tail = tail
-                .lock()
-                .map(|t| t.iter().rev().take(8).rev().cloned().collect::<Vec<_>>().join("\n"))
-                .unwrap_or_default();
-            emit_log(&app, &mut file, "[analyzer process exited]");
-            fail_all(&pending, &format!("Analyzer process exited.\n{tail}"));
-        });
-    }
-
-    Ok(Proc { child, stdin, alive, pending })
+    Ok(cmd)
 }
 
-/// Send one request; spawns the sidecar if needed. No timeout (imports can take minutes).
+fn venv_python(rt: &Rt) -> PathBuf {
+    if cfg!(windows) {
+        rt.venv.join("Scripts").join("python.exe")
+    } else {
+        rt.venv.join("bin").join("python")
+    }
+}
+
+/// Send one request (starts / restarts the sidecar as needed). Per-method timeouts, heartbeat for long jobs and
+/// the one automatic retry after a start-up crash are in sidecar.rs.
 pub async fn call<R: Runtime>(app: &AppHandle<R>, method: &str, params: Value) -> Res<Value> {
     let state = app.state::<AnalyzerState>();
-    let rx = {
-        let mut guard = state.proc.lock().map_err(err)?;
-        let dead = match guard.as_mut() {
-            Some(p) => !p.alive.load(Ordering::SeqCst) || matches!(p.child.try_wait(), Ok(Some(_))),
-            None => true,
-        };
-        if dead {
-            if let Some(old) = guard.take() {
-                shutdown(old);
-            }
-            *guard = Some(spawn(app, &state)?);
-        }
-        let p = guard.as_mut().unwrap();
-        let id = state.next_id.fetch_add(1, Ordering::SeqCst) + 1;
-        let (tx, rx) = oneshot::channel();
-        p.pending.lock().map_err(err)?.insert(id, tx);
-        let mut line = serde_json::to_string(&json!({ "id": id, "method": method, "params": params }))
-            .map_err(err)?;
-        line.push('\n');
-        if let Err(e) = p.stdin.write_all(line.as_bytes()).and_then(|_| p.stdin.flush()) {
-            p.pending.lock().map_err(err)?.remove(&id);
-            p.alive.store(false, Ordering::SeqCst);
-            return Err(format!("analyzer stdin closed: {e}"));
-        }
-        rx
+    let sink: Arc<dyn Sink> = Arc::new(TauriSink::new(app));
+    let app2 = app.clone();
+    let make = move || sidecar_command(&app2);
+    if method == "import" {
+        record_import(app, &state, &params, None);
+        sink.log(&format!(
+            "[import] {}",
+            redact::redact_json(&params, &[])
+        ));
+    }
+    let res = state.sup.call(&make, sink.clone(), method, params.clone()).await;
+    if method == "import" {
+        record_import(app, &state, &params, Some(&res));
+    }
+    res
+}
+
+/// Remember the last import (redacted) for the diagnostics report, in memory and in logs/last-import.json.
+fn record_import<R: Runtime>(app: &AppHandle<R>, state: &AnalyzerState, params: &Value, res: Option<&Res<Value>>) {
+    let mut secrets = vec![];
+    redact::collect_secrets(params, &mut secrets);
+    redact::collect_secrets(&paths::read_settings(app), &mut secrets);
+    let outcome = match res {
+        None => json!({"status": "running"}),
+        Some(Ok(v)) => json!({"status": "ok", "songDir": v.get("songDir"), "warnings": v.get("warnings")}),
+        Some(Err(e)) => json!({"status": "failed", "error": e}),
     };
-    rx.await.map_err(|_| "analyzer call dropped".to_string())?
+    let rec = redact::redact_json(
+        &json!({"at": crate::diagnostics::now_iso(), "params": params, "outcome": outcome}),
+        &secrets,
+    );
+    if let Ok(mut g) = state.last_import.lock() {
+        *g = Some(rec.clone());
+    }
+    if let Some(p) = log_path(app).and_then(|p| p.parent().map(|d| d.join("last-import.json"))) {
+        let _ = paths::atomic_write(&p, serde_json::to_string_pretty(&rec).unwrap_or_default().as_bytes());
+    }
 }
 
 #[tauri::command]
@@ -387,8 +311,8 @@ pub async fn analyzer_status(app: AppHandle) -> Value {
     if !venv_ready(&rt) {
         return json!({ "installed": false, "message": "AI analyzer not set up yet" });
     }
-    match tokio::time::timeout(Duration::from_secs(120), call(&app, "ping", json!({}))).await {
-        Ok(Ok(v)) => {
+    match call(&app, "ping", json!({})).await {
+        Ok(v) => {
             let mut out = json!({ "installed": true });
             if let (Value::Object(o), Value::Object(r)) = (&mut out, v) {
                 for (k, val) in r {
@@ -397,8 +321,7 @@ pub async fn analyzer_status(app: AppHandle) -> Value {
             }
             out
         }
-        Ok(Err(e)) => json!({ "installed": false, "message": e }),
-        Err(_) => json!({ "installed": false, "message": "analyzer did not answer ping within 120 s" }),
+        Err(e) => json!({ "installed": false, "message": e }),
     }
 }
 

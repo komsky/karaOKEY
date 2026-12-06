@@ -62,7 +62,12 @@ Methods:
   -> separate (skip if vocalsPath) -> align (Suno aligned words if available, else forced alignment of the lyrics on vocals)
   -> syllables -> f0 -> notes -> write song.txt + analysis.json + meta.json + cover.
 - `repitch` params `{songDir, lines?: number[]}` -> `{ok: true}` (rewrites note pitches in song.txt from analysis f0 for those lines, keeps timing).
-- `models` -> `{models: [{name, installed, sizeMb}]}`; `download_models` streams progress events.
+- `models` -> `{models: [{name, task, installed, available, sizeMb, sizeBytes, partialBytes?, error?, errorCode?, errorUrl?}], dir}`;
+  `download_models` params `{jobId, names?}` streams progress events with `bytes/total/modelBytes/modelTotal/speed/eta`. Downloads are
+  resumable (HTTP Range into `<file>.part`) and size/SHA-256 verified; network failures carry `code: "network"` and name the URL.
+- `self_test` params `{jobId?, steps?}` -> `{ok, steps: [{name, label, ok, ms, detail}]}`: bundled MP3/M4A decode, SwiftF0, synthetic
+  end-to-end import (offline).
+- `cancel` params `{jobId}` -> `{ok}` (import, download_models, self_test).
 
 ## Look
 Dark stage #0E0B1F, magenta #FF3D8B (P1), cyan #3DE0FF (P2), gold #FFC53D (golden notes), ok green #7CF0A9.

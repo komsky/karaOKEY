@@ -4,9 +4,12 @@
 
 mod analyzer;
 mod commands;
+mod diagnostics;
 mod guests;
 mod tls;
 mod paths;
+mod redact;
+mod sidecar;
 
 use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{Manager, RunEvent};
@@ -72,6 +75,8 @@ pub fn run() {
             analyzer::analyzer_setup,
             analyzer::analyzer_call,
             analyzer::analyzer_stop,
+            diagnostics::diagnostics_report,
+            diagnostics::analyzer_self_test,
             guests::guest_server_start,
             guests::guest_server_stop,
             guests::guest_server_status,

@@ -1,0 +1,122 @@
+/* Diagnostics UI: Models card, Diagnostics card, Import screen health banners. */
+.diag code {
+  word-break: break-all;
+}
+.diag__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.diag__path code {
+  font-size: 0.9em;
+}
+.diag__selftest {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  border-top: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  padding-top: 1rem;
+}
+.diag__status {
+  font-size: var(--fs-sm, 0.9rem);
+}
+.diag__steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.diag__steps li {
+  display: grid;
+  grid-template-columns: 1.6rem 1fr auto;
+  align-items: center;
+  gap: 0.2rem 0.5rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: 0.6rem;
+  background: rgba(255, 255, 255, 0.04);
+}
+.diag__steps li.is-ok .diag__step-icon {
+  color: var(--ok, #3ddc97);
+}
+.diag__steps li.is-failed {
+  background: rgba(255, 80, 100, 0.1);
+}
+.diag__steps li.is-failed .diag__step-icon {
+  color: var(--danger, #ff5a6e);
+}
+.diag__steps li.is-skipped {
+  opacity: 0.6;
+}
+.diag__step-ms {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+.diag__step-detail {
+  grid-column: 2 / 4;
+  opacity: 0.8;
+  word-break: break-word;
+}
+.diag__models {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.diag__models li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.6rem;
+  background: rgba(255, 255, 255, 0.04);
+}
+.diag__models li.is-failed {
+  background: rgba(255, 80, 100, 0.08);
+}
+.diag__model-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+.diag__model-name {
+  font-weight: 600;
+}
+.diag__model-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.diag__error {
+  color: var(--danger, #ff5a6e);
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.diag__error-raw {
+  opacity: 0.7;
+  font-size: 0.85em;
+  word-break: break-all;
+}
+.diag__import {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.diag__stuck {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  border: 1px solid var(--amber, #ffb84d);
+}
+.diag__failed {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  border: 1px solid rgba(255, 80, 100, 0.45);
+}

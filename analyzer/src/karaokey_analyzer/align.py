@@ -211,10 +211,21 @@ def ensure_mms(progress=None) -> Path:
     d = mms_model_dir()
     if (d / "config.json").exists() and any(d.glob("*.safetensors")) or (d / "pytorch_model.bin").exists():
         return d
-    from huggingface_hub import snapshot_download
-
     d.mkdir(parents=True, exist_ok=True)
     log.info("downloading %s -> %s", MMS_REPO, d)
+    try:  # resumable + verified (models.py); snapshot_download below is the fallback
+        from .models import _hf_files
+        from .downloads import download_file
+
+        for f in _hf_files(MMS_REPO, d):
+            download_file(f["url"], f["dest"], size=f.get("size"), sha256=f.get("sha256"))
+        return d
+    except Exception as e:
+        if getattr(e, "code", None) == "network":
+            raise  # names the URL that failed; huggingface_hub would only fail the same way, less clearly
+        log.warning("resumable download of %s failed (%s); trying huggingface_hub", MMS_REPO, e)
+    from huggingface_hub import snapshot_download
+
     snapshot_download(MMS_REPO, local_dir=str(d), allow_patterns=["*.json", "*.safetensors", "*.txt"])
     return d
 

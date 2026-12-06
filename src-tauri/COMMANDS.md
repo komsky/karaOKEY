@@ -25,9 +25,11 @@ Rust snake_case parameters). Errors reject with a plain string. Aligned with `sr
 | `pick_files` | `{ filters?: {name, extensions[]}[], multiple?: boolean (default true), title? }` | `string[]` | |
 | `allow_path` | `{ path }` | – | add a folder/file to asset + fs scope at runtime (e.g. drag-dropped paths) |
 | `app_info` | – | `{ version, os, libraryDir, configDir, dataDir }` | |
-| `analyzer_status` | – | `{ installed, device?, version?, python?, providers?, features?, message? }` | `installed` = venv exists **and** `ping` answered (120 s timeout; first ping starts the sidecar) |
+| `analyzer_status` | – | `{ installed, device?, version?, python?, providers?, features?, os?, packages?, message? }` | `installed` = venv exists **and** `ping` answered (20 s timeout, + 60 s when the call had to start the sidecar; first ping starts it) |
 | `analyzer_setup` | – | same shape as status (rejects on failure) | streams `analyzer-log` events; see below |
-| `analyzer_call` | `{ method, params }` | JSON-RPC `result` | rejects with `error.message`; no timeout (imports take minutes). Starts the sidecar on demand, restarts it if it died |
+| `analyzer_call` | `{ method, params }` | JSON-RPC `result` | rejects with `error.message`. Supervised (`src/sidecar.rs`): per-method timeouts (`ping` 20 s, `cancel` 15 s, `models` 60 s, `suno_info` 90 s, `audio_info` 120 s, `repitch` 900 s, + 60 s on a fresh sidecar); `import` / `download_models` / `self_test` have no timeout but a heartbeat: no progress event for that `jobId` for 5 min emits `analyzer-event` `{event:"stuck", jobId, method, stage, idleSec, message}` (then `{event:"resumed", jobId, stage}` when it moves again; cancel with method `cancel`). If the sidecar dies, pending calls reject with the exit code + last 30 stderr lines and the next call restarts it; a call whose sidecar died within 10 s of starting is retried once automatically. `import` params are logged and kept (redacted) for diagnostics (`logs/last-import.json`) |
+| `diagnostics_report` | `{ client?: { userAgent?, mics?, library?, importErrors?, extra? }, save?: boolean }` | `{ text, path? }` | plain-text report: app version, OS, WebView version, GPUs, analyzer runtime + ping (device, ONNX providers, package versions) + models, sidecar crash history, last import params, settings, the `client` parts, last 300 lines of `analyzer.log`. Everything is redacted (`src/redact.rs`: tokens, cookies, JWTs, signatures, the settings' secret values). `save: true` writes `<data>/diagnostics/karaokey-diagnostics-<UTC time>.txt` and opens that folder |
+| `analyzer_self_test` | `{ jobId? }` | `{ ok, totalMs, at, steps: [{ name, label, ok, ms, detail, skipped? }] }` | steps: `ping` (start + ping), then the analyzer's `self_test`: `environment`, `decode-mp3`, `decode-m4a` (bundled 3 s files), `pitch-swiftf0`, `import` (synthetic song with known lyrics, offline). Progress: `analyzer-event` with `jobId`, `stage:"selftest"` |
 | `analyzer_stop` | – | – | closes stdin, kills after 1.5 s |
 | `guest_server_start` | `{ port? }` | `{ urls: string[], port, micUrls: string[], httpsPort? }` | LAN guest server on `0.0.0.0:<port>` (default 7878; if busy the next 10 ports, then any free port). Returns the running one if already started (unless another `port` is asked). `urls` = `http://<ip>:<port>/` per LAN IPv4 (default-route interface first, then 192.168.x, 10.x, 172.16.x; link-local/loopback skipped; `127.0.0.1` if none). Also opens the HTTPS port for phone mics (port + 1, else the next 10, else any): `micUrls` = `https://<ip>:<httpsPort>/mic`, same order; empty / no `httpsPort` if the certificate could not be made |
 | `guest_server_stop` | – | – | closes the listener and every phone socket (also on app exit) |
@@ -37,8 +39,11 @@ Rust snake_case parameters). Errors reject with a plain string. Aligned with `sr
 
 ## Events
 - `analyzer-event` — payload = every stdout object that has an `"event"` key (e.g. `{event:"progress", jobId, stage, progress, message}`).
+- `analyzer-event` also carries supervisor events `{event:"stuck"|"resumed", jobId, ...}` (see `analyzer_call`) and
+  `download_models` progress: `{event:"progress", jobId, stage:"download", progress (all models), message, model, file, bytes,
+  total, modelBytes, modelTotal, speed (B/s), eta (s), index, count}`.
 - `analyzer-log` — payload = string; sidecar stderr lines, non-JSON stdout lines, and `uv sync` output during setup.
-  Also appended to `%LOCALAPPDATA%\KaraOKEY\logs\analyzer.log`.
+  Also appended to `%LOCALAPPDATA%\KaraOKEY\logs\analyzer.log`. Lines are redacted before they are emitted or written.
 
 - `guest-join` `{guestId, name}`, `guest-leave` `{guestId, name}` (last WebSocket of that guest closed),
   `guest-request` `{guestId, name, songId, requestId}` (songId checked against the published songs),

@@ -13,6 +13,7 @@ import { fmtScore } from "../Scores";
 import "../scores.css";
 import { useMics, micOptions, DIFFICULTY_OPTIONS, CHANNEL_OPTIONS } from "../hooks";
 import "./settings.css";
+import { SettingsDiagnostics } from "../diagnostics";
 
 export function SettingsScreen() {
   const s = useSettings();
@@ -241,6 +242,7 @@ export function SettingsScreen() {
 
         <SingersCard />
         <RecordingsCard />
+        <SettingsDiagnostics />
       </div>
     </div>
   );
