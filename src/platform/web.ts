@@ -5,7 +5,7 @@
 import { decodeText, writeUltraStar } from "../chart";
 import type { SongEntry } from "../chart/types";
 import type { AnalyzerStatus, ImportProgress, ImportRequest, Platform } from "./types";
-import { NO_ANALYZER, buildEntry, pickChartFile, safeFolderName, sortEntries } from "./common";
+import { NO_ANALYZER, SUNO_SIGN_IN_DESKTOP_ONLY, buildEntry, pickChartFile, safeFolderName, sortEntries } from "./common";
 import { createWebGuests, createWebPhoneMics } from "./guests-web";
 import { createWebRecordings } from "./recordings-web";
 import { createWebUpdates } from "./updates-web";
@@ -307,6 +307,9 @@ export const webPlatform: Platform = {
   },
   async repitch() {
     throw new Error(NO_ANALYZER);
+  },
+  async sunoSignIn(): Promise<string> {
+    throw new Error(SUNO_SIGN_IN_DESKTOP_ONLY);
   },
 
   async getSetting<T>(key: string, fallback: T): Promise<T> {

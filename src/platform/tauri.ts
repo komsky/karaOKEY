@@ -264,6 +264,14 @@ export const tauriPlatform: Platform = {
     return fetchSunoInfoDirect(urls);
   },
 
+  async sunoSignIn(): Promise<string> {
+    try {
+      return await invoke<string>("suno_sign_in");
+    } catch (e) {
+      throw new Error(e instanceof Error ? e.message : String(e));
+    }
+  },
+
   async audioInfo(paths: string[]): Promise<AudioFileInfo[]> {
     if (!paths.length) return [];
     try {

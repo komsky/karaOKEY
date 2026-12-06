@@ -11,6 +11,7 @@ mod tls;
 mod paths;
 mod redact;
 mod sidecar;
+mod suno_auth;
 mod updates;
 
 use tauri::webview::{PermissionKind, PermissionResponse};
@@ -91,6 +92,7 @@ pub fn run() {
             updates::check_update,
             updates::download_update,
             updates::run_installer,
+            suno_auth::suno_sign_in,
         ])
         .build(tauri::generate_context!())
         .expect("error while building KaraOKEY");

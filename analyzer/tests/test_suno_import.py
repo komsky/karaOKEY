@@ -93,7 +93,7 @@ def test_expired_token_message(tmp_path, no_sleep):
     with pytest.raises(SunoAuthExpired) as ei:
         c.download_audio(clip, tmp_path / "a.mp3")
     msg = str(ei.value)
-    assert "expired" in msg and "Settings > Suno token" in msg and "attach the MP3" in msg
+    assert "expired" in msg and '"Sign in to Suno" in Settings' in msg and "attach the MP3" in msg
     assert JWT not in msg and ei.value.code == "suno-token-expired"
 
 
@@ -103,6 +103,7 @@ def test_no_token_message(tmp_path):
     with pytest.raises(SunoNoToken) as ei:
         SunoClient(None, session=sess).download_audio(clip, tmp_path / "a.mp3")
     assert "Attach the MP3" in str(ei.value) and ei.value.code == "suno-no-token"
+    assert '"Sign in to Suno" in Settings' in str(ei.value) and "paste" not in str(ei.value)
 
 
 class DownSession(FakeSession):

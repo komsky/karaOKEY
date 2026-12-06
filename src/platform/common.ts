@@ -84,3 +84,4 @@ export function sortEntries(list: SongEntry[]): SongEntry[] {
 }
 
 export const NO_ANALYZER = "AI import needs the desktop app";
+export const SUNO_SIGN_IN_DESKTOP_ONLY = "Sign in to Suno works only in the desktop app";

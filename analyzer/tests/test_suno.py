@@ -44,6 +44,8 @@ def test_parse_id():
     (f"_ga=GA1.1; __session={JWT}; __client_uat=123", (JWT, None)),
     (f"Cookie: __session_Abc12={JWT}; foo=bar", (JWT, None)),
     ("__client=clientcookie; __client_uat=1", (None, "clientcookie")),
+    # what the desktop "Sign in to Suno" window returns
+    (f"__client=clientcookie; __session={JWT}", (JWT, "clientcookie")),
     ("", (None, None)),
 ])
 def test_normalize_token(tok, expect):
@@ -179,6 +181,39 @@ def test_clerk_cookie_flow():
     c = SunoClient("__client=abc; other=1", session=sess)
     assert c.aligned_words(UUID)[0].text == "Hello"
     assert any(call[2].get("Cookie") == "__client=abc" for call in sess.calls)
+
+
+def _jwt(exp):
+    import base64
+
+    b = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")  # noqa: E731
+    return f"{b({'alg': 'RS256'})}.{b({'sub': 'user', 'exp': exp})}.c2ln"
+
+
+def test_jwt_expired():
+    from karaokey_analyzer.suno import jwt_expired
+
+    assert jwt_expired(_jwt(1000), now=2000)
+    assert jwt_expired(_jwt(2010), now=2000)  # within the leeway
+    assert not jwt_expired(_jwt(5000), now=2000)
+    assert not jwt_expired(JWT) and not jwt_expired("garbage")  # no exp / unreadable: let Suno decide
+
+
+def test_signed_in_cookie_refreshes_expired_session():
+    """`__client=..; __session=<expired jwt>` (from "Sign in to Suno") mints a fresh JWT from the client cookie."""
+    stale = _jwt(1000)
+    sess = FakeSession({
+        f"{suno.CLERK}/v1/client/sessions/sess_1/tokens": FakeResp(200, {"jwt": JWT}),
+        f"{suno.CLERK}/v1/client": FakeResp(200, {"response": {"last_active_session_id": "sess_1"}}),
+        f"{suno.API}/api/gen/{UUID}/aligned_lyrics/v2": lambda h: FakeResp(200, ALIGNED) if h.get("Authorization") == f"Bearer {JWT}" else FakeResp(401),
+    })
+    c = SunoClient(f"__client=abc; __session={stale}", session=sess)
+    assert c.aligned_words(UUID)[0].text == "Hello"
+    assert any(call[2].get("Cookie") == "__client=abc" for call in sess.calls)
+    # a still-valid session JWT is used as is, without asking Clerk
+    fresh = _jwt(4102444800)
+    c2 = SunoClient(f"__client=abc; __session={fresh}", session=FakeSession({}))
+    assert c2.jwt == fresh
 
 
 def test_rejects_html_error_page_and_falls_back(tmp_path):

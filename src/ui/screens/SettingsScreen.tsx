@@ -16,6 +16,7 @@ import "./settings.css";
 import { SettingsDiagnostics } from "../diagnostics";
 import { VoiceSettingsCard } from "./VoiceSettingsCard";
 import { AboutUpdatesCard } from "../updates";
+import { SunoSignIn } from "../suno/SunoSignIn";
 import { useT, fmtNumber, fmtDate, LANGUAGE_OPTIONS, type LangSetting } from "../../i18n";
 
 export function SettingsScreen() {
@@ -228,26 +229,28 @@ export function SettingsScreen() {
           <h2 className="section-title">
             <IconLink /> Suno
           </h2>
-          <div className="settings__row settings__row--end">
-            <div className="grow">
-              <Field
-                label={t("set.sunoToken")}
-                type={showToken ? "text" : "password"}
-                autoComplete="off"
-                spellCheck={false}
-                placeholder={t("set.sunoPlaceholder")}
-                value={s.sunoToken}
-                onChange={(e) => s.set("sunoToken", e.target.value.trim())}
-              />
+          <SunoSignIn>
+            <div className="settings__row settings__row--end">
+              <div className="grow">
+                <Field
+                  label={t("set.sunoToken")}
+                  type={showToken ? "text" : "password"}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={t("set.sunoPlaceholder")}
+                  value={s.sunoToken}
+                  onChange={(e) => s.set("sunoToken", e.target.value.trim())}
+                />
+              </div>
+              <Button size="md" variant="ghost" onClick={() => setShowToken((v) => !v)}>
+                {showToken ? t("set.hide") : t("set.show")}
+              </Button>
             </div>
-            <Button size="md" variant="ghost" onClick={() => setShowToken((v) => !v)}>
-              {showToken ? t("set.hide") : t("set.show")}
-            </Button>
-          </div>
-          <div className="settings__help">
-            <b>{t("set.howTo")}</b> {t("set.howTo1")} <code>__session</code>{t("set.howTo2")} <code>__session</code> {t("set.howTo3")}{" "}
-            <code>__client=</code> {t("set.howTo4")} <code>__client</code> {t("set.howTo5")}
-          </div>
+            <div className="settings__help">
+              <b>{t("set.howTo")}</b> {t("set.howTo1")} <code>__session</code>{t("set.howTo2")} <code>__session</code> {t("set.howTo3")}{" "}
+              <code>__client=</code> {t("set.howTo4")} <code>__client</code> {t("set.howTo5")}
+            </div>
+          </SunoSignIn>
         </Card>
 
         <VoiceSettingsCard />

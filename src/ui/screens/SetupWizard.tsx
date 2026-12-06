@@ -16,6 +16,7 @@ import { runClapTest, CLAP_BEATS, CLAP_COUNT_IN } from "../mic/clapTest";
 import "../mic/mic.css";
 import "./wizard.css";
 import { useT, isDefaultPlayerName, LANGUAGE_OPTIONS, type LangSetting, type MsgKey } from "../../i18n";
+import { SunoSignIn } from "../suno/SunoSignIn";
 
 const STEPS = [
   { id: "welcome", label: "wiz.stepWelcome" },
@@ -498,19 +499,21 @@ function AnalyzerStep() {
           <h2 className="section-title">
             <IconLink /> {t("wiz.sunoTitle")}
           </h2>
-          <Field
-            label={t("wiz.sunoToken")}
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder={t("set.sunoPlaceholder")}
-            value={s.sunoToken}
-            onChange={(e) => s.set("sunoToken", e.target.value.trim())}
-          />
-          <p className="muted wiz__small">
-            {t("wiz.sunoHow1")} <Kbd>F12</Kbd> {t("wiz.sunoHow2")} <code>__session</code>
-            {t("wiz.sunoHow3")} <code>__client=</code> {t("wiz.sunoHow4")} <code>__client</code> {t("wiz.sunoHow5")}
-          </p>
+          <SunoSignIn>
+            <Field
+              label={t("wiz.sunoToken")}
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={t("set.sunoPlaceholder")}
+              value={s.sunoToken}
+              onChange={(e) => s.set("sunoToken", e.target.value.trim())}
+            />
+            <p className="muted wiz__small">
+              {t("wiz.sunoHow1")} <Kbd>F12</Kbd> {t("wiz.sunoHow2")} <code>__session</code>
+              {t("wiz.sunoHow3")} <code>__client=</code> {t("wiz.sunoHow4")} <code>__client</code> {t("wiz.sunoHow5")}
+            </p>
+          </SunoSignIn>
         </Card>
       </div>
     </>

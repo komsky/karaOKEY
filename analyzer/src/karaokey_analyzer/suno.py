@@ -33,11 +33,11 @@ _JWT = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$")
 # ------------------------------------------------------------------ errors shown to the user
 NO_TOKEN_MSG = (
     "Suno only gives the song audio to signed-in users. Attach the MP3 you downloaded from Suno "
-    "(Download > MP3) to this link and import again, or paste a fresh Suno token in Settings > Suno token."
+    "(Download > MP3) to this link and import again, or use \"Sign in to Suno\" in Settings."
 )
 EXPIRED_MSG = (
-    "Your Suno sign-in has expired (Suno answered {status}). Suno tokens only last about an hour: copy a fresh "
-    "one from suno.com into Settings > Suno token, or attach the MP3 you downloaded from Suno to this link."
+    "Your Suno sign-in has expired (Suno answered {status}). Use \"Sign in to Suno\" in Settings again, "
+    "or attach the MP3 you downloaded from Suno to this link."
 )
 UNREACHABLE_MSG = (
     "Can't reach Suno ({detail}). Check the internet connection or firewall and try again, or attach the MP3 "
@@ -112,6 +112,20 @@ def parse_cookie(cookie: str) -> dict[str, str]:
             k, v = part.split("=", 1)
             out[k.strip()] = v.strip().strip('"')
     return out
+
+
+def jwt_expired(jwt: str, leeway: float = 30.0, now: Optional[float] = None) -> bool:
+    """True when the JWT's `exp` claim is in the past (or within `leeway` seconds). Unreadable -> False."""
+    import base64
+    import time
+
+    try:
+        payload = jwt.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        exp = float(claims["exp"])
+    except Exception:  # noqa: BLE001 - not a JWT we can read: let Suno decide
+        return False
+    return exp <= (time.time() if now is None else now) + leeway
 
 
 def normalize_token(token: Optional[str]) -> tuple[Optional[str], Optional[str]]:
@@ -388,6 +402,11 @@ class SunoClient:
         token = resolve_token(token)
         register_secret(token)
         self.jwt, self.client_cookie = normalize_token(token)
+        if self.jwt and self.client_cookie and jwt_expired(self.jwt):
+            # "Sign in to Suno" stores `__client=...; __session=...`: the session JWT lasts about a minute to an
+            # hour, the client cookie much longer, so mint a fresh JWT from it instead of sending a stale one.
+            register_secret(self.jwt)
+            self.jwt = None
         register_secret(self.jwt)
         register_secret(self.client_cookie)
         self.unreachable = False  # set when every metadata request failed at the network level

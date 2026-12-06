@@ -1,0 +1,26 @@
+.suno-signin {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+.suno-signin__status {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  flex-wrap: wrap;
+}
+.suno-signin__status .k-badge svg {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.12em;
+}
+.suno-signin__advanced > summary {
+  cursor: pointer;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+.suno-signin__advanced[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}

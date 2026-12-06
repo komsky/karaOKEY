@@ -250,6 +250,12 @@ export interface Platform {
   startImport(req: ImportRequest, onProgress: (p: ImportProgress) => void): Promise<string>;
   /** Optional: metadata for Suno links (title, duration, cover...) without downloading audio. */
   sunoInfo?(urls: string[]): Promise<SunoClipInfo[]>;
+  /**
+   * Optional: "Sign in to Suno". Desktop opens a suno.com sign-in window and resolves with a Cookie header
+   * (`__client=...; __session=...`) to store as the `sunoToken` setting; rejects with "sign-in cancelled" when the
+   * user closes the window. Web rejects with SUNO_SIGN_IN_DESKTOP_ONLY (common.ts).
+   */
+  sunoSignIn?(): Promise<string>;
   /** Optional (desktop): duration + ID3 title of local audio files. */
   audioInfo?(paths: string[]): Promise<AudioFileInfo[]>;
   /** re-run pitch/notes for given line indexes after edits */
