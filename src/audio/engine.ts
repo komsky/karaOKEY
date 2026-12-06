@@ -2,9 +2,12 @@
  * Web Audio implementation of CONTRACT 3 (AudioEngine, Player, MicInput).
  */
 import type { AudioEngine, MicDevice, MicInput, Mixer, OverlayTrack, PitchFrame, Player, VoiceRecorder } from "./types";
-import { PitchDetectorCore, type PitchDetectorOptions } from "./pitch";
+import { PitchDetectorCore, rmsDb, type PitchDetectorOptions } from "./pitch";
 import { TakeBuffer, ctxToSongTime, overlayStart } from "./recorder";
 import { stretchAudioBuffer } from "./stretchRunner";
+import { AutoGain, LevelMeter, blockLevels } from "./autoGain";
+import { VoiceFxChain, fxConfigOf } from "./voiceFx";
+import { getAudioPrefs, onAudioPrefs } from "./prefs";
 // plain JS worklet, emitted as a static asset (no imports, so no bundling problems in worklet scope)
 import workletUrl from "./mic-worklet.js?url&no-inline";
 
@@ -32,7 +35,20 @@ export interface KaraokeAudioEngine extends AudioEngine {
   setMonitor(v: number): void;
   /** resume the AudioContext (call from a user gesture if audio does not start) */
   resume(): Promise<void>;
+  /** song tempo for the tempo-synced monitor echo (undefined: fixed echo time) */
+  setSongTempo(bpm: number | undefined): void;
+  /**
+   * Delay of the PC mic monitor (mic -> speakers), ms. `measured` when the device has a beep-test
+   * calibration (that round trip is the same path the monitor takes), else estimated from the
+   * audio buffers.
+   */
+  monitorLatency(deviceId?: string): { ms: number; measured: boolean };
+  /** has this device a saved (calibrated / adjusted) latency? */
+  hasLatency(deviceId?: string): boolean;
 }
+
+/** monitoring through the PC adds this much delay or more: suggest headphones / direct monitoring */
+export const MONITOR_WARN_MS = 30;
 
 function loadLatencies(): Record<string, number> {
   try {
@@ -53,6 +69,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 class Engine implements KaraokeAudioEngine {
   private _ctx?: AudioContext;
   private monitorBus?: GainNode;
+  private fx?: VoiceFxChain;
+  private songBpm: number | undefined;
+  /** input-side latency the browser reports for the last opened mic, s */
+  private inputLatency = 0.01;
   private workletReady?: Promise<void>;
   private lastRaw = -1;
   private anchorPerf = 0;
@@ -72,8 +92,17 @@ class Engine implements KaraokeAudioEngine {
       }
       this._ctx = ctx;
       this.monitorBus = ctx.createGain();
-      this.monitorBus.gain.value = 0;
-      this.monitorBus.connect(ctx.destination);
+      const prefs = getAudioPrefs();
+      this.monitorBus.gain.value = prefs.monitor;
+      // voice effects sit on the monitor only (pitch detection and recording tap the mic before them)
+      this.fx = new VoiceFxChain(ctx);
+      this.fx.set(fxConfigOf(prefs), this.songBpm);
+      this.monitorBus.connect(this.fx.input);
+      this.fx.output.connect(ctx.destination);
+      onAudioPrefs((p) => {
+        this.setMonitor(p.monitor);
+        this.fx?.set(fxConfigOf(p), this.songBpm);
+      });
       if (typeof window !== "undefined") {
         const unlock = () => {
           if (ctx.state === "suspended") ctx.resume().catch(() => {});
@@ -113,6 +142,24 @@ class Engine implements KaraokeAudioEngine {
   setMonitor(v: number) {
     void this.ctx;
     this.monitorBus!.gain.setTargetAtTime(Math.max(0, Math.min(1, v)), this.ctx.currentTime, 0.02);
+  }
+
+  setSongTempo(bpm: number | undefined) {
+    this.songBpm = bpm;
+    this.fx?.setTempo(bpm);
+  }
+
+  monitorLatency(deviceId?: string): { ms: number; measured: boolean } {
+    const id = deviceId || "default";
+    const saved = loadLatencies()[id];
+    if (typeof saved === "number" && Number.isFinite(saved) && !id.startsWith("phone:")) return { ms: Math.max(0, Math.round(saved)), measured: true };
+    const c = this.ctx as AudioContext & { outputLatency?: number };
+    const out = (c.outputLatency || 0) + (c.baseLatency || 0);
+    return { ms: Math.round((out + this.inputLatency) * 1000), measured: false };
+  }
+
+  hasLatency(deviceId?: string): boolean {
+    return typeof loadLatencies()[deviceId || "default"] === "number";
   }
 
   getLatency(deviceId: string): number {
@@ -198,6 +245,8 @@ class Engine implements KaraokeAudioEngine {
     const settings = track?.getSettings() ?? {};
     const deviceId = opts.deviceId || settings.deviceId || "default";
     const channels = settings.channelCount ?? 1;
+    const reported = (settings as MediaTrackSettings & { latency?: number }).latency;
+    if (typeof reported === "number" && reported > 0 && reported < 1) this.inputLatency = reported;
     const channel = Math.max(0, Math.min(opts.channel ?? 0, Math.max(0, channels - 1), 1));
 
     const po = this.pitchOptions;
@@ -219,6 +268,20 @@ class Engine implements KaraokeAudioEngine {
     const monitor = ctx.createGain(); // per-mic tap into the shared monitor bus
     splitter.connect(monitor, channel);
     monitor.connect(this.monitorBus!);
+    // raw (pre-filter, pre-gain) level for the HUD meter and clipping warning
+    const meterTap = ctx.createAnalyser();
+    meterTap.fftSize = 1024;
+    splitter.connect(meterTap, channel);
+    const meterBuf = new Float32Array(meterTap.fftSize);
+    const meter = new LevelMeter();
+    let meterWall = 0;
+    // digital gain for quiet mics, applied to the detector's samples only
+    const autoGain = new AutoGain({ gateDb: po.rmsGateDb ?? -45 });
+    autoGain.enabled = getAudioPrefs().autoGain;
+    const offPrefs = onAudioPrefs((p) => {
+      autoGain.enabled = p.autoGain;
+    });
+    let firstSampleCtx = NaN;
 
     const detector = new PitchDetectorCore({ ...po, sampleRate: ctx.sampleRate, windowSize: WINDOW });
     const win = new Float32Array(WINDOW);
@@ -231,6 +294,10 @@ class Engine implements KaraokeAudioEngine {
     node.port.onmessage = (e: MessageEvent<{ samples: Float32Array; endTime: number }>) => {
       const { samples, endTime } = e.data;
       const h = samples.length;
+      if (Number.isNaN(firstSampleCtx)) firstSampleCtx = endTime - h / ctx.sampleRate;
+      autoGain.update(rmsDb(samples), h / ctx.sampleRate);
+      const g = autoGain.linear;
+      if (g !== 1) for (let i = 0; i < h; i++) samples[i] *= g;
       win.copyWithin(0, h);
       win.set(samples, WINDOW - h);
       filled = Math.min(WINDOW, filled + h);
@@ -294,8 +361,12 @@ class Engine implements KaraokeAudioEngine {
       recorders.add(rec);
       return rec;
     };
-    const mic: MicInput = {
+    const mic: MicInput & { readonly firstSampleCtx: number } = {
       deviceId,
+      /** ctx time of the first captured sample (dev: align a fake-capture file with the song) */
+      get firstSampleCtx() {
+        return firstSampleCtx;
+      },
       channel,
       get latencyMs() {
         return latencyMs;
@@ -309,14 +380,23 @@ class Engine implements KaraokeAudioEngine {
         return () => listeners.delete(cb);
       },
       record,
+      levels() {
+        const now = performance.now();
+        const dt = meterWall ? Math.min(0.2, (now - meterWall) / 1000) : 0.016;
+        meterWall = now;
+        meterTap.getFloatTimeDomainData(meterBuf);
+        meter.push(blockLevels(meterBuf), now, dt);
+        return { rmsDb: meter.rmsDb, peakDb: meter.peakDb, clipping: meter.clipping(now), gainDb: autoGain.enabled ? autoGain.gainDb : 0 };
+      },
       stop() {
         if (stopped) return;
         stopped = true;
+        offPrefs();
         listeners.clear();
         for (const r of [...recorders]) r.stop();
         node.port.postMessage("stop");
         node.port.onmessage = null;
-        for (const n of [source, splitter, hp, lp, node, sink, monitor]) n.disconnect();
+        for (const n of [source, splitter, hp, lp, node, sink, monitor, meterTap]) n.disconnect();
         stream.getTracks().forEach((t) => t.stop());
       },
     };

@@ -110,6 +110,23 @@ export interface MicInput {
    * aligned to song time, in memory (16-bit, at most `maxSec`, default 15 min). Stops with the mic.
    */
   record?(opts?: { maxSec?: number }): VoiceRecorder;
+  /**
+   * OPTIONAL (added for the HUD level meter, backward compatible): raw input level (pre-gain), clipping
+   * flag and the auto-gain the pitch detector currently gets. Cheap; call once per animation frame.
+   */
+  levels?(): MicLevels;
+}
+
+/** See `MicInput.levels`. */
+export interface MicLevels {
+  /** raw input RMS (dBFS) */
+  rmsDb: number;
+  /** raw input peak with a falling hold (dBFS) */
+  peakDb: number;
+  /** clipping seen recently (held ~2 s) */
+  clipping: boolean;
+  /** auto-gain applied before pitch detection (dB) */
+  gainDb: number;
 }
 
 export interface AudioEngine {

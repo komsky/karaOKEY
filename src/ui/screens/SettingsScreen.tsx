@@ -14,6 +14,7 @@ import "../scores.css";
 import { useMics, micOptions, DIFFICULTY_OPTIONS, CHANNEL_OPTIONS } from "../hooks";
 import "./settings.css";
 import { SettingsDiagnostics } from "../diagnostics";
+import { VoiceSettingsCard } from "./VoiceSettingsCard";
 import { useT, fmtNumber, fmtDate, LANGUAGE_OPTIONS, type LangSetting } from "../../i18n";
 
 export function SettingsScreen() {
@@ -248,6 +249,7 @@ export function SettingsScreen() {
           </div>
         </Card>
 
+        <VoiceSettingsCard />
         <SingersCard />
         <RecordingsCard />
         <SettingsDiagnostics />

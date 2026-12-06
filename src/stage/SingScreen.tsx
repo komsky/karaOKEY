@@ -1,19 +1,51 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { SingScreenProps } from "./types";
 import { StageEngine, isDemoUrl, type Phase, type PracticeState } from "./engine";
 import "./stage.css";
 import { t, useT, type MsgKey } from "../i18n";
+import { getAudioPrefs, onAudioPrefs, setAudioPrefs, REVERB_PRESETS, MONITOR_WARN_MS, type AudioPrefs, type SmartGuideMode } from "../audio";
+import { getAudioEngine } from "./deps";
 
-type Item = "Resume" | "Practice this line" | "Loop" | "Speed" | "Restart" | "Quit";
+type Item = "Resume" | "Practice this line" | "Loop" | "Speed" | "Voice" | "Restart" | "Quit";
+type VoiceItem = "Monitor" | "Echo" | "Reverb" | "Studio" | "Smart" | "Back";
 
 function menuFor(ps: PracticeState): Item[] {
-  return ps.practice ? ["Resume", "Loop", "Speed", "Restart", "Quit"] : ["Resume", "Practice this line", "Restart", "Quit"];
+  return ps.practice ? ["Resume", "Loop", "Speed", "Voice", "Restart", "Quit"] : ["Resume", "Practice this line", "Voice", "Restart", "Quit"];
+}
+function voiceMenu(hasGuide: boolean): VoiceItem[] {
+  return hasGuide ? ["Monitor", "Echo", "Reverb", "Studio", "Smart", "Back"] : ["Monitor", "Echo", "Reverb", "Studio", "Back"];
+}
+const MONITOR_STEPS = [0, 0.25, 0.5, 0.75, 1];
+const SMART_MODES: SmartGuideMode[] = ["auto", "on", "off"];
+const onOff = (v: boolean) => (v ? t("audio.on") : t("audio.off"));
+function voiceLabel(it: VoiceItem, p: AudioPrefs): string {
+  if (it === "Monitor") return t("pause.monitor", { v: p.monitor > 0 ? `${Math.round(p.monitor * 100)}%` : t("audio.off") });
+  if (it === "Echo") return t("pause.echo", { v: onOff(p.echo) });
+  if (it === "Reverb") return t("pause.reverb", { v: t(`audio.reverb.${p.reverb}` as MsgKey) });
+  if (it === "Studio") return t("pause.studio", { v: onOff(p.studio) });
+  if (it === "Smart") return t("pause.smartGuide", { v: t(`audio.smart.${p.smartGuide}` as MsgKey) });
+  return t("pause.back");
+}
+/** change a voice setting: dir +1 / -1 (Enter = +1; the monitor wraps from 100% to off) */
+function stepVoice(it: VoiceItem, dir: number, wrap = false) {
+  const p = getAudioPrefs();
+  const cyc = <T,>(list: T[], v: T) => list[(list.indexOf(v) + dir + list.length) % list.length];
+  if (it === "Monitor") {
+    let i = MONITOR_STEPS.findIndex((v) => v >= p.monitor - 0.01);
+    if (i < 0) i = MONITOR_STEPS.length - 1;
+    const n = i + dir;
+    setAudioPrefs({ monitor: wrap && n >= MONITOR_STEPS.length ? 0 : MONITOR_STEPS[Math.max(0, Math.min(MONITOR_STEPS.length - 1, n))] });
+  } else if (it === "Echo") setAudioPrefs({ echo: !p.echo });
+  else if (it === "Reverb") setAudioPrefs({ reverb: cyc(REVERB_PRESETS, p.reverb) });
+  else if (it === "Studio") setAudioPrefs({ studio: !p.studio });
+  else if (it === "Smart") setAudioPrefs({ smartGuide: cyc(SMART_MODES, p.smartGuide) });
 }
 const ITEM_KEY: Record<Item, MsgKey> = {
   Resume: "pause.resume",
   "Practice this line": "pause.practiceLine",
   Loop: "pause.loop",
   Speed: "pause.speed",
+  Voice: "pause.voice",
   Restart: "pause.restart",
   Quit: "pause.quit",
 };
@@ -42,6 +74,14 @@ export function SingScreen({ entry, players, onFinish, onQuit, demo, practice, h
   selRef.current = sel;
   const [cursor, setCursor] = useState(false);
   const [ps, setPs] = useState<PracticeState>({ practice: !!practice, loop: false, rate: 1 });
+  const [view, setView] = useState<"main" | "voice">("main");
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const prefs = useSyncExternalStore(onAudioPrefs, getAudioPrefs);
+  const [hasGuide, setHasGuide] = useState(false);
+  const vmenu = voiceMenu(hasGuide);
+  const vmenuRef = useRef(vmenu);
+  vmenuRef.current = vmenu;
   const menu = menuFor(ps);
   const menuRef = useRef(menu);
   menuRef.current = menu;
@@ -83,8 +123,22 @@ export function SingScreen({ entry, players, onFinish, onQuit, demo, practice, h
   }, [toast]);
 
   useEffect(() => {
-    if (phase === "paused") setSel(0);
+    if (phase === "paused") {
+      setSel(0);
+      setView("main");
+      setHasGuide(!!engRef.current?.hasGuideVocal);
+    }
   }, [phase]);
+
+  const openView = (v: "main" | "voice") => {
+    setView(v);
+    setSel(v === "voice" ? 0 : Math.max(0, menuRef.current.indexOf("Voice")));
+  };
+  const chooseVoice = (i: number, dir = 1) => {
+    const it = vmenuRef.current[i];
+    if (it === "Back") openView("main");
+    else if (it) stepVoice(it, dir, dir > 0);
+  };
 
   const choose = (i: number) => {
     const eng = engRef.current;
@@ -94,7 +148,8 @@ export function SingScreen({ entry, players, onFinish, onQuit, demo, practice, h
     else if (item === "Practice this line") {
       eng.enterPractice(true);
       eng.resume();
-    } else if (item === "Loop") eng.toggleLoop();
+    } else if (item === "Voice") openView("voice");
+    else if (item === "Loop") eng.toggleLoop();
     else if (item === "Speed") eng.cycleSpeed();
     else if (item === "Restart") eng.restart();
     else cbs.current.onQuit();
@@ -107,7 +162,21 @@ export function SingScreen({ entry, players, onFinish, onQuit, demo, practice, h
       const k = e.key;
       const paused = eng.phase === "paused";
       let handled = true;
-      if (paused) {
+      if (paused && viewRef.current === "voice") {
+        const N = vmenuRef.current.length;
+        const it = vmenuRef.current[selRef.current];
+        if (k === "ArrowUp") setSel((s) => (s + N - 1) % N);
+        else if (k === "ArrowDown" || k === "Tab") setSel((s) => (s + 1) % N);
+        else if (k === "ArrowRight" || k === "ArrowLeft") {
+          if (it && it !== "Back") stepVoice(it, k === "ArrowRight" ? 1 : -1);
+        } else if (k === "Enter") {
+          if (!e.repeat) chooseVoice(selRef.current);
+        } else if (k === "Escape" || k === "Backspace") {
+          if (!e.repeat) openView("main");
+        } else if (k === "p" || k === "P" || k === " ") {
+          if (!e.repeat) eng.resume();
+        } else handled = false;
+      } else if (paused) {
         const N = menuRef.current.length;
         if (k === "ArrowUp") setSel((s) => (s + N - 1) % N);
         else if (k === "ArrowDown" || k === "Tab") setSel((s) => (s + 1) % N);
@@ -147,6 +216,8 @@ export function SingScreen({ entry, players, onFinish, onQuit, demo, practice, h
     return () => clearTimeout(tm);
   }, [cursor]);
 
+  const monitorMs = phase === "paused" && view === "voice" ? getAudioEngine().monitorLatency(players[0]?.micDeviceId).ms : 0;
+
   return (
     <div className={"kst-wrap" + (cursor || phase === "paused" ? " kst-cursor" : "")} onMouseMove={() => !cursor && setCursor(true)}>
       <div ref={rootRef} className="kst-root" />
@@ -156,7 +227,21 @@ export function SingScreen({ entry, players, onFinish, onQuit, demo, practice, h
           II
         </button>
       )}
-      {phase === "paused" && (
+      {phase === "paused" && view === "voice" && (
+        <div className="kst-overlay">
+          <div className="kst-menu kst-menu-voice" role="menu">
+            <h2>{t("pause.voiceTitle")}</h2>
+            {vmenu.map((m, i) => (
+              <button key={m} role="menuitem" className={i === sel ? "kst-sel" : ""} onMouseEnter={() => setSel(i)} onClick={() => chooseVoice(i)}>
+                {voiceLabel(m, prefs)}
+              </button>
+            ))}
+            {prefs.monitor > 0 && monitorMs > MONITOR_WARN_MS && <div className="kst-menu-note">{t("pause.monitorDelay", { ms: monitorMs })}</div>}
+            <div className="kst-menu-hint">{t("pause.voiceHint")}</div>
+          </div>
+        </div>
+      )}
+      {phase === "paused" && view === "main" && (
         <div className="kst-overlay">
           <div className="kst-menu" role="menu">
             <h2>{ps.practice ? t("sheet.practice") : t("pause.paused")}</h2>

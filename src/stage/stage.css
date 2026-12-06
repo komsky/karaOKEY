@@ -191,3 +191,20 @@
 .krp-btn { display: flex; align-items: center; gap: 1.4vmin; padding: 1.6vmin 4vmin; border-radius: 1.8vmin; border: 1px solid #3A3266; background: rgba(28,21,64,0.92); color: #fff; font: 700 2.8vmin Inter, sans-serif; cursor: pointer; }
 .krp-btn.krp-primary { background: #FF3D8B; color: #1A0612; border-color: transparent; box-shadow: 0 0 4vmin rgba(255,61,139,0.45); }
 .krp-btn:focus-visible, .krp-btn:hover { outline: none; box-shadow: 0 0 5vmin rgba(255,61,139,0.6); }
+
+/* ---------- input level meter (tiny, bottom-left) ---------- */
+.kst-levels { position: absolute; left: 3vw; bottom: 3.6vmin; display: flex; flex-direction: column; gap: 0.6vmin; opacity: 0.55; transition: opacity 300ms; }
+.kst-level { display: flex; align-items: center; gap: 0.8vmin; }
+.kst-level-bar { position: relative; width: 9vmin; height: 0.7vmin; border-radius: 99vmin; background: rgba(255,255,255,0.12); overflow: hidden; }
+.kst-level-fill { position: absolute; inset: 0; transform-origin: left center; transform: scaleX(0); background: linear-gradient(90deg, #3DE0FF 0%, #7CF0A9 70%, #FFC53D 88%, #FF4D6A 100%); background-size: 9vmin 100%; }
+.kst-level-peak { position: absolute; top: 0; bottom: 0; width: 0.25vmin; margin-left: -0.125vmin; background: #fff; opacity: 0.8; left: 0; }
+.kst-level-clip { font: 700 max(12px, 1.3vmin)/1 "Space Grotesk", Inter, sans-serif; letter-spacing: 0.1em; color: #FF4D6A; visibility: hidden; }
+.kst-level.kst-clipping .kst-level-clip { visibility: visible; animation: kstClip 0.5s ease-in-out infinite alternate; }
+.kst-level.kst-clipping .kst-level-bar { box-shadow: 0 0 1vmin rgba(255,77,106,0.8); }
+.kst-levels:has(.kst-clipping) { opacity: 1; }
+@keyframes kstClip { from { opacity: 1; } to { opacity: 0.4; } }
+
+/* ---------- pause menu: voice & sound ---------- */
+.kst-menu-note { margin-top: 1.2vmin; max-width: 52vmin; font-size: max(14px, 1.7vmin); line-height: 1.35; color: #FFC53D; }
+.kst-menu-voice { gap: 1.2vmin; }
+.kst-menu-voice button { font-size: 2.6vmin; padding: 1.2vmin 3vmin; }

@@ -6,7 +6,9 @@
  * theme=classic (force the classic look), tags=<style tags> (override meta.styleTags, e.g. tags=surf-pop,doo-wop),
  * seek=<sec> (jump there once playing), video=<url> (background video; e.g. a test clip made with
  *   ffmpeg -f lavfi -i testsrc2=size=1280x720:rate=30:duration=90 -c:v libvpx -b:v 1M src/stage/dev/bg-test.webm
- *   then video=/src/stage/dev/bg-test.webm), longline (very long Polish line as the first line).
+ *   then video=/src/stage/dev/bg-test.webm), longline (very long Polish line as the first line),
+ * micAlign=<file sec> (real mic: start the song in step with a looping --use-file-for-fake-audio-capture
+ *   file, see e2e/audio-autodelay.spec.ts; exposes __kstEngine.devAudio() / devSetLatency(ms)).
  */
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";

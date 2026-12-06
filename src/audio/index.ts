@@ -1,5 +1,5 @@
 export type * from "./types";
-export { getAudioEngine, detectOnsets, DEFAULT_LATENCY_MS } from "./engine";
+export { getAudioEngine, detectOnsets, DEFAULT_LATENCY_MS, MONITOR_WARN_MS } from "./engine";
 export type { KaraokeAudioEngine, MicFilterOptions } from "./engine";
 export { hzToMidi, midiToHz, rmsDb, PitchDetectorCore } from "./pitch";
 export type { PitchDetectorOptions, PitchReading } from "./pitch";
@@ -8,3 +8,11 @@ export type { FakeMicInput, FakeMicOptions, FakeSingerOptions } from "./fakeMic"
 export { TakeBuffer, ctxToSongTime, overlayStart, takeToFloat, takePeak, voiceGain, mixLevels, bestMomentWindow, synthTake, encodeWav } from "./recorder";
 export { encodeAudio, canEncodeOpus, muxWebmOpus } from "./webm";
 export type { EncodedAudio } from "./webm";
+export { getAudioPrefs, setAudioPrefs, onAudioPrefs, fxActive, smartGuideOn, getAutoDelayRecord, setAutoDelayRecord, DEFAULT_AUDIO_PREFS, REVERB_PRESETS } from "./prefs";
+export type { AudioPrefs, ReverbPreset, SmartGuideMode, AutoDelayRecord } from "./prefs";
+export { VoiceFxChain, echoDelaySec, makeImpulse, fxConfigOf } from "./voiceFx";
+export type { FxConfig } from "./voiceFx";
+export { AutoGain, LevelMeter, blockLevels, meterPos } from "./autoGain";
+export { estimateMicDelay, AutoDelayTracker, rampValue } from "./autoDelay";
+export type { DelayEstimate, AutoDelayDecision } from "./autoDelay";
+export { SmartGuide } from "./smartGuide";

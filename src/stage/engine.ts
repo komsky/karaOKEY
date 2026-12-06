@@ -15,6 +15,8 @@ import { ThemeBackground } from "./themeBg";
 import { VideoBackground, videoGap } from "./videoBg";
 import { clearPerformance, setLastPerformance, voiceBuffer, voiceOf, type Performance } from "./replay";
 import { t as tx, fmtNumber, type MsgKey } from "../i18n";
+import { StageAudioAssist } from "./audioAssist";
+import { getAudioPrefs, fxActive, fxConfigOf } from "../audio";
 
 /** Replay mode: re-render a recorded performance (no mics, no scores saved). */
 export interface ReplaySpec {
@@ -163,6 +165,15 @@ export function isDemoUrl(): boolean {
   }
 }
 
+/** dev/e2e: harness with a real (fake-capture) mic aligned to the song, see devMicAlign */
+function devAudioUrl(): boolean {
+  try {
+    return new URLSearchParams(location.search).has("micAlign");
+  } catch {
+    return false;
+  }
+}
+
 function shiftFrame(f: PitchFrame, semis: number): PitchFrame {
   if (!(f.hz > 0) || !Number.isFinite(f.midi)) return f;
   return { ...f, midi: f.midi + semis, hz: f.hz * Math.pow(2, semis / 12) };
@@ -260,6 +271,8 @@ export class StageEngine {
   private videoOn = false;
   /** replay mode (see ReplaySpec) */
   private replay: ReplaySpec | null = null;
+  /** auto-delay, smart guide, level meters (live songs only) */
+  private assist: StageAudioAssist | null = null;
   /** replay diagnostics (e2e): frames fed to the stage, voice overlays scheduled */
   replayStats = { fed: 0, voices: 0, overlaySources: 0, voicePeak: 0 };
 
@@ -325,7 +338,7 @@ export class StageEngine {
     this.layout();
     this.raf = requestAnimationFrame(this.frame);
     if (this.replay) (window as any).__kstReplay = this;
-    else if (demo) (window as any).__kstEngine = this;
+    else if (demo || devAudioUrl()) (window as any).__kstEngine = this;
   }
 
   private applyTheme(t: Theme) {
@@ -361,9 +374,44 @@ export class StageEngine {
     this.beat.push(s / (5 * 255), dt, performance.now());
   }
 
+  /**
+   * dev/e2e (`?micAlign`): start the song in step with a looping fake-capture file
+   * (`--use-file-for-fake-audio-capture`), so song time = file time. A file with the vocals placed
+   * N ms after the chart then measures exactly as an N ms mic delay.
+   */
+  private devMicAlign(): number | null {
+    let q: URLSearchParams;
+    try {
+      q = new URLSearchParams(location.search);
+    } catch {
+      return null;
+    }
+    if (!q.has("micAlign") || this.demo) return null;
+    const c0 = (this.prts[0]?.mic as { firstSampleCtx?: number } | undefined)?.firstSampleCtx;
+    if (!(typeof c0 === "number" && Number.isFinite(c0))) return null;
+    const ctx = getAudioEngine().ctx as AudioContext & { outputLatency?: number };
+    // the silent clock player does not subtract output latency, the frame timestamps add it back
+    const outLat = this.realAudio ? 0 : (ctx.outputLatency || 0) || ctx.baseLatency || 0;
+    const len = Number(q.get("micAlign")) || Infinity;
+    const pos = ((ctx.currentTime - c0) % len) - outLat;
+    (window as any).__kstMicAlign = { c0, pos, outLat };
+    return Math.max(0, pos);
+  }
+
+  /** dev/e2e: auto-delay / smart guide / mic latency snapshot */
+  devAudio() {
+    return { ...(this.assist?.debug() ?? {}), mics: this.prts.map((p) => ({ deviceId: p.mic?.deviceId, latencyMs: p.mic?.latencyMs, levels: p.mic?.levels?.() })) };
+  }
+
+  /** dev/e2e: set every mic's latency (ms) */
+  devSetLatency(ms: number) {
+    for (const p of this.prts) if (p.mic) p.mic.latencyMs = ms;
+  }
+
   /** dev/demo: jump to a song time */
   devSeek(t: number) {
     this.player?.seek(t);
+    this.assist?.restart();
     for (const p of this.prts) (p.tLen = 0), (p.prevT = NaN);
   }
 
@@ -528,6 +576,14 @@ export class StageEngine {
 
       // mics
       const songClock = () => this.player?.now() ?? 0;
+      if (this.realAudio) getAudioEngine().setSongTempo?.(h.bpm);
+      this.assist = new StageAudioAssist(this.hud, {
+        toast: (m) => this.cb.onToast(m),
+        guideBase: () => (this.hasGuide && !this.guideMuted ? this.guide : NaN),
+        setGuide: (v) => this.player?.setMixer({ guide: v }),
+        songTitle: h.title,
+      });
+      if (this.practiceUsed) this.assist.frozen = true;
       for (const p of this.prts) {
         try {
           let mic: MicInput;
@@ -549,8 +605,18 @@ export class StageEngine {
               console.warn("[stage] recorder unavailable", e);
             }
           }
+          this.assist.add({
+            difficulty: p.setup.difficulty,
+            notes: p.lane.notes,
+            mic,
+            simulated: this.demo,
+            onPitch: () => performance.now() - p.lastWall < 200 && p.lastCredit >= 0.5,
+          });
           // demo singer "hears" the slowed (pitch-shifted) music and follows it
-          p.unsub = mic.onFrame((f) => this.handleFrame(p, this.demo && this.pitchShift ? shiftFrame(f, this.pitchShift) : f));
+          p.unsub = mic.onFrame((f) => {
+            if (this.phase === "playing" && this.appliedRate === 1) this.assist?.frame(p.idx, f);
+            this.handleFrame(p, this.demo && this.pitchShift ? shiftFrame(f, this.pitchShift) : f);
+          });
         } catch (e) {
           console.error("[stage] mic failed", e);
           this.cb.onToast(tx("stage.noMic", { name: p.setup.name }));
@@ -652,6 +718,7 @@ export class StageEngine {
       p.replayIdx = 0;
     }
     for (const l of this.lanes) l.curLine = -2;
+    this.assist?.restart();
     this.particles.length = 0;
     this.floaters.length = 0;
     this.crowd = this.crowdBurst = 0;
@@ -677,6 +744,10 @@ export class StageEngine {
     this.guideMuted = !this.guideMuted;
     this.player?.setMixer({ guide: this.guideMuted ? 0 : this.guide });
     this.cb.onToast(this.guideMuted ? tx("stage.guideMuted") : tx("stage.guide", { pct: Math.round(this.guide * 100) }));
+  }
+  /** the song has a separate guide vocal (pause menu: smart guide item) */
+  get hasGuideVocal(): boolean {
+    return this.hasGuide;
   }
   // ---------------------------------------------------------------- practice
   get practiceState(): PracticeState {
@@ -710,6 +781,7 @@ export class StageEngine {
   enterPractice(loopLine = true) {
     const was = this.practice;
     this.practice = this.practiceUsed = true;
+    if (this.assist) this.assist.frozen = true; // loops / slow-down: no auto-delay
     // practice runs are not replayable (loops / slow-down): free the recording now
     for (const p of this.prts) {
       p.rec?.stop();
@@ -846,6 +918,7 @@ export class StageEngine {
 
   private wrapLoop() {
     if (!this.loop) return;
+    this.assist?.restart();
     this.jumpTo(this.loop.start);
   }
 
@@ -913,6 +986,9 @@ export class StageEngine {
         return { name: p.setup.name, color: p.setup.color, trackIndex: p.lane.trackIndex, frames: p.frames.slice().sort((a, b) => a.t - b.t), voice };
       }),
     };
+    // the singer's monitor effects go into the saved mix (raw voice files stay dry)
+    const ap = getAudioPrefs();
+    if (ap.fxInMix && fxActive(ap)) perf.fx = { ...fxConfigOf(ap), bpm: this.entry.song.header.bpm };
     setLastPerformance(perf);
     return perf;
   }
@@ -1035,6 +1111,9 @@ export class StageEngine {
     cancelAnimationFrame(this.raf);
     clearTimeout(this.outroTimer);
     this.ro.disconnect();
+    this.assist?.dispose();
+    this.assist = null;
+    if (this.realAudio && !this.replay) getAudioEngine().setSongTempo?.(undefined);
     for (const p of this.prts) {
       p.unsub?.();
       p.mic?.stop();
@@ -1205,7 +1284,8 @@ export class StageEngine {
     this.fps(dt);
 
     if (this.phase === "countdown" && performance.now() >= this.countdownEnd && this.player) {
-      this.player.play(this.player.now());
+      const aligned = this.devMicAlign();
+      this.player.play(aligned ?? this.player.now());
       this.setPhase("playing");
     }
     if (this.appliedRate !== 1) this.updatePitchShift();
@@ -1250,6 +1330,7 @@ export class StageEngine {
     this.energy += (target - this.energy) * (1 - Math.exp(-dt * (target > this.energy ? 6 : 1.5)));
     this.updateCrowd(now, dt);
     this.updateBeat(dt);
+    this.assist?.tick(now, dt, this.phase === "playing" && !this.replay);
 
     const j0 = performance.now();
     if (this.videoOn) this.video!.sync(now, this.phase === "playing", this.appliedRate);

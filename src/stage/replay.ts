@@ -11,7 +11,7 @@ import type { SongEntry } from "../chart/types";
 import type { LineResult } from "../score/types";
 import type { PlayerSetup } from "./types";
 import { getAudioEngine, platform } from "./deps";
-import { bestMomentWindow, encodeAudio, mixLevels, synthTake, takePeak, takeToFloat, voiceGain } from "../audio";
+import { bestMomentWindow, encodeAudio, mixLevels, synthTake, takePeak, takeToFloat, voiceGain, VoiceFxChain, type FxConfig } from "../audio";
 import { recordingFileName } from "../platform";
 
 export const RECORD_SETTING = "recordPerformances";
@@ -33,6 +33,11 @@ export interface Performance {
   /** song end used by the stage (s) */
   endTime: number;
   takes: PerformanceTake[];
+  /**
+   * Voice effects to apply to the saved MIX (the singer's monitor effects, when "apply effects to the
+   * mix recording" is on). Raw voice files and the in-memory takes are always dry.
+   */
+  fx?: FxConfig & { bpm?: number };
 }
 
 let last: Performance | null = null;
@@ -134,7 +139,13 @@ export async function mixPerformance(entry: SongEntry, perf: Performance, sample
     g.gain.value = vb.gain * lv.voice;
     const pan = off.createStereoPanner();
     pan.pan.value = voices.length > 1 ? (i % 2 ? 0.3 : -0.3) : 0;
-    s.connect(g).connect(pan).connect(off.destination);
+    s.connect(g).connect(pan);
+    if (perf.fx) {
+      const chain = new VoiceFxChain(off, true);
+      chain.set(perf.fx, perf.fx.bpm);
+      pan.connect(chain.input);
+      chain.output.connect(off.destination);
+    } else pan.connect(off.destination);
     // voice sample 0 is at song time `at`; the mix starts at song time 0
     if (vb.at >= 0) s.start(vb.at);
     else s.start(0, -vb.at);
