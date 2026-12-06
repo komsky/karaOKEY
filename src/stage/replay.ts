@@ -53,6 +53,13 @@ export function getPerformance(id: string | undefined): Performance | null {
 export function clearPerformance() {
   last = null;
 }
+/**
+ * The results screen (the only place a replay can be opened) is gone: free the recording now
+ * instead of holding the voice takes + pitch frames until the next song starts.
+ */
+export function releasePerformance(id: string | undefined) {
+  if (id && last?.id === id) last = null;
+}
 
 /** the voice to play for a take: the real recording, or a hum synthesised from its pitch frames */
 export function voiceOf(t: PerformanceTake, sampleRate = 48000): VoiceTake | null {

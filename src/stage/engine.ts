@@ -1123,6 +1123,10 @@ export class StageEngine {
     this.video?.dispose();
     this.video = null;
     this.root.innerHTML = "";
+    // dev hooks must not keep a finished song (audio, mics, recorded frames) alive
+    const w = window as { __kstEngine?: unknown; __kstReplay?: unknown };
+    if (w.__kstEngine === this) delete w.__kstEngine;
+    if (w.__kstReplay === this) delete w.__kstReplay;
   }
 
   // ---------------------------------------------------------------- pitch input

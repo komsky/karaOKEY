@@ -4,7 +4,7 @@ import type { ResultsScreenProps, StageResult } from "./types";
 import type { LineRating } from "../score/types";
 import { ratingTitle as scoreRatingTitle, platform } from "./deps";
 import { ReplayView } from "./ReplayView";
-import { RECORD_SETTING, bestMoment, getPerformance, savePerformance } from "./replay";
+import { RECORD_SETTING, bestMoment, getPerformance, releasePerformance, savePerformance } from "./replay";
 import "./results.css";
 import { useT, fmtNumber, fmtOrdinal, localizeRating, localizeLineRating } from "../i18n";
 
@@ -75,6 +75,8 @@ export function ResultsScreen({ entry, players, results, onContinue }: ResultsSc
   const [ready, setReady] = useState(false);
   // instant replay of the run that produced these results (in memory, see stage/replay.ts)
   const perf = useMemo(() => getPerformance(results.map((r) => (r as StageResult)?.stage?.perfId).find(Boolean)), [results]);
+  // leaving the results makes the recording unreachable: let it go (this screen keeps its own reference)
+  useEffect(() => () => releasePerformance(perf?.id), [perf]);
   const best = useMemo(() => (perf ? bestMoment(entry, players, results, perf.endTime) : null), [perf, entry, players, results]);
   const full = useMemo(() => {
     if (!perf) return null;
