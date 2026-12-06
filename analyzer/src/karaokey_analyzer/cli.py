@@ -35,6 +35,9 @@ def main(argv: list[str] | None = None) -> int:
     imp.add_argument("--title")
     imp.add_argument("--artist")
     imp.add_argument("--language", choices=["en", "pl", "auto"], default="auto")
+    bp = sub.add_parser("bench", help="timing/pitch benchmark on synthetic songs with ground truth")
+    bp.add_argument("--variant", action="append")
+    bp.add_argument("--mode", action="append")
     rp = sub.add_parser("repitch")
     rp.add_argument("song_dir")
     rp.add_argument("--lines", type=int, nargs="*")
@@ -92,6 +95,11 @@ def main(argv: list[str] | None = None) -> int:
         from .suno import suno_info
 
         emit(suno_info(args.urls, args.suno_token))
+    elif args.cmd == "bench":
+        from .bench import MODES, run
+
+        logging.getLogger().setLevel(logging.WARNING)
+        run(args.variant, tuple(args.mode or MODES))
     elif args.cmd == "repitch":
         from .repitch import repitch
 

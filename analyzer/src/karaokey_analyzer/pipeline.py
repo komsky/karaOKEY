@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
@@ -213,7 +214,7 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
         f0 = F0Track(f0.hop, np.concatenate([f0.hz, np.zeros(n_need - len(f0.hz))]), f0.engine)
     job.check()
 
-    # ---------------------------------------------------------------- align
+    # ---------------------------------------------------------------- align + syllables + notes
     lyrics = parse_lyrics(lyrics_text)
     suno_words = None
     if suno_raw_words is not None:
@@ -223,56 +224,15 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
     if not lyrics.lines and not suno_words:
         raise ImportError_("no lyrics: paste the song's lyrics (Suno lyrics with [Verse]/[Chorus] tags are fine)")
     lang = params.get("language") if params.get("language") in ("en", "pl") else detect_language(lyrics_text or " ".join(w.text for w in suno_words or []))
-    words: Optional[list[AlignedWord]] = None
-    align_src = "ctc"
-    align_detail = ""
-    if suno_words:
-        try:
-            job.progress("align", 0.6, "using Suno's word timings")
-            lyrics, words = align_suno(lyrics, suno_words, duration)
-            align_src, align_detail = "suno", "suno-aligned-lyrics"
-        except Exception as e:
-            warnings.append(f"Suno timings unusable ({e}); aligned locally")
-            words = None
-    if words is None:
-        akey = sha256_text(lyrics.text + "|" + vocals_key)[:16]
-        acache = cdir / f"align-ctc-{akey}.json"
-        if acache.exists():
-            words = [AlignedWord(**w) for w in read_json(acache)]
-            align_src, align_detail = "ctc", "mms-ctc"
-        elif ctc_available() and os.environ.get("KARAOKEY_ALIGN", "auto") != "fallback":
-            try:
-                job.progress("align", 0.6, "aligning lyrics to the vocals (MMS forced aligner)")
-                if vocals_src is not None:
-                    voc, vsr = load_audio(vocals_src)
-                else:
-                    voc, vsr = mix, sr
-                words = align_ctc(voc, vsr, lyrics, job)
-                write_json(acache, [w.to_json() for w in words])
-                align_src, align_detail = "ctc", "mms-ctc"
-            except Exception as e:
-                if e.__class__.__name__ == "Cancelled":
-                    raise
-                log.warning("CTC alignment failed: %s", e)
-                warnings.append(f"forced alignment failed ({e}); used rough timing from vocal activity")
-        else:
-            warnings.append("forced aligner not installed; used rough timing from vocal activity (check in the editor)")
-    if words is None:
-        job.progress("align", 0.7, "estimating word timing from vocal activity")
-        words = align_fallback(f0.voiced, f0.hop, lyrics, lang, duration, f0.hz)
-        align_src, align_detail = "ctc", "fallback-vocal-activity"
-    _trim_to_voiced(words, f0)
-    job.progress("align", 0.75, f"aligned {len(words)} words ({align_detail})")
-    job.check()
-
-    # ---------------------------------------------------------------- syllables + notes
-    job.progress("syllables", 0.78, "splitting syllables")
-    from .align import onset_candidates
-
-    sylls = syllabify(words, lang, f0.midi(), f0.hop, onset_candidates(f0.hz, f0.hop))
-    job.progress("pitch", 0.84, f"pitch: {f0.engine}")
-    job.progress("notes", 0.88, "building notes")
-    notes, key = build_notes(sylls, f0, key_snap=params.get("keySnap", True))
+    if vocals_src is not None:
+        voc, vsr = load_audio(vocals_src)
+    else:
+        voc, vsr = mix, sr
+    akey = sha256_text(lyrics.text + "|" + vocals_key)[:16]
+    res = analyze(f0, lyrics, lang, duration, voc, vsr, suno_words=suno_words, ctc_cache=cdir / f"align-ctc-{akey}.json",
+                  job=job, warnings=warnings, key_snap=params.get("keySnap", True), separated=vocals_src is not None)
+    lyrics, words, notes, key = res.lyrics, res.words, res.notes, res.key
+    align_src, align_detail = res.align_src, res.align_detail
     if not notes:
         raise ImportError_("no notes could be created")
     job.check()
@@ -336,6 +296,83 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
         "alignmentSource": align_src, "alignmentDetail": align_detail, "separation": separation,
         "notes": len(notes), "warnings": warnings,
     }
+
+
+def vocal_f0(audio: np.ndarray, sr: int, separated: bool, duration: float) -> F0Track:
+    """f0 of the vocal stem (or of the full mix when there is no stem), padded to `duration`."""
+    f0 = compute_f0(audio, sr)
+    n_need = int(np.ceil(duration / f0.hop))
+    if len(f0.hz) < n_need:
+        f0 = F0Track(f0.hop, np.concatenate([f0.hz, np.zeros(n_need - len(f0.hz))]), f0.engine)
+    return f0
+
+
+@dataclass
+class Analysis:
+    lyrics: Lyrics
+    words: list[AlignedWord]
+    sylls: list
+    notes: list
+    key: Optional[str]
+    align_src: str
+    align_detail: str
+
+
+def analyze(f0: F0Track, lyrics: Lyrics, lang: str, duration: float, audio: np.ndarray, sr: int, *,
+            suno_words=None, ctc_cache: Optional[Path] = None, job: Optional[Job] = None,
+            warnings: Optional[list[str]] = None, key_snap: bool = True, separated: bool = True,
+            allow_ctc: Optional[bool] = None) -> Analysis:
+    """Word timing (Suno > CTC > fallback) -> syllables -> notes. `audio` is the vocal stem (or the mix when
+    `separated` is False) at `sr`; f0 must cover `duration`."""
+    job = job or Job("analyze")
+    warnings = warnings if warnings is not None else []
+    words: Optional[list[AlignedWord]] = None
+    align_src = "ctc"
+    align_detail = ""
+    if suno_words:
+        try:
+            job.progress("align", 0.6, "using Suno's word timings")
+            lyrics, words = align_suno(lyrics, suno_words, duration)
+            align_src, align_detail = "suno", "suno-aligned-lyrics"
+        except Exception as e:
+            warnings.append(f"Suno timings unusable ({e}); aligned locally")
+            words = None
+    if allow_ctc is None:
+        allow_ctc = os.environ.get("KARAOKEY_ALIGN", "auto") != "fallback"
+    if words is None:
+        if ctc_cache is not None and ctc_cache.exists():
+            words = [AlignedWord(**w) for w in read_json(ctc_cache)]
+            align_src, align_detail = "ctc", "mms-ctc"
+        elif allow_ctc and ctc_available():
+            try:
+                job.progress("align", 0.6, "aligning lyrics to the vocals (MMS forced aligner)")
+                words = align_ctc(audio, sr, lyrics, job)
+                if ctc_cache is not None:
+                    write_json(ctc_cache, [w.to_json() for w in words])
+                align_src, align_detail = "ctc", "mms-ctc"
+            except Exception as e:
+                if e.__class__.__name__ == "Cancelled":
+                    raise
+                log.warning("CTC alignment failed: %s", e)
+                warnings.append(f"forced alignment failed ({e}); used rough timing from vocal activity")
+        elif allow_ctc:
+            warnings.append("forced aligner not installed; used rough timing from vocal activity (check in the editor)")
+    if words is None:
+        job.progress("align", 0.7, "estimating word timing from vocal activity")
+        words = align_fallback(f0.voiced, f0.hop, lyrics, lang, duration, f0.hz)
+        align_src, align_detail = "ctc", "fallback-vocal-activity"
+    _trim_to_voiced(words, f0)
+    job.progress("align", 0.75, f"aligned {len(words)} words ({align_detail})")
+    job.check()
+
+    job.progress("syllables", 0.78, "splitting syllables")
+    from .align import onset_candidates
+
+    sylls = syllabify(words, lang, f0.midi(), f0.hop, onset_candidates(f0.hz, f0.hop))
+    job.progress("pitch", 0.84, f"pitch: {f0.engine}")
+    job.progress("notes", 0.88, "building notes")
+    notes, key = build_notes(sylls, f0, key_snap=key_snap)
+    return Analysis(lyrics, words, sylls, notes, key, align_src, align_detail)
 
 
 def _song_dir(lib: Path, artist: str, title: str, audio_hash: str) -> Path:
