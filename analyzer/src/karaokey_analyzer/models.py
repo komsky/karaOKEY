@@ -44,7 +44,7 @@ def _spec() -> list[dict]:
         {"name": "mms-300m-forced-aligner", "task": "align", "sizeMb": 1260,
          "available": align.ctc_available(), "installed": (align.mms_model_dir() / "config.json").exists(),
          "dir": str(align.mms_model_dir())},
-        {"name": "rmvpe", "task": "pitch", "sizeMb": 181,
+        {"name": "rmvpe", "task": "pitch", "sizeMb": 362,
          "available": _has("rmvpe_onnx"), "installed": f0.rmvpe_model_path().exists(), "dir": str(f0.rmvpe_model_path().parent)},
     ]
 
@@ -210,7 +210,7 @@ class _Progress:
                 return
             self.last_emit = now
             model_bytes = self.model_done + done
-            model_total = plan_total if plan_total else self.est[self.index]
+            model_total = plan_total if plan_total else max(self.est[self.index], self.model_done + (total or 0))
             eta = (model_total - model_bytes) / speed if speed > 0 and model_total > model_bytes else None
             parts = [f"{self.model}: {fmt_mb(model_bytes)} / {fmt_mb(model_total)}"]
             if speed > 0:
@@ -269,7 +269,7 @@ def download_models(names: Optional[list[str]] = None, job: Optional[Job] = None
             raise
         except Exception as e:
             msg = redact(str(e) or e.__class__.__name__)
-            log.warning("download of %s failed: %s", m["name"], msg)
+            log.warning("download of %s failed: %s", m["name"], msg, exc_info=True)
             errors[m["name"]] = msg
             _last_errors[m["name"]] = {"message": msg, "code": getattr(e, "code", "download"), "url": getattr(e, "url", "")}
         job.progress("download", (k + 1) / max(1, len(todo)), f"{m['name']} {'failed' if m['name'] in errors else 'done'}",

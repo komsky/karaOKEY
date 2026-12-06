@@ -41,7 +41,10 @@ def model_candidates() -> list[str]:
 def _make_separator(out_dir: Path):
     from audio_separator.separator import Separator
 
+    from .audio import ensure_ffmpeg_on_path
     from .device import pick_device
+
+    ensure_ffmpeg_on_path()  # Separator() runs `ffmpeg -version` and raises without it
 
     kwargs = dict(model_file_dir=str(separation_dir()), output_dir=str(out_dir), output_format="WAV", log_level=logging.WARNING)
     try:

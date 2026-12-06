@@ -45,6 +45,11 @@ jobs:
           if git cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then git checkout --detach "$GITHUB_SHA"; fi
           echo "Testing $(git rev-parse HEAD)"
 
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+
+      # after setup-uv: it sets UV_CACHE_DIR itself
       - name: App-like environment (%LOCALAPPDATA%\KaraOKEY)
         run: |
           R="$(cygpath -w "$LOCALAPPDATA")\\KaraOKEY"
@@ -67,12 +72,9 @@ jobs:
           } >> "$GITHUB_ENV"
           mkdir -p "$(cygpath -u "$RUNNER_TEMP")/kout/logs"
 
-      - uses: astral-sh/setup-uv@v6
-        with:
-          enable-cache: false
-
-      - name: Cache uv packages + managed Python
-        uses: actions/cache@v4
+      - name: Restore uv packages + managed Python
+        id: uvcache
+        uses: actions/cache/restore@v4
         with:
           path: |
             ${{ env.KROOT }}\uv-cache
@@ -80,8 +82,9 @@ jobs:
           key: analyzer-uv-win-${{ hashFiles('analyzer/uv.lock', 'analyzer/pyproject.toml') }}
           restore-keys: analyzer-uv-win-
 
-      - name: Cache models
-        uses: actions/cache@v4
+      - name: Restore models
+        id: modelcache
+        uses: actions/cache/restore@v4
         with:
           path: ${{ env.KROOT }}\models
           key: analyzer-models-win-${{ hashFiles('analyzer/src/karaokey_analyzer/models.py', 'analyzer/src/karaokey_analyzer/separate.py', 'analyzer/src/karaokey_analyzer/align.py', 'analyzer/src/karaokey_analyzer/f0.py') }}
@@ -114,11 +117,12 @@ jobs:
         run: uv run --no-sync karaokey-analyzer models
 
       - name: download-models (Hugging Face / GitHub)
+        id: download
         timeout-minutes: 40
         working-directory: analyzer
         run: |
           time uv run --no-sync karaokey-analyzer download-models > "$OUT/download-models.ndjson" 2> "$OUT/logs/download-models.log"
-          tail -c 3000 "$OUT/logs/download-models.log"
+          grep -v -E "\] download [0-9]+% .*(MB /|MB/s)" "$OUT/logs/download-models.log" || true
           tail -n 1 "$OUT/download-models.ndjson" | tee "$OUT/models.json"
           uv run --no-sync python -c "import json,sys; m=json.load(open(sys.argv[1],encoding='utf-8')); bad=[r['name'] for r in m['models'] if not r['installed']]; print('errors:', m.get('errors'), 'not installed:', bad); sys.exit(1 if bad or m.get('errors') else 0)" "$OUT/models.json"
           du -sh "$(cygpath -u "$KARAOKEY_MODELS")"/* || true
@@ -170,6 +174,22 @@ jobs:
           ok = r["separation"] not in ("none", "") and r["alignmentDetail"] == "mms-ctc"
           sys.exit(0 if ok else 1)
           EOF
+
+      - name: Save uv packages + managed Python
+        if: always() && steps.uvcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.KROOT }}\uv-cache
+            ${{ env.KROOT }}\python
+          key: ${{ steps.uvcache.outputs.cache-primary-key }}
+
+      - name: Save models
+        if: always() && steps.download.outcome == 'success' && steps.modelcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.KROOT }}\models
+          key: ${{ steps.modelcache.outputs.cache-primary-key }}
 
       - uses: actions/upload-artifact@v4
         if: always()

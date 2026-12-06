@@ -43,3 +43,22 @@ def test_self_test_over_rpc():
     res = next(m for m in out if m.get("id") == 7)
     assert res["result"]["ok"] is True, res
     assert any(m.get("event") == "progress" and m.get("jobId") == "st-rpc" and m.get("stage") == "selftest" for m in out)
+
+
+def test_ensure_ffmpeg_on_path_exposes_bundled_ffmpeg(monkeypatch, tmp_path):
+    """audio-separator runs `ffmpeg -version` by name: without ffmpeg on PATH (most Windows users) we expose
+    imageio-ffmpeg's binary as <models>/bin/ffmpeg."""
+    import shutil
+    import subprocess
+
+    from karaokey_analyzer.audio import ensure_ffmpeg_on_path
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    monkeypatch.setenv("KARAOKEY_MODELS", str(tmp_path / "models"))
+    assert shutil.which("ffmpeg") is None
+    exe = ensure_ffmpeg_on_path()
+    assert exe and str(tmp_path / "models" / "bin") in exe
+    assert subprocess.run(["ffmpeg", "-version"], capture_output=True).returncode == 0
+    assert ensure_ffmpeg_on_path() == exe  # idempotent

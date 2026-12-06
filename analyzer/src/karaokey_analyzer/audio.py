@@ -34,6 +34,49 @@ def ffmpeg_candidates() -> list[str]:
     return out
 
 
+def ensure_ffmpeg_on_path() -> str | None:
+    """Make `ffmpeg` resolvable on PATH for libraries that shell out to it by name (audio-separator checks
+    `ffmpeg -version` in Separator() and raises FileNotFoundError [WinError 2] without it; pydub too).
+    Windows users rarely have ffmpeg on PATH: expose imageio-ffmpeg's static build (named
+    ffmpeg-win-x86_64-vX.exe) as <models>/bin/ffmpeg(.exe) (hard link, else copy) and prepend that dir."""
+    import sys
+
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg
+
+        src = Path(imageio_ffmpeg.get_ffmpeg_exe())
+    except Exception as e:  # noqa: BLE001
+        log.warning("no ffmpeg on PATH and imageio-ffmpeg unavailable (%s)", e)
+        return None
+    from .util import models_dir
+
+    d = models_dir() / "bin"
+    dest = d / ("ffmpeg.exe" if sys.platform == "win32" else "ffmpeg")
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        if not dest.exists() or dest.stat().st_size != src.stat().st_size:
+            tmp = dest.with_name(dest.name + ".tmp")
+            tmp.unlink(missing_ok=True)
+            try:
+                os.link(src, tmp)
+            except OSError:
+                shutil.copyfile(src, tmp)
+            if sys.platform != "win32":
+                tmp.chmod(0o755)
+            os.replace(tmp, dest)
+    except OSError as e:
+        log.warning("could not expose ffmpeg at %s (%s); using its own folder", dest, e)
+        d, dest = src.parent, src
+        if dest.stem.lower() != "ffmpeg":
+            return None
+    os.environ["PATH"] = str(d) + os.pathsep + os.environ.get("PATH", "")
+    log.info("ffmpeg for child processes: %s", dest)
+    return shutil.which("ffmpeg")
+
+
 AUDIO_MAGIC = (b"ID3", b"fLaC", b"OggS", b"RIFF")
 
 
