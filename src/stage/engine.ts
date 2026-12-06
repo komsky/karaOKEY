@@ -8,7 +8,7 @@ import type { MicInput, PitchFrame, Player } from "../audio/types";
 import { DIFFICULTY_TOLERANCE, type LineResult, type Scorer } from "../score/types";
 import type { PlayerSetup, StageResult } from "./types";
 import { CapsuleSprite, makeDot, makeSparkle, rgba, mix } from "./gfx";
-import { createDemoMic, createScorer, getAudioEngine, platform } from "./deps";
+import { createDemoMic, createScorer, getAudioEngine, noteWeight, platform } from "./deps";
 import { createClockPlayer } from "./clockPlayer";
 
 export type Phase = "loading" | "countdown" | "playing" | "paused" | "outro" | "done";
@@ -31,6 +31,7 @@ export interface PracticeState {
 export const PRACTICE_RATES = [1, 0.75, 0.5];
 
 const GOLD = "#FFC53D";
+const GOLD_CHECK_DELAY = 0.12; // s after a golden note ends before its celebration (let late frames land)
 const COUNTDOWN_SEC = 3;
 const AHEAD_SEC = 3.6;
 const PLAYHEAD = 0.22; // fraction of highway width
@@ -65,6 +66,8 @@ interface Lane {
   dotsShown: number;
   baseFont: number;
   sprites: Map<string, CapsuleSprite>;
+  /** points per weighted second (same formula as the scorer: 9000 / sum(weight * duration)) */
+  ppu: number;
 }
 
 interface PRt {
@@ -106,7 +109,13 @@ interface PRt {
   coachTol: number;
   /** recent in-note credit (EMA, ~1.5 s) for the crowd meter */
   credEma: number;
+  /** golden notes of the lane, by end time, and the next one to check for a celebration */
+  golds: Note[];
+  goldIdx: number;
 }
+
+/** short-lived canvas effects: gold shockwave rings and score pops */
+interface Floater { kind: "ring" | "text"; x: number; y: number; life: number; max: number; text: string; size: number; color: string }
 
 interface Particle { x: number; y: number; vx: number; vy: number; life: number; max: number; size: number; img: HTMLCanvasElement; spin: number }
 
@@ -180,6 +189,7 @@ export class StageEngine {
   private meterGrad: CanvasGradient | null = null;
   private meterLabel!: HTMLDivElement;
   private particles: Particle[] = [];
+  private floaters: Floater[] = [];
   private ambient: { x: number; y: number; s: number; v: number; a: number; ph: number; img: number }[] = [];
   private ambientImgs: HTMLCanvasElement[] = [];
   private sparkle: HTMLCanvasElement | null = null;
@@ -275,10 +285,13 @@ export class StageEngine {
       return {
         idx, trackIndex: ti, track, lines: track.lines, notes, players: [], color: "#B8B0E0",
         hw: { x: 0, y: 0, w: 1, h: 1 }, bh: 10, pps: 100, center: 64, span: 14, rangeInit: false,
-        lyr, cur, next, dots, curLine: -2, syls: [], dotsShown: -1, baseFont: 0, sprites: new Map(),
+        lyr, cur, next, dots, curLine: -2, syls: [], dotsShown: -1, baseFont: 0, sprites: new Map(), ppu: 0,
       } as Lane;
     });
     for (const l of this.lanes) {
+      let tw = 0;
+      for (const n of l.notes) tw += noteWeight(n) * Math.max(0, n.duration);
+      l.ppu = tw > 0 ? 9000 / tw : 0;
       const last = l.notes[l.notes.length - 1];
       if (last) this.lastNoteEnd = Math.max(this.lastNoteEnd, last.start + last.duration);
     }
@@ -303,9 +316,10 @@ export class StageEngine {
         hits: new Map(), tT: new Float64Array(TRAIL_CAP), tM: new Float32Array(TRAIL_CAP), tC: new Float32Array(TRAIL_CAP),
         tHead: 0, tLen: 0, prevT: NaN, lastWall: 0, lastMidi: NaN, lastCredit: 0, curY: NaN, curA: 0,
         card, scoreEl, comboEl, popup, shown: 0, shownInt: -1, lastCombo: 0, dot: null, goldEmit: 0,
-        credEma: 0, coachErr: 0, coachEma: 0, coachWall: 0, coachA: 0, coachDir: 0,
+        credEma: 0, golds: [], goldIdx: 0, coachErr: 0, coachEma: 0, coachWall: 0, coachA: 0, coachDir: 0,
         coachTol: (DIFFICULTY_TOLERANCE[setup.difficulty] ?? DIFFICULTY_TOLERANCE.normal).full,
       };
+      prt.golds = lane.notes.filter((n) => n.kind === "golden" || n.kind === "rapGolden").sort((a, b) => a.start + a.duration - (b.start + b.duration));
       lane.players.push(prt);
       this.prts.push(prt);
     });
@@ -477,9 +491,11 @@ export class StageEngine {
       p.shownInt = -1;
       p.lastCombo = 0;
       p.popup.className = "kst-popup";
+      this.resetGold(p, 0);
     }
     for (const l of this.lanes) l.curLine = -2;
     this.particles.length = 0;
+    this.floaters.length = 0;
     this.crowd = this.crowdBurst = 0;
     for (const p of this.prts) p.credEma = 0;
     this.beginCountdown();
@@ -589,9 +605,38 @@ export class StageEngine {
       p.lastCombo = -1;
       p.popup.className = "kst-popup";
       for (const n of p.lane.notes) if (n.start + n.duration > t) p.hits.delete(n);
+      this.resetGold(p, t);
     }
     for (const l of this.lanes) l.curLine = -2;
   }
+  private resetGold(p: PRt, t: number) {
+    p.goldIdx = 0;
+    while (p.goldIdx < p.golds.length && p.golds[p.goldIdx].start + p.golds[p.goldIdx].duration + GOLD_CHECK_DELAY <= t) p.goldIdx++;
+  }
+  /** golden note completed at >= 80%: gold burst + "+N" pop at the note's end */
+  private checkGolden(p: PRt, now: number) {
+    while (p.goldIdx < p.golds.length) {
+      const n = p.golds[p.goldIdx];
+      const end = n.start + n.duration;
+      if (end + GOLD_CHECK_DELAY > now) break;
+      p.goldIdx++;
+      const hit = p.scorer.noteHit(n);
+      if (hit < 0.8) continue;
+      const l = p.lane;
+      const phx = l.hw.x + l.hw.w * PLAYHEAD;
+      const x = Math.max(l.hw.x + l.bh, phx + (end - now) * l.pps);
+      const y = this.yOf(l, n.pitch) + (l.players.length > 1 ? (p.slot ? 1 : -1) * l.bh * 0.25 : 0);
+      const pts = Math.round(2 * n.duration * l.ppu * hit);
+      const k = Math.round(34 * this.hype());
+      for (let i = 0; i < k && this.sparkle; i++) this.emit(x, y, this.sparkle, l.bh * 1.1, l.pps * 0.35);
+      if (this.floaters.length < 24) {
+        this.floaters.push({ kind: "ring", x, y, life: 0, max: 0.7, text: "", size: l.bh * 3.6, color: GOLD });
+        this.floaters.push({ kind: "text", x, y: y - l.bh * 1.2 - (l.players.length > 1 ? p.slot * l.bh * 1.3 : 0), life: 0, max: 1.3, text: `+${pts}`, size: Math.max(14, this.vmin * 3.4), color: hit >= 0.98 ? "#FFF3C9" : GOLD });
+      }
+      this.crowdBurst = Math.max(this.crowdBurst, 0.5);
+    }
+  }
+
   private wrapLoop() {
     if (!this.loop) return;
     this.jumpTo(this.loop.start);
@@ -824,6 +869,7 @@ export class StageEngine {
           console.warn(e);
         }
         if (r) this.popup(p, r);
+        this.checkGolden(p, now);
       }
       if (this.loop && now >= this.loop.end) this.wrapLoop();
       else if (now >= this.endTime - 0.03) this.finish();
@@ -1323,6 +1369,46 @@ export class StageEngine {
     ps.length = w;
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = "source-over";
+    this.drawFloaters(dt);
+  }
+
+  private drawFloaters(dt: number) {
+    const fs = this.floaters;
+    if (!fs.length) return;
+    const ctx = this.ctx;
+    let w = 0;
+    for (let i = 0; i < fs.length; i++) {
+      const f = fs[i];
+      f.life += dt;
+      if (f.life >= f.max) continue;
+      const k = f.life / f.max;
+      if (f.kind === "ring") {
+        const e = 1 - Math.pow(1 - k, 3);
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = (1 - k) * 0.9;
+        ctx.strokeStyle = f.color;
+        ctx.lineWidth = Math.max(2, f.size * 0.06 * (1 - k));
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.size * (0.15 + e * 0.85), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalCompositeOperation = "source-over";
+      } else {
+        const pop = k < 0.15 ? 0.6 + (k / 0.15) * 0.55 : k < 0.25 ? 1.15 - ((k - 0.15) / 0.1) * 0.15 : 1;
+        ctx.globalAlpha = k > 0.7 ? (1 - k) / 0.3 : 1;
+        ctx.font = `700 ${Math.round(f.size * pop)}px "Space Grotesk", Inter, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const y = f.y - k * this.vmin * 4;
+        ctx.lineWidth = Math.max(3, f.size * 0.16);
+        ctx.strokeStyle = "rgba(40,22,0,0.65)";
+        ctx.strokeText(f.text, f.x, y);
+        ctx.fillStyle = f.color;
+        ctx.fillText(f.text, f.x, y);
+      }
+      fs[w++] = f;
+    }
+    fs.length = w;
+    ctx.globalAlpha = 1;
   }
 
   // ---------------------------------------------------------------- DOM HUD
