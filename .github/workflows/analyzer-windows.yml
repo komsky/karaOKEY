@@ -95,7 +95,7 @@ jobs:
           set -o pipefail
           time uv sync --project . --python 3.11 --no-dev $EXTRAS 2>&1 | tee "$OUT/logs/uv-sync.log"
           uv run --no-sync python -c "import sys, torch, transformers, audio_separator, onnxruntime as o; print(sys.version); print('torch', torch.__version__, 'transformers', transformers.__version__); print('onnxruntime', o.__version__, o.get_available_providers())" 2>&1 | tee -a "$OUT/logs/uv-sync.log"
-          uv pip list 2>&1 | grep -i -E "onnx|torch|audio-separator|transformers|rmvpe|numpy" | tee -a "$OUT/logs/uv-sync.log"
+          uv pip list --python "$UV_PROJECT_ENVIRONMENT" 2>&1 | grep -i -E "onnx|torch|audio-separator|transformers|rmvpe|numpy" | tee -a "$OUT/logs/uv-sync.log" || true
 
       - name: pytest
         timeout-minutes: 40
