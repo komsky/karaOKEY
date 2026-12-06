@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, BinaryIO, Callable, Optional
 
 from . import __version__
-from .util import Cancelled, Job
+from .util import Cancelled, Job, install_log_redaction, redact
 
 log = logging.getLogger(__name__)
 
@@ -26,6 +26,8 @@ class Server:
         self.methods: dict[str, Callable[[dict, Any], Any]] = {
             "ping": self.ping,
             "import": self.import_,
+            "suno_info": self.suno_info,
+            "audio_info": self.audio_info,
             "repitch": self.repitch,
             "models": self.models,
             "download_models": self.download_models,
@@ -33,6 +35,7 @@ class Server:
             "shutdown": self.shutdown,
         }
         self._stop = threading.Event()
+        install_log_redaction()
 
     # ------------------------------------------------------------------ io
     def send(self, obj: dict) -> None:
@@ -71,7 +74,11 @@ class Server:
             self.send({"id": rid, "error": {"message": str(e), "code": "cancelled"}})
         except Exception as e:
             log.error("method failed: %s\n%s", e, traceback.format_exc())
-            self.send({"id": rid, "error": {"message": str(e) or e.__class__.__name__}})
+            err = {"message": redact(str(e) or e.__class__.__name__)}
+            code = getattr(e, "code", None)
+            if isinstance(code, str):
+                err["code"] = code
+            self.send({"id": rid, "error": err})
 
     def serve(self, inp: BinaryIO) -> None:
         log.info("karaokey-analyzer %s serving on stdio", __version__)
@@ -117,10 +124,28 @@ class Server:
             finally:
                 self.heavy.release()
         except Exception as e:
-            job.progress("error", 1.0, str(e) or e.__class__.__name__)
+            job.progress("error", 1.0, redact(str(e) or e.__class__.__name__))
             raise
         finally:
             self.jobs.pop(job.job_id, None)
+
+    def suno_info(self, params: dict, rid: Any) -> list:
+        """{urls: [...], sunoToken?} -> [{url, id, title, artist, durationSec, coverUrl, hasLyrics} | {url, error, code}]"""
+        from .suno import suno_info
+
+        urls = params.get("urls") or ([params["url"]] if params.get("url") else [])
+        if not isinstance(urls, list):
+            raise ValueError("urls must be a list")
+        return suno_info([str(u) for u in urls], params.get("sunoToken"))
+
+    def audio_info(self, params: dict, rid: Any) -> list:
+        """{paths: [...]} -> [{path, name, durationSec, title?, artist?, format}]"""
+        from .audio import audio_info
+
+        paths = params.get("paths") or []
+        if not isinstance(paths, list):
+            raise ValueError("paths must be a list")
+        return audio_info([str(p) for p in paths])
 
     def repitch(self, params: dict, rid: Any) -> dict:
         from .repitch import repitch

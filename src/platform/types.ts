@@ -7,7 +7,10 @@
 import type { SongEntry } from "../chart/types";
 
 export interface ImportRequest {
-  /** Suno song URL or id, OR local audio file path(s) */
+  /**
+   * Suno song URL or id, OR local audio file path(s). Both may be set: then title/artist/lyrics/cover/style
+   * come from Suno and the audio from the file (the MP3/WAV the user downloaded from Suno; no token needed).
+   */
   sunoUrl?: string;
   audioPath?: string; // desktop path
   audioFile?: File; // web
@@ -25,6 +28,33 @@ export interface ImportProgress {
   progress: number;
   message?: string;
   songId?: string;
+}
+
+/** One Suno link's metadata (analyzer `suno_info`). `error` + `code` instead of the fields when it failed. */
+export interface SunoClipInfo {
+  url: string;
+  id?: string;
+  title?: string;
+  artist?: string;
+  durationSec?: number | null;
+  coverUrl?: string | null;
+  hasLyrics?: boolean;
+  tags?: string | null;
+  error?: string;
+  /** "suno-unreachable" | "suno-bad-link" | "suno" | ... */
+  code?: string;
+}
+
+/** Local audio file facts (analyzer `audio_info`), used to match downloaded Suno MP3s to links. */
+export interface AudioFileInfo {
+  path: string;
+  name: string;
+  durationSec?: number | null;
+  /** ID3 title/artist when the file has them */
+  title?: string;
+  artist?: string;
+  format?: string | null;
+  error?: string;
 }
 
 export interface AnalyzerStatus {
@@ -52,6 +82,10 @@ export interface Platform {
   analyzerStatus(): Promise<AnalyzerStatus>;
   setupAnalyzer(onLog: (line: string) => void): Promise<void>;
   startImport(req: ImportRequest, onProgress: (p: ImportProgress) => void): Promise<string>;
+  /** Optional: metadata for Suno links (title, duration, cover...) without downloading audio. */
+  sunoInfo?(urls: string[]): Promise<SunoClipInfo[]>;
+  /** Optional (desktop): duration + ID3 title of local audio files. */
+  audioInfo?(paths: string[]): Promise<AudioFileInfo[]>;
   /** re-run pitch/notes for given line indexes after edits */
   repitch(entry: SongEntry, lines?: number[]): Promise<SongEntry>;
   /** key-value settings persistence */

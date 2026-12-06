@@ -14,11 +14,74 @@ from typing import Any, Callable, Optional
 log = logging.getLogger("karaokey")
 
 
+# ------------------------------------------------------------------ secrets
+# Suno tokens / cookies must never reach logs, progress events or error messages shown in the UI.
+_SECRETS: set[str] = set()
+_SECRET_LOCK = threading.Lock()
+_REDACT_PATTERNS = [
+    (re.compile(r"(?i)(bearer\s+)[^\s\"',;}\]]+"), r"\1[redacted]"),
+    (re.compile(r"eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*"), "[redacted-token]"),
+    (re.compile(r"(__session[\w-]*|__client[\w-]*|__refresh[\w-]*)=([^;\s\"'&]+)"), r"\1=[redacted]"),
+    (re.compile(r"(?i)((?:x-amz-)?(?:signature|credential|security-token)|token|sig)=([^&\s\"']+)"), r"\1=[redacted]"),
+]
+
+
+def register_secret(value: Optional[str]) -> None:
+    """Remember a secret so redact() strips it verbatim, whatever its shape."""
+    if value and len(value.strip()) >= 8:
+        with _SECRET_LOCK:
+            _SECRETS.add(value.strip())
+
+
+def redact(text: Any) -> str:
+    """Remove bearer tokens, JWTs, Suno/Clerk cookies, signed-URL signatures and registered secrets."""
+    s = "" if text is None else str(text)
+    with _SECRET_LOCK:
+        secrets = sorted(_SECRETS, key=len, reverse=True)
+    for sec in secrets:
+        if sec in s:
+            s = s.replace(sec, "[redacted]")
+    for pat, rep in _REDACT_PATTERNS:
+        s = pat.sub(rep, s)
+    return s
+
+
+class _RedactingFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        return redact(super().format(record))
+
+
+_factory_installed = False
+
+
+def install_log_redaction() -> None:
+    """Redact every log record at creation, so any handler (file, stderr, pytest caplog) only sees clean text."""
+    global _factory_installed
+    if _factory_installed:
+        return
+    _factory_installed = True
+    orig = logging.getLogRecordFactory()
+
+    def factory(*args: Any, **kwargs: Any) -> logging.LogRecord:
+        rec = orig(*args, **kwargs)
+        try:
+            msg = rec.getMessage()
+            clean = redact(msg)
+            if clean != msg:
+                rec.msg, rec.args = clean, ()
+        except Exception:
+            pass
+        return rec
+
+    logging.setLogRecordFactory(factory)
+
+
 def setup_logging(level: int = logging.INFO) -> None:
+    install_log_redaction()
     root = logging.getLogger()
     if not any(getattr(h, "_karaokey", False) for h in root.handlers):
         h = logging.StreamHandler(sys.stderr)
-        h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+        h.setFormatter(_RedactingFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
         h._karaokey = True  # type: ignore[attr-defined]
         root.addHandler(h)
     root.setLevel(level)
@@ -97,6 +160,7 @@ class Job:
     def progress(self, stage: str, progress: float, message: Optional[str] = None, **extra: Any) -> None:
         evt = {"event": "progress", "jobId": self.job_id, "stage": stage, "progress": round(float(max(0.0, min(1.0, progress))), 4)}
         if message:
+            message = redact(message)
             evt["message"] = message
         evt.update(extra)
         if message:

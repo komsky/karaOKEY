@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 def _models_tmp(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("KARAOKEY_MODELS", str(tmp_path_factory.getbasetemp() / "models"))
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    monkeypatch.delenv("SUNO_TOKEN", raising=False)  # a developer's real token must never leak into tests
 
 
 @pytest.fixture(scope="session")

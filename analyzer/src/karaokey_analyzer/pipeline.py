@@ -60,7 +60,7 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
     # ---------------------------------------------------------------- download
     job.progress("download", 0.01, "starting")
     if params.get("sunoUrl"):
-        from .suno import SunoClient, parse_suno_id
+        from .suno import SunoClient, SunoUnreachable, parse_suno_id
 
         suno_id = parse_suno_id(params["sunoUrl"])
         if not suno_id:
@@ -68,7 +68,8 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
         source = "suno"
         sdir = cache_root / "suno" / suno_id
         sdir.mkdir(parents=True, exist_ok=True)
-        client = SunoClient(params.get("sunoToken"))
+        client = SunoClient(params.get("sunoToken"))  # falls back to the SUNO_TOKEN env var
+        user_audio = bool(params.get("audioPath"))
         job.progress("download", 0.02, "fetching song info from Suno")
         clip = client.get_clip(suno_id)
         clip_cache = sdir / "clip.json"
@@ -79,22 +80,23 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
             for k in ("title", "artist", "lyrics", "tags"):
                 if not getattr(clip, k):
                     setattr(clip, k, cached.get(k, ""))
+        elif client.unreachable:
+            if not user_audio or not lyrics_text.strip():
+                raise SunoUnreachable("no connection")
+            warnings.append("Couldn't reach Suno: title, cover and style tags are missing")
         title = title or clip.title
         artist = artist or clip.artist
         lyrics_text = lyrics_text or clip.lyrics
         style_tags = clip.tags or None
-        audio_path = params.get("audioPath") and Path(params["audioPath"])
-        if not audio_path:
-            audio_path = sdir / "audio.mp3"
-            from .audio import looks_like_audio
-
-            if audio_path.exists() and not looks_like_audio(audio_path):
-                log.warning("cached Suno audio is not valid audio; re-downloading")
-                audio_path.unlink()
-            if not audio_path.exists() or audio_path.stat().st_size == 0:
+        if user_audio:
+            # the user attached the MP3/WAV they downloaded from Suno: no audio download, no token needed
+            audio_path = Path(params["audioPath"])
+            job.progress("download", 0.03, "using your downloaded audio file")
+        else:
+            audio_path = _cached_suno_audio(sdir)
+            if audio_path is None:
                 job.progress("download", 0.03, "downloading audio")
-                client.download_audio(clip, audio_path, lambda f: job.progress("download", 0.03 + 0.06 * f))
-                _ensure_real_mp3(audio_path)
+                audio_path = _download_suno_audio(client, clip, sdir, lambda f: job.progress("download", 0.03 + 0.06 * f))
         cover = sdir / "cover.img"
         if not cover.exists() and clip.image_url:
             try:
@@ -103,7 +105,7 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
                 log.warning("cover download failed: %s", e)
         if cover.exists():
             cover_src = cover
-        if params.get("sunoToken"):
+        if client.has_token:
             aligned_cache = sdir / "aligned_lyrics.json"
             job.progress("download", 0.09, "fetching Suno word timings")
             raw = client.aligned_raw(suno_id)
@@ -126,7 +128,7 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
     if not audio_path.exists():
         raise ImportError_(f"audio file not found: {audio_path}")
     if not title:
-        a, t = _split_artist_title(audio_path.stem if source == "file" else "Untitled")
+        a, t = _split_artist_title(audio_path.stem if (source == "file" or params.get("audioPath")) else "Untitled")
         title = t
         artist = artist or (a or "")
     artist = artist or ("Suno" if source == "suno" else "Unknown Artist")
@@ -413,6 +415,41 @@ def _placeholder_cover(dest: Path, title: str, artist: str) -> None:
     d.text((40, size - 170), title[:22], fill=(255, 255, 255), font=font)
     d.text((40, size - 100), artist[:30], fill=(255, 197, 61), font=small)
     im.save(dest, "JPEG", quality=90)
+
+
+_AUDIO_EXTS = (".mp3", ".wav", ".flac", ".m4a", ".ogg")
+
+
+def _cached_suno_audio(sdir: Path) -> Optional[Path]:
+    from .audio import looks_like_audio
+
+    for ext in _AUDIO_EXTS:
+        p = sdir / f"audio{ext}"
+        if not p.exists():
+            continue
+        if p.stat().st_size > 0 and looks_like_audio(p):
+            return p
+        log.warning("cached Suno audio %s is not valid audio; re-downloading", p.name)
+        p.unlink(missing_ok=True)
+    return None
+
+
+def _download_suno_audio(client: Any, clip: Any, sdir: Path, progress=None) -> Path:
+    """Download, then name the file after what Suno actually sent: WAV/FLAC are kept as-is (lossless),
+    m4a/ogg are transcoded to MP3, MP3 stays MP3."""
+    from .audio import sniff_ext
+
+    tmp = sdir / "audio.download"
+    client.download_audio(clip, tmp, progress)
+    ext = sniff_ext(tmp) or ".mp3"
+    if ext in (".m4a", ".ogg"):
+        dest = sdir / "audio.mp3"
+        tmp.replace(dest)
+        _ensure_real_mp3(dest)
+        return dest
+    dest = sdir / f"audio{ext}"
+    tmp.replace(dest)
+    return dest
 
 
 def _ensure_real_mp3(path: Path) -> None:

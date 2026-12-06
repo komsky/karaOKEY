@@ -129,3 +129,112 @@ def duration_sec(path: Path | str) -> float:
     except Exception:
         a, sr = load_audio(path)
         return len(a) / sr
+
+
+def sniff_ext(path: Path | str) -> str | None:
+    """Real container of a file from its magic bytes: .mp3 .wav .flac .ogg .m4a, or None."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(16)
+    except OSError:
+        return None
+    if head.startswith(b"RIFF") and head[8:12] == b"WAVE":
+        return ".wav"
+    if head.startswith(b"fLaC"):
+        return ".flac"
+    if head.startswith(b"OggS"):
+        return ".ogg"
+    if head[4:8] == b"ftyp":
+        return ".m4a"
+    if head.startswith(b"ID3") or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0):
+        return ".mp3"
+    return None
+
+
+def _id3_text(frame: bytes) -> str:
+    if not frame:
+        return ""
+    enc, body = frame[0], frame[1:]
+    try:
+        if enc == 0:
+            txt = body.decode("latin-1")
+        elif enc == 1:
+            txt = body.decode("utf-16")
+        elif enc == 2:
+            txt = body.decode("utf-16-be")
+        else:
+            txt = body.decode("utf-8")
+    except UnicodeDecodeError:
+        txt = body.decode("utf-8", "replace")
+    return txt.replace("\x00", " ").strip()
+
+
+def read_id3(path: Path | str) -> dict:
+    """Title/artist from an ID3v2.3/2.4 tag (Suno MP3 downloads carry one). Never raises."""
+    out: dict = {}
+    try:
+        with open(path, "rb") as f:
+            hdr = f.read(10)
+            if len(hdr) < 10 or not hdr.startswith(b"ID3") or hdr[3] not in (3, 4):
+                return out
+            size = (hdr[6] << 21) | (hdr[7] << 14) | (hdr[8] << 7) | hdr[9]
+            data = f.read(min(size, 1 << 20))
+        ver, i = hdr[3], 0
+        if hdr[5] & 0x40 and len(data) >= 4:  # extended header
+            ext = int.from_bytes(data[:4], "big")
+            i = (((data[0] << 21) | (data[1] << 14) | (data[2] << 7) | data[3]) if ver == 4 else ext + 4)
+        want = {b"TIT2": "title", b"TPE1": "artist"}
+        while i + 10 <= len(data):
+            fid = data[i:i + 4]
+            if not fid.strip(b"\x00"):
+                break
+            raw = data[i + 4:i + 8]
+            fsize = ((raw[0] << 21) | (raw[1] << 14) | (raw[2] << 7) | raw[3]) if ver == 4 else int.from_bytes(raw, "big")
+            if fsize <= 0:
+                break
+            if fid in want:
+                out[want[fid]] = _id3_text(data[i + 10:i + 10 + fsize])
+            i += 10 + fsize
+    except Exception:  # noqa: BLE001
+        pass
+    return {k: v for k, v in out.items() if v}
+
+
+def audio_duration(path: Path | str) -> float | None:
+    """Duration in seconds via soundfile, else ffmpeg's header probe. None when unknown."""
+    try:
+        import soundfile as sf
+
+        info = sf.info(str(path))
+        if info.frames > 0 and info.samplerate > 0:
+            return float(info.frames) / float(info.samplerate)
+    except Exception:
+        pass
+    import re as _re
+
+    for exe in ffmpeg_candidates():
+        try:
+            r = subprocess.run([exe, "-nostdin", "-hide_banner", "-i", str(path)], capture_output=True, timeout=30, **_no_window())
+        except Exception:
+            continue
+        m = _re.search(rb"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", r.stderr)
+        if m:
+            return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    return None
+
+
+def audio_info(paths: list[str]) -> list[dict]:
+    """[{path, name, durationSec, title?, artist?, format}] for the import screen's file-to-link matching."""
+    out = []
+    for p in paths or []:
+        pp = Path(p)
+        item: dict = {"path": str(p), "name": pp.stem}
+        if not pp.is_file():
+            item["error"] = "file not found"
+            out.append(item)
+            continue
+        item["format"] = (sniff_ext(pp) or pp.suffix.lower() or "").lstrip(".") or None
+        item["durationSec"] = audio_duration(pp)
+        item.update(read_id3(pp))
+        out.append(item)
+    return out

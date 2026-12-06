@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
+
+from .util import redact, register_secret
 
 log = logging.getLogger(__name__)
 
@@ -25,6 +28,73 @@ UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like 
 
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 _JWT = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$")
+
+
+# ------------------------------------------------------------------ errors shown to the user
+NO_TOKEN_MSG = (
+    "Suno only gives the song audio to signed-in users. Attach the MP3 you downloaded from Suno "
+    "(Download > MP3) to this link and import again, or paste a fresh Suno token in Settings > Suno token."
+)
+EXPIRED_MSG = (
+    "Your Suno sign-in has expired (Suno answered {status}). Suno tokens only last about an hour: copy a fresh "
+    "one from suno.com into Settings > Suno token, or attach the MP3 you downloaded from Suno to this link."
+)
+UNREACHABLE_MSG = (
+    "Can't reach Suno ({detail}). Check the internet connection or firewall and try again, or attach the MP3 "
+    "you downloaded from Suno and paste the lyrics."
+)
+
+
+class SunoError(RuntimeError):
+    code = "suno"
+
+    def __init__(self, message: str):
+        super().__init__(redact(message))
+
+
+class SunoNoToken(SunoError):
+    code = "suno-no-token"
+
+    def __init__(self, message: str = NO_TOKEN_MSG):
+        super().__init__(message)
+
+
+class SunoAuthExpired(SunoError):
+    code = "suno-token-expired"
+
+    def __init__(self, status: Any = 401):
+        super().__init__(EXPIRED_MSG.format(status=status))
+
+
+class SunoUnreachable(SunoError):
+    code = "suno-unreachable"
+
+    def __init__(self, detail: str = "network error"):
+        super().__init__(UNREACHABLE_MSG.format(detail=detail))
+
+
+def _is_network_error(e: BaseException) -> bool:
+    try:
+        import requests
+
+        if isinstance(e, (requests.ConnectionError, requests.Timeout)):
+            return True
+        if isinstance(e, requests.RequestException):  # HTTPError etc. are OSError subclasses too
+            return False
+    except Exception:  # pragma: no cover
+        pass
+    return isinstance(e, (ConnectionError, TimeoutError, OSError)) and not isinstance(e, FileNotFoundError)
+
+
+def _net_detail(e: BaseException) -> str:
+    name = e.__class__.__name__
+    return "timed out" if "Timeout" in name or isinstance(e, TimeoutError) else "no connection"
+
+
+def resolve_token(token: Optional[str]) -> Optional[str]:
+    """Token from the request / CLI, else the SUNO_TOKEN environment variable."""
+    t = (token or "").strip() or (os.environ.get("SUNO_TOKEN") or "").strip()
+    return t or None
 
 
 def parse_suno_id(url_or_id: str) -> Optional[str]:
@@ -315,16 +385,27 @@ class SunoClient:
         self.http = session or requests.Session()
         self.http.headers.setdefault("User-Agent", UA)
         self.timeout = timeout
+        token = resolve_token(token)
+        register_secret(token)
         self.jwt, self.client_cookie = normalize_token(token)
+        register_secret(self.jwt)
+        register_secret(self.client_cookie)
+        self.unreachable = False  # set when every metadata request failed at the network level
+
+    @property
+    def has_token(self) -> bool:
+        return bool(self.jwt or self.client_cookie)
 
     # --- auth -------------------------------------------------------------
     def _auth_headers(self) -> dict[str, str]:
         if not self.jwt and self.client_cookie:
             try:
                 self.jwt = self._jwt_from_clerk(self.client_cookie)
+                register_secret(self.jwt)
             except Exception as e:
                 log.warning("could not refresh Suno session from __client cookie: %s", e)
                 self.client_cookie = None
+                self._clerk_failed = True
         return {"Authorization": f"Bearer {self.jwt}"} if self.jwt else {}
 
     def _jwt_from_clerk(self, client: str) -> str:
@@ -352,9 +433,14 @@ class SunoClient:
         return jwt
 
     # --- clip -------------------------------------------------------------
-    def get_clip(self, clip_id: str) -> SunoClip:
+    def get_clip(self, clip_id: str, strict: bool = False) -> SunoClip:
+        """Clip metadata (works logged out for public and private songs). With strict=True, raise SunoError /
+        SunoUnreachable instead of returning bare CDN defaults when Suno gave nothing."""
         errors = []
-        for headers in ([self._auth_headers()] if self.jwt or self.client_cookie else []) + [{}]:
+        net_errors: list[BaseException] = []
+        attempts = 0
+        for headers in ([self._auth_headers()] if self.has_token else []) + [{}]:
+            attempts += 1
             try:
                 r = self.http.get(f"{API}/api/clip/{clip_id}", headers=headers, timeout=self.timeout)
                 if r.status_code == 200:
@@ -364,14 +450,26 @@ class SunoClient:
                 errors.append(f"clip api HTTP {r.status_code}")
             except Exception as e:
                 errors.append(f"clip api: {e}")
+                if _is_network_error(e):
+                    net_errors.append(e)
+        attempts += 1
         try:
             r = self.http.get(SONG_PAGE.format(id=clip_id), timeout=self.timeout)
             r.raise_for_status()
             clip = parse_song_page(r.text, clip_id)
-            return self._fill_defaults(clip)
+            if clip.title or clip.lyrics or not strict:
+                return self._fill_defaults(clip)
+            errors.append("song page had no song info")
         except Exception as e:
             errors.append(f"song page: {e}")
-        log.warning("Suno metadata unavailable (%s); using CDN defaults", "; ".join(errors))
+            if _is_network_error(e):
+                net_errors.append(e)
+        self.unreachable = len(net_errors) == attempts
+        log.warning("Suno metadata unavailable (%s)", "; ".join(errors))
+        if strict:
+            if self.unreachable:
+                raise SunoUnreachable(_net_detail(net_errors[-1]))
+            raise SunoError("Suno has no song at this link (deleted, or a playlist/profile link?)")
         return self._fill_defaults(SunoClip(id=clip_id))
 
     @staticmethod
@@ -417,10 +515,7 @@ class SunoClient:
         while True:
             r = self.http.get(url, headers=headers, timeout=self.timeout)
             if r.status_code in (401, 403):
-                raise RuntimeError(
-                    "Suno refused the download (sign-in expired). Copy a fresh __session value from suno.com "
-                    "into Settings > Suno token and try again."
-                )
+                raise SunoAuthExpired(r.status_code)
             r.raise_for_status()
             ctype = (r.headers.get("Content-Type") or "").lower()
             if "json" not in ctype:
@@ -439,19 +534,30 @@ class SunoClient:
         from .audio import looks_like_audio
 
         errors: list[str] = []
+        auth_error: Optional[SunoAuthExpired] = None
+        net_errors = 0
+        tries = 0
         candidates: list[tuple[str, Optional[dict]]] = []
-        if self.jwt or self.client_cookie:
+        if self.has_token:
+            tries += 1
             try:
                 u = self.official_download_url(clip.id)
                 if u:
                     hdr = self._auth_headers() if u.startswith(("https://suno.com", "https://studio-api")) else None
                     candidates.append((u, hdr))
+                elif getattr(self, "_clerk_failed", False):
+                    auth_error = SunoAuthExpired("401 while refreshing the session")
+            except SunoAuthExpired as e:
+                auth_error = e
+                errors.append(f"official download: {e}")
             except Exception as e:  # noqa: BLE001
                 errors.append(f"official download: {e}")
+                net_errors += _is_network_error(e)
         if clip.audio_url:
             candidates.append((clip.audio_url, None))
         candidates.append((CDN_AUDIO.format(id=clip.id), None))
         for u, hdr in dict((c[0], c) for c in candidates).values():
+            tries += 1
             try:
                 self.download(u, dest, progress, headers=hdr)
                 if not looks_like_audio(dest):
@@ -460,13 +566,15 @@ class SunoClient:
                 return dest
             except Exception as e:  # noqa: BLE001
                 errors.append(f"{u.split('?')[0]}: {e}")
+                net_errors += _is_network_error(e)
                 log.warning("audio download failed from %s: %s", u.split("?")[0], e)
-        if not (self.jwt or self.client_cookie):
-            raise RuntimeError(
-                "Suno only gives the song audio to signed-in users. Paste your Suno token in Settings, "
-                "or download the MP3 from Suno and import it as a file together with this link."
-            )
-        raise RuntimeError("could not download Suno audio: " + " | ".join(errors))
+        if tries and net_errors == tries:
+            raise SunoUnreachable("no connection")
+        if auth_error is not None:
+            raise auth_error
+        if not self.has_token:
+            raise SunoNoToken()
+        raise SunoError("could not download Suno audio: " + " | ".join(errors))
 
     # --- aligned lyrics -------------------------------------------------------
     def aligned_raw(self, clip_id: str) -> Optional[Any]:
@@ -512,3 +620,41 @@ def _find_download_url(data: Any) -> Optional[str]:
         if any(ext in u.split("?")[0].lower() for ext in (".mp3", ".wav", ".m4a")):
             return u
     return urls[0] if urls else None
+
+
+def clip_info(clip: SunoClip, url: str) -> dict:
+    return {
+        "url": url,
+        "id": clip.id,
+        "title": clip.title,
+        "artist": clip.artist,
+        "durationSec": clip.duration,
+        "coverUrl": clip.image_url or None,
+        "hasLyrics": bool((clip.lyrics or "").strip()),
+        "tags": clip.tags or None,
+    }
+
+
+def suno_info(urls: list[str], token: Optional[str] = None, session: Any = None, max_workers: int = 4) -> list[dict]:
+    """Metadata for several Suno links, in order: [{url, id, title, artist, durationSec, coverUrl, hasLyrics}]
+    or {url, id?, error, code} per link. Used by the import screen to match downloaded MP3s to links."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    client = SunoClient(token, session=session)
+
+    def one(u: str) -> dict:
+        cid = parse_suno_id(u)
+        if not cid:
+            return {"url": u, "error": "not a Suno song link", "code": "suno-bad-link"}
+        try:
+            return clip_info(client.get_clip(cid, strict=True), u)
+        except SunoError as e:
+            return {"url": u, "id": cid, "error": str(e), "code": e.code}
+        except Exception as e:  # noqa: BLE001
+            return {"url": u, "id": cid, "error": redact(e), "code": "suno"}
+
+    urls = [str(u) for u in urls or []]
+    if not urls:
+        return []
+    with ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(urls)))) as ex:
+        return list(ex.map(one, urls))

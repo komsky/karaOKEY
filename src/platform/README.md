@@ -36,3 +36,6 @@ Also used: `@tauri-apps/plugin-fs` `readDir`, `mkdir`, `copyFile` (adding folder
 -> W8: register `tauri-plugin-fs` with `fs:allow-read-dir`, `fs:allow-mkdir`, `fs:allow-copy-file` scoped to `**`;
 asset protocol enabled with scope `**` for `convertFileSrc`; drag-drop enabled on the window (default).
 Settings key `sunoToken` (if set) is passed to the analyzer `import` call.
+Optional `Platform.sunoInfo(urls)` / `audioInfo(paths)` (desktop only; analyzer `suno_info` / `audio_info`, with a
+direct Suno clip-API fallback in `suno.ts`) feed the import screen's file-to-link matching. An `ImportRequest` may carry
+both `sunoUrl` and `audioPath`: metadata from Suno, audio from the user's downloaded file.

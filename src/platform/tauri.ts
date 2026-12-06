@@ -6,8 +6,9 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { writeUltraStar } from "../chart";
 import type { SongEntry } from "../chart/types";
-import type { AnalyzerStatus, ImportProgress, ImportRequest, Platform } from "./types";
+import type { AnalyzerStatus, AudioFileInfo, ImportProgress, ImportRequest, Platform, SunoClipInfo } from "./types";
 import { basename, buildEntry, joinPath, pickChartFile, safeFolderName, sortEntries } from "./common";
+import { fetchSunoInfoDirect } from "./suno";
 
 /* ------------------------------------------------------------- small helpers */
 
@@ -190,6 +191,32 @@ export const tauriPlatform: Platform = {
     } finally {
       un();
     }
+  },
+
+  async sunoInfo(urls: string[]): Promise<SunoClipInfo[]> {
+    if (!urls.length) return [];
+    try {
+      const sunoToken = await tauriPlatform.getSetting<string>("sunoToken", "");
+      const res = await invoke<SunoClipInfo[]>("analyzer_call", {
+        method: "suno_info",
+        params: sunoToken ? { urls, sunoToken } : { urls },
+      });
+      if (Array.isArray(res)) return res;
+    } catch (e) {
+      console.warn("[platform/tauri] suno_info via analyzer failed, asking Suno directly", e);
+    }
+    return fetchSunoInfoDirect(urls);
+  },
+
+  async audioInfo(paths: string[]): Promise<AudioFileInfo[]> {
+    if (!paths.length) return [];
+    try {
+      const res = await invoke<AudioFileInfo[]>("analyzer_call", { method: "audio_info", params: { paths } });
+      if (Array.isArray(res)) return res;
+    } catch (e) {
+      console.warn("[platform/tauri] audio_info failed", e);
+    }
+    return paths.map((p) => ({ path: p, name: basename(p).replace(/\.[^.]+$/, "") }));
   },
 
   async repitch(entry, lines) {

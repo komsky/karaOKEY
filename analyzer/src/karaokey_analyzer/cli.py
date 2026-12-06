@@ -22,13 +22,16 @@ def main(argv: list[str] | None = None) -> int:
     dm = sub.add_parser("download-models")
     dm.add_argument("names", nargs="*")
     imp = sub.add_parser("import", help="import one song into a library folder")
-    imp.add_argument("--audio")
+    imp.add_argument("--audio", help="audio file; with --suno-url: your MP3/WAV downloaded from Suno (no token needed)")
     imp.add_argument("--vocals")
     imp.add_argument("--instrumental")
     imp.add_argument("--lyrics", help="lyrics .txt file")
     imp.add_argument("--out", required=True, help="library dir")
     imp.add_argument("--suno-url")
-    imp.add_argument("--suno-token", default=os.environ.get("SUNO_TOKEN"))
+    imp.add_argument("--suno-token", default=os.environ.get("SUNO_TOKEN"), help="Suno session token (default: $SUNO_TOKEN)")
+    si = sub.add_parser("suno-info", help="title/artist/duration for Suno links")
+    si.add_argument("urls", nargs="+")
+    si.add_argument("--suno-token", default=os.environ.get("SUNO_TOKEN"))
     imp.add_argument("--title")
     imp.add_argument("--artist")
     imp.add_argument("--language", choices=["en", "pl", "auto"], default="auto")
@@ -81,8 +84,14 @@ def main(argv: list[str] | None = None) -> int:
         try:
             emit(import_song(params, Job(params["jobId"], lambda e: None)))
         except Exception as e:
-            emit({"error": {"message": str(e)}})
+            from .util import redact
+
+            emit({"error": {"message": redact(str(e)), **({"code": e.code} if isinstance(getattr(e, "code", None), str) else {})}})
             return 1
+    elif args.cmd == "suno-info":
+        from .suno import suno_info
+
+        emit(suno_info(args.urls, args.suno_token))
     elif args.cmd == "repitch":
         from .repitch import repitch
 
