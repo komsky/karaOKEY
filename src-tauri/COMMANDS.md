@@ -29,9 +29,10 @@ Rust snake_case parameters). Errors reject with a plain string. Aligned with `sr
 | `analyzer_setup` | – | same shape as status (rejects on failure) | streams `analyzer-log` events; see below |
 | `analyzer_call` | `{ method, params }` | JSON-RPC `result` | rejects with `error.message`; no timeout (imports take minutes). Starts the sidecar on demand, restarts it if it died |
 | `analyzer_stop` | – | – | closes stdin, kills after 1.5 s |
-| `guest_server_start` | `{ port? }` | `{ urls: string[], port }` | LAN guest server on `0.0.0.0:<port>` (default 7878; if busy the next 10 ports, then any free port). Returns the running one if already started (unless another `port` is asked). `urls` = `http://<ip>:<port>/` per LAN IPv4 (default-route interface first, then 192.168.x, 10.x, 172.16.x; link-local/loopback skipped; `127.0.0.1` if none) |
+| `guest_server_start` | `{ port? }` | `{ urls: string[], port, micUrls: string[], httpsPort? }` | LAN guest server on `0.0.0.0:<port>` (default 7878; if busy the next 10 ports, then any free port). Returns the running one if already started (unless another `port` is asked). `urls` = `http://<ip>:<port>/` per LAN IPv4 (default-route interface first, then 192.168.x, 10.x, 172.16.x; link-local/loopback skipped; `127.0.0.1` if none). Also opens the HTTPS port for phone mics (port + 1, else the next 10, else any): `micUrls` = `https://<ip>:<httpsPort>/mic`, same order; empty / no `httpsPort` if the certificate could not be made |
 | `guest_server_stop` | – | – | closes the listener and every phone socket (also on app exit) |
-| `guest_server_status` | – | `{ urls, port } \| null` | |
+| `guest_server_status` | – | `{ urls, port, micUrls, httpsPort? } \| null` | |
+| `guest_mic_send` | `{ phoneId, msg }` | `boolean` | relay one JSON object to a phone mic's socket (`{type:"mic-ping", id, t0}`, `{type:"mic-status", player?, slotLabel?, rttMs?}`); false if that phone is not connected |
 | `guest_server_publish` | `{ value: GuestPublicState }` (object or JSON string) | – | snapshot phones see (`src/platform/types.ts`). Songs may carry `coverPath` (absolute): replaced by `cover: "/cover/<n>?k=<hash>"`, only those files are served. Pushed to every WS client |
 
 ## Events
@@ -42,18 +43,32 @@ Rust snake_case parameters). Errors reject with a plain string. Aligned with `sr
 - `guest-join` `{guestId, name}`, `guest-leave` `{guestId, name}` (last WebSocket of that guest closed),
   `guest-request` `{guestId, name, songId, requestId}` (songId checked against the published songs),
   `guest-reaction` `{guestId, name, kind: "clap"|"heart"|"fire"|"laugh"}` (max 5/s per guest), `guest-skip` `{guestId, name}`.
+- `phone-mic` — phone mics (payload = `PhoneMicEvent` in `src/platform/types.ts`): `{type:"join", phoneId, name, slot}` (every
+  `mic-hello`, phones repeat it every 5 s), `{type:"frames", phoneId, seq, frames:[{tPhone, hz, clarity, db}]}` (relayed as sent,
+  max 128 per batch), `{type:"pong", phoneId, id, t0, t1, t2}`, `{type:"leave", phoneId}` (that phone's socket closed).
 
 ## Guest server (`src/guests.rs`)
-- Plain HTTP/1.1 on std threads + `tungstenite` (no TLS, no ring) + `if-addrs`; connections are `Connection: close` except `/ws`.
+- HTTP/1.1 on std threads + `tungstenite` + `if-addrs`; connections are `Connection: close` except `/ws`.
+- HTTPS (phone as a mic; `getUserMedia` needs a secure context): a second listener with `rustls` (ring provider) and a self-signed
+  ECDSA cert made once by `rcgen` (`src/tls.rs`), stored in `<app data>/tls/cert.der|key.der|cert.pem` (`%LOCALAPPDATA%\KaraOKEY\tls`)
+  so phones accept the warning only once. SANs: `karaokey.local`, `localhost`, `127.0.0.1` + the LAN IPs at creation time. Serves
+  everything the HTTP port does plus `GET /mic` (`public/mic.html`, embedded, marker -> `window.KARAOKEY_SERVER=1`). On plain HTTP
+  `/mic` answers `302` to `https://<same host>:<httpsPort>/mic`. If the cert cannot be made, the guest server still starts without HTTPS.
 - Routes: `GET /` (also `/guest.html`) = `public/guest.html` embedded with `include_str!` (the marker
   `<!--KARAOKEY:SERVER-->` becomes `window.KARAOKEY_SERVER=1`), `GET /api/state`, `GET /api/ping`,
   `POST /api/join|request|reaction|skip` (JSON body `{guestId?, name?, songId?, kind?}` -> `{ok, ...}` or 400 `{ok:false, error}`),
   `GET /cover/<n>`, `GET /ws`.
 - WebSocket: server sends `{type:"state", state}` on connect and on every publish; client sends `{type:"join"|"request"|"reaction"|"skip", ...}`
   (guestId remembered per socket after join), server answers `{type:"ack", for, ok, rid?, guestId?, requestId?, error?}`.
+- Phone mic messages on `/ws` (any port): `mic-hello {phoneId, name, slot}` -> ack `{type:"ack", for:"mic-hello", ok, phoneId, name}` and
+  `phone-mic` join (the socket becomes that phone's: host messages via `guest_mic_send`, read poll drops to 4 ms so pings are not
+  delayed); `mic-frames {seq, frames}` and `mic-pong {id, t0, t1, t2}` are relayed without a reply. Pitch detection, clock sync and
+  interpolation are not done here: see `src/audio/remote-mic.ts`.
 - Names: control chars dropped, spaces collapsed, max 20 chars. Bodies max 64 KB, 96 sockets max.
 - Windows: the first bind on `0.0.0.0` triggers the Windows Defender Firewall prompt; the lobby tells the host to allow Private networks.
-- Tests: `cargo test guests` (ephemeral port: page, state + covers, POST actions, WS round-trip, stop frees the port).
+- Tests: `cargo test guests` (ephemeral port: page, state + covers, POST actions, WS round-trip, stop frees the port; HTTPS `/mic`
+  with the persisted cert + HTTP redirect, WSS phone-mic round trip with a test client that accepts the self-signed cert) and
+  `cargo test tls` (cert made once, reused, replaced when corrupt). Manual: `demo_server` (ignored test) also serves https://<ip>:7980/mic.
 
 ## Analyzer runtime
 - Bundled resources: `resources/analyzer/` (copy of `analyzer/` made by `scripts/prepare-resources.mjs`) and

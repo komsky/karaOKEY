@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { GUEST_CHANNEL, cleanGuestName, createWebGuests } from "./guests-web";
-import type { GuestEvent, GuestPublicState } from "./types";
+import { GUEST_CHANNEL, MIC_CHANNEL, cleanGuestName, cleanMicFrames, createWebGuests, createWebPhoneMics } from "./guests-web";
+import type { GuestEvent, GuestPublicState, PhoneMicEvent } from "./types";
 
 const STATE: GuestPublicState = {
   v: 1,
@@ -63,5 +63,39 @@ describe("web guest mock (BroadcastChannel)", () => {
     await until(() => events.some((e) => e.type === "reaction" && e.name === "Bob"));
     await host.stop();
     await until(() => p.got.some((m) => m.type === "closed"));
+  });
+
+  it("phone mic relay: hello, frames, pong, host send, bye", async () => {
+    const hub = createWebPhoneMics();
+    const events: PhoneMicEvent[] = [];
+    hub.onEvent((e) => events.push(e));
+    const ph = new BroadcastChannel(MIC_CHANNEL);
+    open.push(ph);
+    const got: Record<string, unknown>[] = [];
+    ph.onmessage = (e) => got.push(e.data);
+    const send = (m: object) => ph.postMessage({ dir: "p2h", phoneId: "pAnna1", ...m });
+    send({ type: "mic-frames", seq: 1, frames: [{ tPhone: 1, hz: 220 }] }); // before hello: ignored
+    expect(await hub.send("pAnna1", { type: "mic-ping", id: 1, t0: 5 })).toBe(false);
+    send({ type: "mic-hello", name: " Anna ", slot: 1 });
+    await until(() => events.some((e) => e.type === "join"));
+    expect(events).toEqual([{ type: "join", phoneId: "pAnna1", name: "Anna", slot: 1 }]);
+    expect(await hub.send("pAnna1", { type: "mic-ping", id: 1, t0: 5 })).toBe(true);
+    await until(() => got.some((m) => m.type === "mic-ping"));
+    expect(got.find((m) => m.type === "mic-ping")).toMatchObject({ dir: "h2p", to: "pAnna1", id: 1, t0: 5 });
+    send({ type: "mic-pong", id: 1, t0: 5, t1: 90, t2: 90.5 });
+    send({ type: "mic-frames", seq: 2, frames: [{ tPhone: 10, hz: 220, clarity: 0.95, db: -20 }] });
+    send({ type: "mic-bye" });
+    await until(() => events.some((e) => e.type === "leave"));
+    expect(events.slice(1)).toEqual([
+      { type: "pong", phoneId: "pAnna1", id: 1, t0: 5, t1: 90, t2: 90.5 },
+      { type: "frames", phoneId: "pAnna1", seq: 2, frames: [{ tPhone: 10, hz: 220, clarity: 0.95, db: -20 }] },
+      { type: "leave", phoneId: "pAnna1" },
+    ]);
+  });
+
+  it("checks mic frame batches like the Rust server", () => {
+    expect(cleanMicFrames([{ tPhone: 1, hz: -5 }, { hz: 3 }])).toEqual([{ tPhone: 1, hz: 0, clarity: 0, db: -120 }]);
+    expect(cleanMicFrames([1])).toBeUndefined();
+    expect(cleanMicFrames(Array.from({ length: 129 }, () => ({ tPhone: 1 })))).toBeUndefined();
   });
 });

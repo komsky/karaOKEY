@@ -26,6 +26,45 @@ function useQr(url?: string) {
   return src;
 }
 
+/** "Sing with your phone": QR for the HTTPS mic page + the certificate warning steps + connected phone mics. */
+function PhoneMicPanel() {
+  const g = useGuests();
+  const i = Math.max(0, g.info?.urls.indexOf(g.url ?? "") ?? 0);
+  const micUrl = g.info?.micUrls?.[i] ?? g.info?.micUrls?.[0];
+  const qr = useQr(micUrl);
+  if (!micUrl) return null;
+  return (
+    <div className="guestpanel__mic" role="group" aria-label="Phone mics">
+      <div className="guestpanel__micqr">{qr && <img src={qr} alt={`Phone mic page code: ${micUrl}`} />}</div>
+      <div className="guestpanel__micmain">
+        <span className="eyebrow">No mic? Use a phone</span>
+        <p className="guestpanel__scan">Sing with your phone</p>
+        <div className="guestpanel__url guestpanel__url--sm" data-testid="mic-url">
+          {micUrl}
+        </div>
+        {platform.kind === "tauri" ? (
+          <p className="guestpanel__hint muted" data-testid="mic-cert-note">
+            Your phone will warn about the certificate (it is this PC's own). Android Chrome: tap <strong>Advanced</strong> →{" "}
+            <strong>Proceed</strong>. iPhone Safari: tap <strong>Show Details</strong> → <strong>visit this website</strong>.
+          </p>
+        ) : (
+          <p className="guestpanel__hint muted">Browser preview: open this address in another tab to try a phone mic.</p>
+        )}
+      </div>
+      {g.phones.length > 0 && (
+        <ul className="guestchips guestpanel__phones" aria-label="Phone mics connected">
+          {g.phones.map((p) => (
+            <li key={p.phoneId} className={cx("guestchip", !p.online && "is-away")}>
+              {p.name}
+              {p.online && Number.isFinite(p.rttMs) ? <span className="guestchip__meta"> · {Math.round(p.rttMs)} ms</span> : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function GuestPanel() {
   const g = useGuests();
   const qr = useQr(g.running ? g.url : undefined);
@@ -95,6 +134,7 @@ export function GuestPanel() {
           </Button>
         </div>
       </div>
+      <PhoneMicPanel />
     </Card>
   );
 }

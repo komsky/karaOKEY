@@ -6,7 +6,7 @@ import { decodeText, writeUltraStar } from "../chart";
 import type { SongEntry } from "../chart/types";
 import type { AnalyzerStatus, ImportProgress, ImportRequest, Platform } from "./types";
 import { NO_ANALYZER, buildEntry, pickChartFile, safeFolderName, sortEntries } from "./common";
-import { createWebGuests } from "./guests-web";
+import { createWebGuests, createWebPhoneMics } from "./guests-web";
 import { createWebRecordings } from "./recordings-web";
 
 /* ------------------------------------------------------------- bundled fixtures */
@@ -336,5 +336,6 @@ export const webPlatform: Platform = {
     /* nothing to open in a browser */
   },
   guests: createWebGuests(),
+  phoneMics: createWebPhoneMics(),
   recordings: createWebRecordings(),
 };

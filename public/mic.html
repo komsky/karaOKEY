@@ -1,0 +1,1186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#0E0B1F" />
+<title>KaraOKEY · Sing with your phone</title>
+<!--KARAOKEY:SERVER-->
+<!--
+  KaraOKEY phone mic page. Self-contained (no CDN; pitchy is inlined by scripts/inline-pitchy.mjs).
+  Desktop: served over HTTPS by src-tauri/src/guests.rs at /mic (getUserMedia needs a secure context; the
+  server injects window.KARAOKEY_SERVER=1 -> WSS /ws). Web/dev mode: vite serves it at /mic.html and it talks
+  to the host tab over BroadcastChannel "karaokey-mics" (src/platform/guests-web.ts).
+
+  The phone detects pitch itself (same gating as src/audio/pitch.ts: RMS gate, pitchy clarity >= 0.9, octave-jump
+  hold, 5-frame median) and streams batches ~15/s: {type:"mic-frames", seq, frames:[{tPhone, hz, clarity, db}]}
+  with tPhone = performance.now() ms at the analysis window centre. The host answers clock-sync pings
+  {type:"mic-ping", id, t0} -> {type:"mic-pong", id, t0, t1, t2} (NTP style) and maps tPhone to song time.
+-->
+<style>
+  :root {
+    --bg: #0e0b1f; --bg2: #171233; --card: rgba(255, 255, 255, 0.06); --line: rgba(255, 255, 255, 0.1);
+    --p1: #ff3d8b; --p2: #3de0ff; --gold: #ffc53d; --ok: #7cf0a9; --text: #f4f1ff; --mute: #a59fc8;
+    --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif; --ui: "Inter", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); font: 16px/1.4 var(--ui); }
+  body {
+    background: radial-gradient(120% 60% at 0% 0%, rgba(255, 61, 139, 0.22), transparent 60%),
+      radial-gradient(120% 60% at 100% 10%, rgba(61, 224, 255, 0.16), transparent 60%), var(--bg);
+    background-attachment: fixed;
+  }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  .hidden { display: none !important; }
+  .wrap { max-width: 30rem; margin: 0 auto; padding: 1rem 1rem calc(1.5rem + env(safe-area-inset-bottom)); min-height: 100vh; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 0.6rem; padding: 0.4rem 0 0.8rem; }
+  .logo { font: 700 1.5rem/1 var(--display); letter-spacing: -0.02em; }
+  .logo b { color: var(--p1); }
+  .pill { margin-left: auto; font-size: 0.75rem; font-weight: 700; padding: 0.2rem 0.6rem; border-radius: 99rem; background: var(--card); color: var(--mute); white-space: nowrap; }
+  .pill.ok { color: var(--ok); } .pill.bad { color: var(--gold); }
+  section { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 1rem; }
+  h1 { font: 700 2.3rem/1.05 var(--display); margin: 0; letter-spacing: -0.03em; }
+  h1 span { background: linear-gradient(90deg, var(--p1), var(--gold)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  h2 { font: 700 1.5rem/1.1 var(--display); margin: 0; }
+  p { margin: 0; color: var(--mute); }
+  label.lbl { font-weight: 600; font-size: 0.9rem; color: var(--mute); }
+  .input { width: 100%; padding: 0.95rem 1rem; border-radius: 1rem; border: 2px solid var(--line); background: var(--bg2); font-size: 1.15rem; outline: none; }
+  .input:focus { border-color: var(--p2); }
+  .btn { border: 0; border-radius: 1.1rem; padding: 1rem 1.2rem; font-weight: 700; font-size: 1.05rem; background: var(--card); width: 100%; }
+  .btn.big { padding: 1.5rem 1.2rem; font-size: 1.35rem; background: linear-gradient(135deg, var(--p1), #ff6a5a); color: #fff; box-shadow: 0 0.5rem 2rem rgba(255, 61, 139, 0.4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .btn:disabled { opacity: 0.45; }
+  .slots { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.6rem; }
+  .slot { display: flex; align-items: center; gap: 0.8rem; text-align: left; border: 2px solid var(--line); background: var(--card); border-radius: 1rem; padding: 0.9rem 1rem; width: 100%; font-weight: 700; font-size: 1.1rem; }
+  .slot .dot { width: 1rem; height: 1rem; border-radius: 50%; flex: none; background: var(--mute); }
+  .slot small { display: block; color: var(--mute); font-weight: 500; font-size: 0.85rem; }
+  .slot.new { border-style: dashed; }
+  .err { color: var(--gold); font-weight: 600; }
+  /* live */
+  .who { text-align: center; color: var(--mute); font-weight: 600; }
+  .who b { color: var(--text); }
+  .note { text-align: center; font: 700 6.5rem/1 var(--display); letter-spacing: -0.04em; min-height: 6.5rem; transition: color 0.1s; }
+  .note.off { color: rgba(255, 255, 255, 0.18); }
+  .note sub { font-size: 2.2rem; vertical-align: baseline; color: var(--mute); margin-left: 0.2rem; }
+  .hz { text-align: center; color: var(--mute); font-variant-numeric: tabular-nums; min-height: 1.4em; }
+  .meter { height: 1.1rem; border-radius: 99rem; background: var(--card); overflow: hidden; border: 1px solid var(--line); }
+  .meter i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--ok), var(--gold) 75%, var(--p1)); border-radius: 99rem; transition: width 60ms linear; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+  .stat { background: var(--card); border-radius: 0.9rem; padding: 0.6rem 0.8rem; }
+  .stat span { display: block; font-size: 0.75rem; color: var(--mute); text-transform: uppercase; letter-spacing: 0.08em; font-weight: 700; }
+  .stat b { font: 700 1.15rem var(--display); font-variant-numeric: tabular-nums; }
+  .tip { font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">Kara<b>OK</b>EY</div>
+    <span id="status" class="pill" role="status" aria-live="polite">Connecting</span>
+  </header>
+
+  <section id="join" aria-label="Join as a singer">
+    <h1>Your phone is <span>the mic</span></h1>
+    <p>Sing into your phone; the TV scores you. Keep this page open while you sing.</p>
+    <label class="lbl" for="name">Your name</label>
+    <input id="name" class="input" maxlength="20" autocomplete="nickname" placeholder="e.g. Anna" />
+    <button id="joinBtn" class="btn big" disabled>Join as singer</button>
+    <p id="joinErr" class="err hidden" role="alert"></p>
+  </section>
+
+  <section id="pick" class="hidden" aria-label="Pick your player">
+    <h2>Which singer are you?</h2>
+    <p>Pick your spot on the TV, or join as a new singer.</p>
+    <ul id="slots" class="slots" aria-label="Player slots"></ul>
+  </section>
+
+  <section id="live" class="hidden" aria-label="Singing">
+    <p class="who" id="who"></p>
+    <div id="note" class="note off" aria-label="Current note">–</div>
+    <div id="hz" class="hz"></div>
+    <div class="meter" role="meter" aria-label="Mic level" aria-valuemin="-60" aria-valuemax="0" id="meterWrap"><i id="meter"></i></div>
+    <div class="stats">
+      <div class="stat"><span>Wi-Fi delay</span><b id="rtt">–</b></div>
+      <div class="stat"><span>Sent</span><b id="sent">0</b></div>
+    </div>
+    <p class="tip">Hold the phone like a mic, about a hand away from your mouth. The screen stays on while this page is open.</p>
+    <button id="leaveBtn" class="btn">Stop singing</button>
+  </section>
+</div>
+
+<script>
+// PITCHY:BEGIN generated by scripts/inline-pitchy.mjs from pitchy 4.1.0 + fft.js (both MIT licensed)
+(function () {
+var module = { exports: {} };
+'use strict';
+function FFT(size) {
+  this.size = size | 0;
+  if (this.size <= 1 || (this.size & (this.size - 1)) !== 0)
+    throw new Error('FFT size must be a power of two and bigger than 1');
+  this._csize = size << 1;
+  // NOTE: Use of `var` is intentional for old V8 versions
+  var table = new Array(this.size * 2);
+  for (var i = 0; i < table.length; i += 2) {
+    const angle = Math.PI * i / this.size;
+    table[i] = Math.cos(angle);
+    table[i + 1] = -Math.sin(angle);
+  }
+  this.table = table;
+  // Find size's power of two
+  var power = 0;
+  for (var t = 1; this.size > t; t <<= 1)
+    power++;
+  // Calculate initial step's width:
+  //   * If we are full radix-4 - it is 2x smaller to give inital len=8
+  //   * Otherwise it is the same as `power` to give len=4
+  this._width = power % 2 === 0 ? power - 1 : power;
+  // Pre-compute bit-reversal patterns
+  this._bitrev = new Array(1 << this._width);
+  for (var j = 0; j < this._bitrev.length; j++) {
+    this._bitrev[j] = 0;
+    for (var shift = 0; shift < this._width; shift += 2) {
+      var revShift = this._width - shift - 2;
+      this._bitrev[j] |= ((j >>> shift) & 3) << revShift;
+    }
+  }
+  this._out = null;
+  this._data = null;
+  this._inv = 0;
+}
+module.exports = FFT;
+FFT.prototype.fromComplexArray = function fromComplexArray(complex, storage) {
+  var res = storage || new Array(complex.length >>> 1);
+  for (var i = 0; i < complex.length; i += 2)
+    res[i >>> 1] = complex[i];
+  return res;
+};
+FFT.prototype.createComplexArray = function createComplexArray() {
+  const res = new Array(this._csize);
+  for (var i = 0; i < res.length; i++)
+    res[i] = 0;
+  return res;
+};
+FFT.prototype.toComplexArray = function toComplexArray(input, storage) {
+  var res = storage || this.createComplexArray();
+  for (var i = 0; i < res.length; i += 2) {
+    res[i] = input[i >>> 1];
+    res[i + 1] = 0;
+  }
+  return res;
+};
+FFT.prototype.completeSpectrum = function completeSpectrum(spectrum) {
+  var size = this._csize;
+  var half = size >>> 1;
+  for (var i = 2; i < half; i += 2) {
+    spectrum[size - i] = spectrum[i];
+    spectrum[size - i + 1] = -spectrum[i + 1];
+  }
+};
+FFT.prototype.transform = function transform(out, data) {
+  if (out === data)
+    throw new Error('Input and output buffers must be different');
+  this._out = out;
+  this._data = data;
+  this._inv = 0;
+  this._transform4();
+  this._out = null;
+  this._data = null;
+};
+FFT.prototype.realTransform = function realTransform(out, data) {
+  if (out === data)
+    throw new Error('Input and output buffers must be different');
+  this._out = out;
+  this._data = data;
+  this._inv = 0;
+  this._realTransform4();
+  this._out = null;
+  this._data = null;
+};
+FFT.prototype.inverseTransform = function inverseTransform(out, data) {
+  if (out === data)
+    throw new Error('Input and output buffers must be different');
+  this._out = out;
+  this._data = data;
+  this._inv = 1;
+  this._transform4();
+  for (var i = 0; i < out.length; i++)
+    out[i] /= this.size;
+  this._out = null;
+  this._data = null;
+};
+// radix-4 implementation
+//
+// NOTE: Uses of `var` are intentional for older V8 version that do not
+// support both `let compound assignments` and `const phi`
+FFT.prototype._transform4 = function _transform4() {
+  var out = this._out;
+  var size = this._csize;
+  // Initial step (permute and transform)
+  var width = this._width;
+  var step = 1 << width;
+  var len = (size / step) << 1;
+  var outOff;
+  var t;
+  var bitrev = this._bitrev;
+  if (len === 4) {
+    for (outOff = 0, t = 0; outOff < size; outOff += len, t++) {
+      const off = bitrev[t];
+      this._singleTransform2(outOff, off, step);
+    }
+  } else {
+    // len === 8
+    for (outOff = 0, t = 0; outOff < size; outOff += len, t++) {
+      const off = bitrev[t];
+      this._singleTransform4(outOff, off, step);
+    }
+  }
+  // Loop through steps in decreasing order
+  var inv = this._inv ? -1 : 1;
+  var table = this.table;
+  for (step >>= 2; step >= 2; step >>= 2) {
+    len = (size / step) << 1;
+    var quarterLen = len >>> 2;
+    // Loop through offsets in the data
+    for (outOff = 0; outOff < size; outOff += len) {
+      // Full case
+      var limit = outOff + quarterLen;
+      for (var i = outOff, k = 0; i < limit; i += 2, k += step) {
+        const A = i;
+        const B = A + quarterLen;
+        const C = B + quarterLen;
+        const D = C + quarterLen;
+        // Original values
+        const Ar = out[A];
+        const Ai = out[A + 1];
+        const Br = out[B];
+        const Bi = out[B + 1];
+        const Cr = out[C];
+        const Ci = out[C + 1];
+        const Dr = out[D];
+        const Di = out[D + 1];
+        // Middle values
+        const MAr = Ar;
+        const MAi = Ai;
+        const tableBr = table[k];
+        const tableBi = inv * table[k + 1];
+        const MBr = Br * tableBr - Bi * tableBi;
+        const MBi = Br * tableBi + Bi * tableBr;
+        const tableCr = table[2 * k];
+        const tableCi = inv * table[2 * k + 1];
+        const MCr = Cr * tableCr - Ci * tableCi;
+        const MCi = Cr * tableCi + Ci * tableCr;
+        const tableDr = table[3 * k];
+        const tableDi = inv * table[3 * k + 1];
+        const MDr = Dr * tableDr - Di * tableDi;
+        const MDi = Dr * tableDi + Di * tableDr;
+        // Pre-Final values
+        const T0r = MAr + MCr;
+        const T0i = MAi + MCi;
+        const T1r = MAr - MCr;
+        const T1i = MAi - MCi;
+        const T2r = MBr + MDr;
+        const T2i = MBi + MDi;
+        const T3r = inv * (MBr - MDr);
+        const T3i = inv * (MBi - MDi);
+        // Final values
+        const FAr = T0r + T2r;
+        const FAi = T0i + T2i;
+        const FCr = T0r - T2r;
+        const FCi = T0i - T2i;
+        const FBr = T1r + T3i;
+        const FBi = T1i - T3r;
+        const FDr = T1r - T3i;
+        const FDi = T1i + T3r;
+        out[A] = FAr;
+        out[A + 1] = FAi;
+        out[B] = FBr;
+        out[B + 1] = FBi;
+        out[C] = FCr;
+        out[C + 1] = FCi;
+        out[D] = FDr;
+        out[D + 1] = FDi;
+      }
+    }
+  }
+};
+// radix-2 implementation
+//
+// NOTE: Only called for len=4
+FFT.prototype._singleTransform2 = function _singleTransform2(outOff, off,
+                                                             step) {
+  const out = this._out;
+  const data = this._data;
+  const evenR = data[off];
+  const evenI = data[off + 1];
+  const oddR = data[off + step];
+  const oddI = data[off + step + 1];
+  const leftR = evenR + oddR;
+  const leftI = evenI + oddI;
+  const rightR = evenR - oddR;
+  const rightI = evenI - oddI;
+  out[outOff] = leftR;
+  out[outOff + 1] = leftI;
+  out[outOff + 2] = rightR;
+  out[outOff + 3] = rightI;
+};
+// radix-4
+//
+// NOTE: Only called for len=8
+FFT.prototype._singleTransform4 = function _singleTransform4(outOff, off,
+                                                             step) {
+  const out = this._out;
+  const data = this._data;
+  const inv = this._inv ? -1 : 1;
+  const step2 = step * 2;
+  const step3 = step * 3;
+  // Original values
+  const Ar = data[off];
+  const Ai = data[off + 1];
+  const Br = data[off + step];
+  const Bi = data[off + step + 1];
+  const Cr = data[off + step2];
+  const Ci = data[off + step2 + 1];
+  const Dr = data[off + step3];
+  const Di = data[off + step3 + 1];
+  // Pre-Final values
+  const T0r = Ar + Cr;
+  const T0i = Ai + Ci;
+  const T1r = Ar - Cr;
+  const T1i = Ai - Ci;
+  const T2r = Br + Dr;
+  const T2i = Bi + Di;
+  const T3r = inv * (Br - Dr);
+  const T3i = inv * (Bi - Di);
+  // Final values
+  const FAr = T0r + T2r;
+  const FAi = T0i + T2i;
+  const FBr = T1r + T3i;
+  const FBi = T1i - T3r;
+  const FCr = T0r - T2r;
+  const FCi = T0i - T2i;
+  const FDr = T1r - T3i;
+  const FDi = T1i + T3r;
+  out[outOff] = FAr;
+  out[outOff + 1] = FAi;
+  out[outOff + 2] = FBr;
+  out[outOff + 3] = FBi;
+  out[outOff + 4] = FCr;
+  out[outOff + 5] = FCi;
+  out[outOff + 6] = FDr;
+  out[outOff + 7] = FDi;
+};
+// Real input radix-4 implementation
+FFT.prototype._realTransform4 = function _realTransform4() {
+  var out = this._out;
+  var size = this._csize;
+  // Initial step (permute and transform)
+  var width = this._width;
+  var step = 1 << width;
+  var len = (size / step) << 1;
+  var outOff;
+  var t;
+  var bitrev = this._bitrev;
+  if (len === 4) {
+    for (outOff = 0, t = 0; outOff < size; outOff += len, t++) {
+      const off = bitrev[t];
+      this._singleRealTransform2(outOff, off >>> 1, step >>> 1);
+    }
+  } else {
+    // len === 8
+    for (outOff = 0, t = 0; outOff < size; outOff += len, t++) {
+      const off = bitrev[t];
+      this._singleRealTransform4(outOff, off >>> 1, step >>> 1);
+    }
+  }
+  // Loop through steps in decreasing order
+  var inv = this._inv ? -1 : 1;
+  var table = this.table;
+  for (step >>= 2; step >= 2; step >>= 2) {
+    len = (size / step) << 1;
+    var halfLen = len >>> 1;
+    var quarterLen = halfLen >>> 1;
+    var hquarterLen = quarterLen >>> 1;
+    // Loop through offsets in the data
+    for (outOff = 0; outOff < size; outOff += len) {
+      for (var i = 0, k = 0; i <= hquarterLen; i += 2, k += step) {
+        var A = outOff + i;
+        var B = A + quarterLen;
+        var C = B + quarterLen;
+        var D = C + quarterLen;
+        // Original values
+        var Ar = out[A];
+        var Ai = out[A + 1];
+        var Br = out[B];
+        var Bi = out[B + 1];
+        var Cr = out[C];
+        var Ci = out[C + 1];
+        var Dr = out[D];
+        var Di = out[D + 1];
+        // Middle values
+        var MAr = Ar;
+        var MAi = Ai;
+        var tableBr = table[k];
+        var tableBi = inv * table[k + 1];
+        var MBr = Br * tableBr - Bi * tableBi;
+        var MBi = Br * tableBi + Bi * tableBr;
+        var tableCr = table[2 * k];
+        var tableCi = inv * table[2 * k + 1];
+        var MCr = Cr * tableCr - Ci * tableCi;
+        var MCi = Cr * tableCi + Ci * tableCr;
+        var tableDr = table[3 * k];
+        var tableDi = inv * table[3 * k + 1];
+        var MDr = Dr * tableDr - Di * tableDi;
+        var MDi = Dr * tableDi + Di * tableDr;
+        // Pre-Final values
+        var T0r = MAr + MCr;
+        var T0i = MAi + MCi;
+        var T1r = MAr - MCr;
+        var T1i = MAi - MCi;
+        var T2r = MBr + MDr;
+        var T2i = MBi + MDi;
+        var T3r = inv * (MBr - MDr);
+        var T3i = inv * (MBi - MDi);
+        // Final values
+        var FAr = T0r + T2r;
+        var FAi = T0i + T2i;
+        var FBr = T1r + T3i;
+        var FBi = T1i - T3r;
+        out[A] = FAr;
+        out[A + 1] = FAi;
+        out[B] = FBr;
+        out[B + 1] = FBi;
+        // Output final middle point
+        if (i === 0) {
+          var FCr = T0r - T2r;
+          var FCi = T0i - T2i;
+          out[C] = FCr;
+          out[C + 1] = FCi;
+          continue;
+        }
+        // Do not overwrite ourselves
+        if (i === hquarterLen)
+          continue;
+        // In the flipped case:
+        // MAi = -MAi
+        // MBr=-MBi, MBi=-MBr
+        // MCr=-MCr
+        // MDr=MDi, MDi=MDr
+        var ST0r = T1r;
+        var ST0i = -T1i;
+        var ST1r = T0r;
+        var ST1i = -T0i;
+        var ST2r = -inv * T3i;
+        var ST2i = -inv * T3r;
+        var ST3r = -inv * T2i;
+        var ST3i = -inv * T2r;
+        var SFAr = ST0r + ST2r;
+        var SFAi = ST0i + ST2i;
+        var SFBr = ST1r + ST3i;
+        var SFBi = ST1i - ST3r;
+        var SA = outOff + quarterLen - i;
+        var SB = outOff + halfLen - i;
+        out[SA] = SFAr;
+        out[SA + 1] = SFAi;
+        out[SB] = SFBr;
+        out[SB + 1] = SFBi;
+      }
+    }
+  }
+};
+// radix-2 implementation
+//
+// NOTE: Only called for len=4
+FFT.prototype._singleRealTransform2 = function _singleRealTransform2(outOff,
+                                                                     off,
+                                                                     step) {
+  const out = this._out;
+  const data = this._data;
+  const evenR = data[off];
+  const oddR = data[off + step];
+  const leftR = evenR + oddR;
+  const rightR = evenR - oddR;
+  out[outOff] = leftR;
+  out[outOff + 1] = 0;
+  out[outOff + 2] = rightR;
+  out[outOff + 3] = 0;
+};
+// radix-4
+//
+// NOTE: Only called for len=8
+FFT.prototype._singleRealTransform4 = function _singleRealTransform4(outOff,
+                                                                     off,
+                                                                     step) {
+  const out = this._out;
+  const data = this._data;
+  const inv = this._inv ? -1 : 1;
+  const step2 = step * 2;
+  const step3 = step * 3;
+  // Original values
+  const Ar = data[off];
+  const Br = data[off + step];
+  const Cr = data[off + step2];
+  const Dr = data[off + step3];
+  // Pre-Final values
+  const T0r = Ar + Cr;
+  const T1r = Ar - Cr;
+  const T2r = Br + Dr;
+  const T3r = inv * (Br - Dr);
+  // Final values
+  const FAr = T0r + T2r;
+  const FBr = T1r;
+  const FBi = -T3r;
+  const FCr = T0r - T2r;
+  const FDr = T1r;
+  const FDi = T3r;
+  out[outOff] = FAr;
+  out[outOff + 1] = 0;
+  out[outOff + 2] = FBr;
+  out[outOff + 3] = FBi;
+  out[outOff + 4] = FCr;
+  out[outOff + 5] = 0;
+  out[outOff + 6] = FDr;
+  out[outOff + 7] = FDi;
+};
+
+var FFT = module.exports;
+
+class Autocorrelator {
+  _inputLength;
+  _fft;
+  _bufferSupplier;
+  _paddedInputBuffer;
+  _transformBuffer;
+  _inverseBuffer;
+  static forFloat32Array(inputLength) {
+    return new Autocorrelator(
+      inputLength,
+      (length) => new Float32Array(length),
+    );
+  }
+  static forFloat64Array(inputLength) {
+    return new Autocorrelator(
+      inputLength,
+      (length) => new Float64Array(length),
+    );
+  }
+  static forNumberArray(inputLength) {
+    return new Autocorrelator(inputLength, (length) => Array(length));
+  }
+  constructor(inputLength, bufferSupplier) {
+    if (inputLength < 1) {
+      throw new Error(`Input length must be at least one`);
+    }
+    this._inputLength = inputLength;
+    // We need to double the input length to get correct results, and the FFT
+    // algorithm we use requires a length that's a power of 2
+    this._fft = new FFT(ceilPow2(2 * inputLength));
+    this._bufferSupplier = bufferSupplier;
+    this._paddedInputBuffer = this._bufferSupplier(this._fft.size);
+    this._transformBuffer = this._bufferSupplier(2 * this._fft.size);
+    this._inverseBuffer = this._bufferSupplier(2 * this._fft.size);
+  }
+  get inputLength() {
+    return this._inputLength;
+  }
+  autocorrelate(input, output = this._bufferSupplier(input.length)) {
+    if (input.length !== this._inputLength) {
+      throw new Error(
+        `Input must have length ${this._inputLength} but had length ${input.length}`,
+      );
+    }
+    // Step 0: pad the input array with zeros
+    for (let i = 0; i < input.length; i++) {
+      this._paddedInputBuffer[i] = input[i];
+    }
+    for (let i = input.length; i < this._paddedInputBuffer.length; i++) {
+      this._paddedInputBuffer[i] = 0;
+    }
+    // Step 1: get the DFT of the input array
+    this._fft.realTransform(this._transformBuffer, this._paddedInputBuffer);
+    // We need to fill in the right half of the array too
+    this._fft.completeSpectrum(this._transformBuffer);
+    // Step 2: multiply each entry by its conjugate
+    const tb = this._transformBuffer;
+    for (let i = 0; i < tb.length; i += 2) {
+      tb[i] = tb[i] * tb[i] + tb[i + 1] * tb[i + 1];
+      tb[i + 1] = 0;
+    }
+    // Step 3: perform the inverse transform
+    this._fft.inverseTransform(this._inverseBuffer, this._transformBuffer);
+    // This last result (the inverse transform) contains the autocorrelation
+    // data, which is completely real
+    for (let i = 0; i < input.length; i++) {
+      output[i] = this._inverseBuffer[2 * i];
+    }
+    return output;
+  }
+}
+function getKeyMaximumIndices(input) {
+  // The indices of the key maxima
+   const keyIndices = [];
+  // Whether the last zero crossing found was positively sloped; equivalently,
+  // whether we're looking for a key maximum
+  let lookingForMaximum = false;
+  // The largest local maximum found so far
+  let max = -Infinity;
+  // The index of the largest local maximum so far
+  let maxIndex = -1;
+  for (let i = 1; i < input.length - 1; i++) {
+    if (input[i - 1] <= 0 && input[i] > 0) {
+      // Positively sloped zero crossing
+      lookingForMaximum = true;
+      maxIndex = i;
+      max = input[i];
+    } else if (input[i - 1] > 0 && input[i] <= 0) {
+      // Negatively sloped zero crossing
+      lookingForMaximum = false;
+      if (maxIndex !== -1) {
+        keyIndices.push(maxIndex);
+      }
+    } else if (lookingForMaximum && input[i] > max) {
+      max = input[i];
+      maxIndex = i;
+    }
+  }
+  return keyIndices;
+}
+function refineResultIndex(index, data) {
+  const [x0, x1, x2] = [index - 1, index, index + 1];
+  const [y0, y1, y2] = [data[x0], data[x1], data[x2]];
+  // The parabola going through the three data points can be written as
+  // y = y0(x - x1)(x - x2)/(x0 - x1)(x0 - x2)
+  //   + y1(x - x0)(x - x2)/(x1 - x0)(x1 - x2)
+  //   + y2(x - x0)(x - x1)/(x2 - x0)(x2 - x1)
+  // Given the definitions of x0, x1, and x2, we can simplify the denominators:
+  // y = y0(x - x1)(x - x2)/2
+  //   - y1(x - x0)(x - x2)
+  //   + y2(x - x0)(x - x1)/2
+  // We can expand this out and get the coefficients in standard form:
+  // a = y0/2 - y1 + y2/2
+  // b = -(y0/2)(x1 + x2) + y1(x0 + x2) - (y2/2)(x0 + x1)
+  // c = y0x1x2/2 - y1x0x2 + y2x0x1/2
+  // The index of the maximum is -b / 2a (by solving for x where the derivative
+  // is 0).
+  const a = y0 / 2 - y1 + y2 / 2;
+  const b = -(y0 / 2) * (x1 + x2) + y1 * (x0 + x2) - (y2 / 2) * (x0 + x1);
+  const c = (y0 * x1 * x2) / 2 - y1 * x0 * x2 + (y2 * x0 * x1) / 2;
+  const xMax = -b / (2 * a);
+  const yMax = a * xMax * xMax + b * xMax + c;
+  return [xMax, yMax];
+}
+class PitchDetector {
+  _autocorrelator;
+  _nsdfBuffer;
+  _clarityThreshold = 0.9;
+  _minVolumeAbsolute = 0.0;
+  _maxInputAmplitude = 1.0;
+  static forFloat32Array(inputLength) {
+    return new PitchDetector(inputLength, (length) => new Float32Array(length));
+  }
+  static forFloat64Array(inputLength) {
+    return new PitchDetector(inputLength, (length) => new Float64Array(length));
+  }
+  static forNumberArray(inputLength) {
+    return new PitchDetector(inputLength, (length) => Array(length));
+  }
+  constructor(inputLength, bufferSupplier) {
+    this._autocorrelator = new Autocorrelator(inputLength, bufferSupplier);
+    this._nsdfBuffer = bufferSupplier(inputLength);
+  }
+  get inputLength() {
+    return this._autocorrelator.inputLength;
+  }
+  set clarityThreshold(threshold) {
+    if (!Number.isFinite(threshold) || threshold <= 0 || threshold > 1) {
+      throw new Error("clarityThreshold must be a number in the range (0, 1]");
+    }
+    this._clarityThreshold = threshold;
+  }
+  set minVolumeAbsolute(volume) {
+    if (
+      !Number.isFinite(volume) ||
+      volume < 0 ||
+      volume > this._maxInputAmplitude
+    ) {
+      throw new Error(
+        `minVolumeAbsolute must be a number in the range [0, ${this._maxInputAmplitude}]`,
+      );
+    }
+    this._minVolumeAbsolute = volume;
+  }
+  set minVolumeDecibels(db) {
+    if (!Number.isFinite(db) || db > 0) {
+      throw new Error("minVolumeDecibels must be a number <= 0");
+    }
+    this._minVolumeAbsolute = this._maxInputAmplitude * 10 ** (db / 10);
+  }
+  set maxInputAmplitude(amplitude) {
+    if (!Number.isFinite(amplitude) || amplitude <= 0) {
+      throw new Error("maxInputAmplitude must be a number > 0");
+    }
+    this._maxInputAmplitude = amplitude;
+  }
+  findPitch(input, sampleRate) {
+    // If the highest key maximum is less than the minimum volume, we don't need
+    // to bother detecting the pitch, as the sample is too quiet.
+    if (this._belowMinimumVolume(input)) return [0, 0];
+    this._nsdf(input);
+    const keyMaximumIndices = getKeyMaximumIndices(this._nsdfBuffer);
+    if (keyMaximumIndices.length === 0) {
+      // No key maxima means that we either don't have enough data to analyze or
+      // that the data was flawed (such as an input array of zeroes)
+      return [0, 0];
+    }
+    // The highest key maximum
+    const nMax = Math.max(...keyMaximumIndices.map((i) => this._nsdfBuffer[i]));
+    // Following the paper, we return the pitch corresponding to the first key
+    // maximum higher than K * nMax. This is guaranteed not to be undefined, since
+    // we know of at least one key maximum satisfying this condition (whichever
+    // key maximum gave us nMax).
+    const resultIndex = keyMaximumIndices.find(
+      (i) => this._nsdfBuffer[i] >= this._clarityThreshold * nMax,
+    );
+    const [refinedResultIndex, clarity] = refineResultIndex(
+      // @ts-expect-error resultIndex is guaranteed to be defined
+      resultIndex,
+      this._nsdfBuffer,
+    );
+    // Due to floating point errors, the clarity may occasionally come out to be
+    // slightly over 1.0. We can avoid incorrect results by clamping the value.
+    return [sampleRate / refinedResultIndex, Math.min(clarity, 1.0)];
+  }
+  _belowMinimumVolume(input) {
+    if (this._minVolumeAbsolute === 0) return false;
+    let squareSum = 0;
+    for (let i = 0; i < input.length; i++) {
+      squareSum += input[i] ** 2;
+    }
+    return Math.sqrt(squareSum / input.length) < this._minVolumeAbsolute;
+  }
+  _nsdf(input) {
+    // The function r'(tau) is the autocorrelation
+    this._autocorrelator.autocorrelate(input, this._nsdfBuffer);
+    // The function m'(tau) (defined in equation (6)) can be computed starting
+    // with m'(0), which is equal to 2r'(0), and then iteratively modified to
+    // get m'(1), m'(2), etc. For example, to get m'(1), we take m'(0) and
+    // subtract x_0^2 and x_{W-1}^2. Then, to get m'(2), we take m'(1) and
+    // subtract x_1^2 and x_{W-2}^2, and further values are similar (see the
+    // note at the end of section 6 in the MPM paper).
+    //
+    // The resulting array values are 2 * r'(tau) / m'(tau). We use m below as
+    // the incremental value of m'.
+    let m = 2 * this._nsdfBuffer[0];
+     let i;
+    // As pointed out by issuefiler on GitHub, we can take advantage of the fact
+    // that m will never increase to avoid division by zero by ending this loop
+    // once m === 0. The rest of the array values after m becomes 0 will just be
+    // set to 0 themselves. We actually check for m > 0 rather than m === 0
+    // because there may be small floating-point errors that cause m to become
+    // negative rather than exactly 0.
+    for (i = 0; i < this._nsdfBuffer.length && m > 0; i++) {
+      this._nsdfBuffer[i] = (2 * this._nsdfBuffer[i]) / m;
+      m -= input[i] ** 2 + input[input.length - i - 1] ** 2;
+    }
+    // If there are any array values remaining, it means m === 0 for those
+    // values of tau, so we can just set them to 0
+    for (; i < this._nsdfBuffer.length; i++) {
+      this._nsdfBuffer[i] = 0;
+    }
+  }
+}
+function ceilPow2(v) {
+  // https://graphics.stanford.edu/~seander/bithacks.html#RoundUpPowerOf2
+  v--;
+  v |= v >> 1;
+  v |= v >> 2;
+  v |= v >> 4;
+  v |= v >> 8;
+  v |= v >> 16;
+  v++;
+  return v;
+}
+
+window.Pitchy = { PitchDetector: PitchDetector };
+})();
+// PITCHY:END
+</script>
+<script>
+(() => {
+  "use strict";
+  const SERVER = !!window.KARAOKEY_SERVER;
+  const store = SERVER ? localStorage : sessionStorage;
+  const $ = (id) => document.getElementById(id);
+  const NAMES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
+  const BATCH_MS = 66; // ~15 batches/s
+  const WINDOW = 2048;
+  const HOP = 1024;
+
+  let phoneId = store.getItem("karaokey.phoneId") || "";
+  if (!phoneId) {
+    phoneId = "p" + Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 6);
+    store.setItem("karaokey.phoneId", phoneId);
+  }
+  let name = store.getItem("karaokey.micName") || store.getItem("karaokey.guestName") || "";
+  let slot = -1;
+  let joined = false; // hello sent (re-sent on every reconnect)
+  let players = [];
+  let seq = 1;
+  let sent = 0;
+  let pending = [];
+
+  function setStatus(text, cls) {
+    const s = $("status");
+    s.textContent = text;
+    s.className = "pill " + (cls || "");
+  }
+  function show(id) {
+    for (const s of ["join", "pick", "live"]) $(s).classList.toggle("hidden", s !== id);
+  }
+
+  /* ---------------- transport: WSS (desktop) or BroadcastChannel (web preview) */
+  let ws = null;
+  let wsOpen = false;
+  let backoff = 400;
+  let bc = null;
+  let guestBc = null;
+
+  function send(msg) {
+    if (!SERVER) {
+      if (bc) bc.postMessage(Object.assign({ dir: "p2h", phoneId }, msg));
+      return true;
+    }
+    if (!wsOpen) return false;
+    ws.send(JSON.stringify(msg));
+    return true;
+  }
+  function hello() {
+    joined = true;
+    send({ type: "mic-hello", phoneId, name, slot });
+  }
+
+  function onMessage(m) {
+    if (!m || typeof m !== "object") return;
+    if (m.type === "mic-ping") {
+      // NTP-style: t1 = receive, t2 = send (phone clock)
+      const t1 = performance.now();
+      send({ type: "mic-pong", id: m.id, t0: m.t0, t1, t2: performance.now() });
+    } else if (m.type === "state") {
+      players = (m.state && m.state.players) || [];
+      if (!$("pick").classList.contains("hidden")) renderSlots();
+    } else if (m.type === "mic-status") {
+      if (typeof m.rttMs === "number") $("rtt").textContent = Math.round(m.rttMs) + " ms";
+      if (m.player) $("who").innerHTML = "";
+      if (m.player) $("who").append("Singing as ", Object.assign(document.createElement("b"), { textContent: m.player }), m.slotLabel ? " · " + m.slotLabel : "");
+    } else if (m.type === "ack" && m.for === "mic-hello") {
+      if (m.ok === false) setStatus(m.error || "Rejected", "bad");
+      else setStatus("Connected", "ok");
+    } else if (m.type === "closed") setStatus("TV closed guest access", "bad");
+  }
+
+  function connectWs() {
+    const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws";
+    try {
+      ws = new WebSocket(url);
+    } catch (e) {
+      return retry();
+    }
+    ws.onopen = () => {
+      wsOpen = true;
+      backoff = 400;
+      setStatus("Connected", "ok");
+      if (joined) hello();
+    };
+    ws.onmessage = (e) => {
+      try {
+        onMessage(JSON.parse(e.data));
+      } catch (err) {
+        /* ignore */
+      }
+    };
+    ws.onclose = () => {
+      const was = wsOpen;
+      wsOpen = false;
+      ws = null;
+      setStatus("Reconnecting", "bad");
+      if (was) backoff = 400;
+      retry();
+    };
+    ws.onerror = () => {};
+  }
+  function retry() {
+    setTimeout(() => {
+      if (!wsOpen && !ws) connectWs();
+    }, backoff);
+    backoff = Math.min(backoff * 2, 4000);
+  }
+
+  function connect() {
+    if (SERVER) return connectWs();
+    if (typeof BroadcastChannel === "undefined") return setStatus("Unsupported browser", "bad");
+    bc = new BroadcastChannel("karaokey-mics");
+    bc.onmessage = (e) => {
+      const m = e.data;
+      if (!m || m.dir !== "h2p" || (m.to && m.to !== phoneId)) return;
+      onMessage(m);
+    };
+    // the player list comes with the guest snapshot
+    guestBc = new BroadcastChannel("karaokey-guests");
+    guestBc.onmessage = (e) => {
+      const m = e.data;
+      if (m && m.dir === "h2g" && m.type === "state") onMessage(m);
+    };
+    guestBc.postMessage({ dir: "g2h", type: "hello", guestId: phoneId });
+    setStatus("Connected", "ok");
+    addEventListener("pagehide", () => bc.postMessage({ dir: "p2h", type: "mic-bye", phoneId }));
+  }
+
+  /* ---------------- pitch (mirrors src/audio/pitch.ts PitchDetectorCore) */
+  const hzToMidi = (hz) => (hz > 0 && isFinite(hz) ? 69 + 12 * Math.log2(hz / 440) : NaN);
+  const midiToHz = (m) => (isFinite(m) ? 440 * Math.pow(2, (m - 69) / 12) : 0);
+  function makeDetector(sampleRate) {
+    const det = window.Pitchy.PitchDetector.forFloat32Array(WINDOW);
+    det.minVolumeDecibels = -200;
+    const o = { clarity: 0.9, gate: -45, median: 5, minHz: 60, maxHz: 1500, hold: 3 };
+    let history = [];
+    let lastOut = NaN;
+    let jumps = 0;
+    return function process(buf) {
+      let s = 0;
+      for (let i = 0; i < buf.length; i++) s += buf[i] * buf[i];
+      const rms = Math.sqrt(s / buf.length);
+      const db = rms > 0 ? 20 * Math.log10(rms) : -Infinity;
+      let clarity = 0;
+      let midi = NaN;
+      if (db >= o.gate) {
+        const r = det.findPitch(buf, sampleRate);
+        clarity = isFinite(r[1]) ? r[1] : 0;
+        if (clarity >= o.clarity && r[0] >= o.minHz && r[0] <= o.maxHz) midi = hzToMidi(r[0]);
+      }
+      if (!isNaN(midi) && !isNaN(lastOut) && o.hold > 0) {
+        const d = midi - lastOut;
+        const oct = Math.round(d / 12);
+        if (oct !== 0 && Math.abs(d - oct * 12) < 1.5) {
+          jumps++;
+          if (jumps < o.hold) midi -= oct * 12;
+          else {
+            jumps = 0;
+            history = history.map((m) => (isNaN(m) ? m : m + oct * 12));
+          }
+        } else jumps = 0;
+      }
+      history.push(midi);
+      if (history.length > o.median) history.shift();
+      let out = NaN;
+      if (!isNaN(midi)) {
+        const v = history.filter((m) => !isNaN(m)).sort((a, b) => a - b);
+        out = v.length % 2 ? v[(v.length - 1) >> 1] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2;
+        lastOut = out;
+      } else if (history.every((m) => isNaN(m))) {
+        lastOut = NaN;
+        jumps = 0;
+      }
+      return { hz: midiToHz(out), midi: out, clarity, db };
+    };
+  }
+
+  /* ---------------- audio */
+  let ctx = null;
+  let stream = null;
+  let level = -100;
+  let lastMidi = NaN;
+
+  async function startAudio() {
+    if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
+      throw new Error("This page needs the secure link (https://...) shown on the TV.");
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    const AC = window.AudioContext || window.webkitAudioContext;
+    ctx = new AC();
+    if (ctx.state === "suspended") await ctx.resume().catch(() => {});
+    const src = ctx.createMediaStreamSource(stream);
+    const hp = ctx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 80;
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = 3500;
+    const proc = ctx.createScriptProcessor(HOP, 1, 1);
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    src.connect(hp).connect(lp).connect(proc).connect(mute).connect(ctx.destination);
+    const process = makeDetector(ctx.sampleRate);
+    const win = new Float32Array(WINDOW);
+    let filled = 0;
+    const halfMs = (WINDOW / 2 / ctx.sampleRate) * 1000;
+    proc.onaudioprocess = (e) => {
+      const input = e.inputBuffer.getChannelData(0);
+      const n = input.length;
+      win.copyWithin(0, n);
+      win.set(input, WINDOW - n);
+      filled = Math.min(WINDOW, filled + n);
+      if (filled < WINDOW) return;
+      const r = process(win);
+      const inLat = (ctx.baseLatency || 0) * 1000;
+      const tPhone = performance.now() - halfMs - inLat;
+      level = r.db;
+      lastMidi = r.midi;
+      pending.push({ tPhone: Math.round(tPhone * 10) / 10, hz: Math.round(r.hz * 100) / 100, clarity: Math.round(r.clarity * 1000) / 1000, db: Math.max(-120, Math.round(r.db * 10) / 10) });
+      if (pending.length > 96) pending.splice(0, pending.length - 96);
+    };
+    stream.getAudioTracks().forEach((t) => (t.onended = () => setStatus("Mic stopped", "bad")));
+  }
+
+  // heartbeat: a host that restarted (or missed the hello) learns about this phone again
+  setInterval(() => {
+    if (joined) send({ type: "mic-hello", phoneId, name, slot });
+  }, 5000);
+
+  setInterval(() => {
+    if (!joined || !pending.length) return;
+    if (SERVER && !wsOpen) {
+      pending = []; // offline: drop, the host treats the gap as silence
+      return;
+    }
+    const frames = pending;
+    pending = [];
+    if (send({ type: "mic-frames", seq: seq++, frames })) {
+      sent += frames.length;
+    }
+  }, BATCH_MS);
+
+  function draw() {
+    const pct = Math.max(0, Math.min(100, ((level + 60) / 60) * 100));
+    $("meter").style.width = pct + "%";
+    $("meterWrap").setAttribute("aria-valuenow", String(Math.round(Math.max(-60, level))));
+    const note = $("note");
+    if (isNaN(lastMidi)) {
+      note.className = "note off";
+      note.textContent = "–";
+      $("hz").textContent = "";
+    } else {
+      const m = Math.round(lastMidi);
+      note.className = "note";
+      note.textContent = NAMES[((m % 12) + 12) % 12];
+      const sub = document.createElement("sub");
+      sub.textContent = String(Math.floor(m / 12) - 1);
+      note.append(sub);
+      $("hz").textContent = Math.round(midiToHz(lastMidi)) + " Hz";
+    }
+    $("sent").textContent = String(sent);
+    requestAnimationFrame(draw);
+  }
+
+  /* ---------------- wake lock */
+  let lock = null;
+  async function keepAwake() {
+    try {
+      if (navigator.wakeLock && !lock && document.visibilityState === "visible") {
+        lock = await navigator.wakeLock.request("screen");
+        lock.addEventListener("release", () => (lock = null));
+      }
+    } catch (e) {
+      /* not supported / denied: fine */
+    }
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    if (joined) keepAwake();
+    if (ctx && ctx.state !== "running") ctx.resume().catch(() => {});
+    if (SERVER && !wsOpen && !ws) connectWs();
+  });
+
+  /* ---------------- UI */
+  function updateJoin() {
+    const n = $("name").value.trim();
+    $("joinBtn").disabled = !n;
+    $("joinBtn").textContent = n ? "Join as singer " + n : "Join as singer";
+  }
+  $("name").value = name;
+  $("name").addEventListener("input", updateJoin);
+  $("name").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !$("joinBtn").disabled) $("joinBtn").click();
+  });
+  updateJoin();
+
+  $("joinBtn").addEventListener("click", async () => {
+    name = $("name").value.trim().slice(0, 20);
+    if (!name) return;
+    store.setItem("karaokey.micName", name);
+    $("joinBtn").disabled = true;
+    $("joinErr").classList.add("hidden");
+    try {
+      await startAudio(); // inside the tap: iOS needs a gesture for the mic + AudioContext
+      keepAwake();
+      renderSlots();
+      show("pick");
+    } catch (e) {
+      const n = e && e.name;
+      $("joinErr").textContent =
+        n === "NotAllowedError" ? "Mic access was blocked. Allow the microphone for this page in your browser settings, then try again." : String((e && e.message) || e);
+      $("joinErr").classList.remove("hidden");
+      updateJoin();
+    }
+  });
+
+  function renderSlots() {
+    const ul = $("slots");
+    ul.textContent = "";
+    players.forEach((p, i) => {
+      const b = document.createElement("button");
+      b.className = "slot";
+      const dot = document.createElement("span");
+      dot.className = "dot";
+      if (p.color) dot.style.background = p.color;
+      const txt = document.createElement("span");
+      txt.append("Player " + (i + 1) + " · " + p.name);
+      if (p.phone) txt.append(Object.assign(document.createElement("small"), { textContent: "has a phone mic" }));
+      b.append(dot, txt);
+      b.setAttribute("aria-label", "Player " + (i + 1) + ", " + p.name);
+      b.onclick = () => pick(i);
+      const li = document.createElement("li");
+      li.append(b);
+      ul.append(li);
+    });
+    const b = document.createElement("button");
+    b.className = "slot new";
+    b.textContent = "+ New singer: " + name;
+    b.setAttribute("aria-label", "New singer " + name);
+    b.onclick = () => pick(-1);
+    const li = document.createElement("li");
+    li.append(b);
+    ul.append(li);
+  }
+
+  function pick(i) {
+    slot = i;
+    const label = i >= 0 && players[i] ? "Player " + (i + 1) : "";
+    $("who").textContent = "";
+    $("who").append("Singing as ", Object.assign(document.createElement("b"), { textContent: i >= 0 && players[i] ? players[i].name : name }), label ? " · " + label : "");
+    hello();
+    show("live");
+    requestAnimationFrame(draw);
+  }
+
+  $("leaveBtn").addEventListener("click", () => {
+    joined = false;
+    if (SERVER && ws) ws.close();
+    else if (bc) bc.postMessage({ dir: "p2h", type: "mic-bye", phoneId });
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    if (ctx) ctx.close().catch(() => {});
+    ctx = null;
+    stream = null;
+    if (lock) lock.release().catch(() => {});
+    setStatus("Stopped", "bad");
+    show("join");
+    updateJoin();
+  });
+
+  if (!window.isSecureContext && SERVER) {
+    $("joinErr").textContent = "Open the secure link (https://...) shown on the TV: phones only share the mic with secure pages.";
+    $("joinErr").classList.remove("hidden");
+  }
+  connect();
+})();
+</script>
+</body>
+</html>

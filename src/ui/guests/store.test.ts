@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { useParty } from "../../state/party";
 import { useLibraryStore } from "../../state/library";
-import { buildGuestState, handleGuestEvent, useGuests } from "./store";
+import { assignPhoneMic, buildGuestState, handleGuestEvent, useGuests } from "./store";
 import type { SongEntry } from "../../chart/types";
 
 const song = (id: string, title: string): SongEntry =>
@@ -56,5 +56,24 @@ describe("guest store", () => {
     handleGuestEvent({ type: "skip", guestId: "g2", name: "Bob" });
     expect(buildGuestState().skip?.votes).toBe(2);
     expect(buildGuestState().now?.title).toBe("Song A");
+  });
+
+  it("a phone mic takes the slot it picked, else its name's player, else a new singer", () => {
+    const party = useParty.getState();
+    const ann = party.addPlayer({ name: "Ann", micDeviceId: "usb1" });
+    party.addPlayer({ name: "Ben" });
+    expect(assignPhoneMic("pX1", "Somebody", 1).name).toBe("Ben");
+    expect(useParty.getState().players.map((p) => p.micDeviceId)).toEqual(["usb1", "phone:pX1"]);
+    // the same phone moves to Ann: Ben goes back to the default mic
+    expect(assignPhoneMic("pX1", "Somebody", -1).name).toBe("Ben"); // reconnect: keeps its player
+    expect(assignPhoneMic("pX1", "Somebody", 0).id).toBe(ann.id);
+    expect(useParty.getState().players.map((p) => p.micDeviceId)).toEqual(["phone:pX1", undefined]);
+    const c = assignPhoneMic("pY2", "Cleo", -1);
+    expect(c).toMatchObject({ name: "Cleo", micDeviceId: "phone:pY2", channel: 0 });
+    expect(buildGuestState().players).toEqual([
+      { name: "Ann", color: expect.any(String), phone: true },
+      { name: "Ben", color: expect.any(String) },
+      { name: "Cleo", color: expect.any(String), phone: true },
+    ]);
   });
 });

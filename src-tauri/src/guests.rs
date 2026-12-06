@@ -1,14 +1,19 @@
-//! "Guests join from their phones": a tiny LAN HTTP + WebSocket server (plain HTTP, std threads,
-//! `tungstenite` for WS framing, no TLS / no ring). Started on demand from the Party lobby.
+//! "Guests join from their phones": a tiny LAN HTTP + WebSocket server (std threads, `tungstenite`
+//! for WS framing). Started on demand from the Party lobby.
 //!
 //! Serves the self-contained phone page (`public/guest.html`, embedded), a JSON API and `/ws`.
 //! The host UI publishes a JSON snapshot (`guest_server_publish`) that phones read; phone actions
 //! become Tauri events (`guest-join`, `guest-leave`, `guest-request`, `guest-reaction`, `guest-skip`).
+//!
+//! "Phone as a mic": a second, HTTPS listener (self-signed cert, see `tls.rs`; `getUserMedia` needs a
+//! secure context) serves `public/mic.html` at `/mic` and the same `/ws` over WSS. The phone detects
+//! pitch itself and streams `mic-frames` batches; the server relays them (and clock-sync pongs) to the
+//! host as `phone-mic` events, and `guest_mic_send` relays host messages (pings) back to one phone.
 //! See COMMANDS.md ("Guest server").
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -23,9 +28,13 @@ use tungstenite::{Message, WebSocket};
 
 /// The phone page. The host build (`vite build`) also serves it at `/guest.html` for web/dev mode.
 const PAGE: &str = include_str!("../../public/guest.html");
+/// The phone mic page (HTTPS only). Web/dev mode serves it at `/mic.html`.
+const MIC_PAGE: &str = include_str!("../../public/mic.html");
 const PAGE_MARKER: &str = "<!--KARAOKEY:SERVER-->";
 
 pub const DEFAULT_PORT: u16 = 7878;
+/// Max frames in one `mic-frames` batch (phones send ~3 per batch at ~15 batches/s).
+const MAX_MIC_FRAMES: usize = 128;
 pub const REACTIONS: [&str; 4] = ["clap", "heart", "fire", "laugh"];
 const MAX_HEADER: usize = 16 * 1024;
 const MAX_BODY: usize = 64 * 1024;
@@ -54,6 +63,10 @@ struct Shared {
     published: RwLock<Published>,
     clients: Mutex<HashMap<u64, (Option<String>, mpsc::Sender<String>)>>,
     guests: Mutex<HashMap<String, Guest>>,
+    /// phone mics: phoneId -> (connection id, that socket's outbox)
+    phones: Mutex<HashMap<String, (u64, mpsc::Sender<String>)>>,
+    /// the HTTPS port (`/mic` redirects there), when TLS is on
+    https_port: Option<u16>,
     stop: AtomicBool,
     next_id: AtomicU64,
     emit: Emit,
@@ -62,7 +75,7 @@ struct Shared {
 pub struct GuestServer {
     shared: Arc<Shared>,
     port: u16,
-    thread: Option<JoinHandle<()>>,
+    threads: Vec<JoinHandle<()>>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -71,28 +84,73 @@ pub struct ServerInfo {
     /// `http://<lan-ip>:<port>/` for every LAN IPv4 address, best guess first
     pub urls: Vec<String>,
     pub port: u16,
+    /// `https://<lan-ip>:<https port>/mic` (phone as a mic), empty without TLS
+    pub mic_urls: Vec<String>,
+    pub https_port: Option<u16>,
+}
+
+/// Optional HTTPS listener for the phone mic page.
+pub struct HttpsOptions {
+    /// first port to try (default: HTTP port + 1; `0` = ephemeral)
+    pub port: Option<u16>,
+    pub config: Arc<rustls::ServerConfig>,
 }
 
 impl GuestServer {
     /// Bind `0.0.0.0:<port>` (default 7878; if busy, the next 10 ports, then any free port).
     /// `Some(0)` = ephemeral port (tests).
+    #[cfg_attr(not(test), allow(dead_code))] // plain HTTP only (tests); the app uses start_with
     pub fn start(port: Option<u16>, emit: Emit) -> io::Result<Self> {
+        Self::start_with(port, None, emit)
+    }
+
+    /// HTTP on `port` plus, with `https`, a TLS listener for the phone mic page (`/mic`, WSS `/ws`).
+    pub fn start_with(port: Option<u16>, https: Option<HttpsOptions>, emit: Emit) -> io::Result<Self> {
         let listener = bind(port.unwrap_or(DEFAULT_PORT))?;
         let port = listener.local_addr()?.port();
         listener.set_nonblocking(true)?;
+        let tls = match https {
+            Some(h) => {
+                let first = h.port.unwrap_or(if port == 0 { 0 } else { port.saturating_add(1) });
+                let l = if first == 0 { bind(0)? } else { bind_avoiding(first, port)? };
+                l.set_nonblocking(true)?;
+                Some((l, h.config))
+            }
+            None => None,
+        };
+        let https_port = match &tls {
+            Some((l, _)) => Some(l.local_addr()?.port()),
+            None => None,
+        };
         let shared = Arc::new(Shared {
             published: RwLock::new(Published { frame: state_frame(&json!({})), public: json!({}), ..Default::default() }),
             clients: Mutex::new(HashMap::new()),
             guests: Mutex::new(HashMap::new()),
+            phones: Mutex::new(HashMap::new()),
+            https_port,
             stop: AtomicBool::new(false),
             next_id: AtomicU64::new(1),
             emit,
         });
         let sh = shared.clone();
-        let thread = std::thread::Builder::new()
+        let mut threads = vec![std::thread::Builder::new()
             .name("guest-server".into())
-            .spawn(move || accept_loop(listener, sh))?;
-        Ok(Self { shared, port, thread: Some(thread) })
+            .spawn(move || accept_loop(listener, sh, None))?];
+        if let Some((l, cfg)) = tls {
+            let sh = shared.clone();
+            threads.push(std::thread::Builder::new().name("guest-server-tls".into()).spawn(move || accept_loop(l, sh, Some(cfg)))?);
+        }
+        Ok(Self { shared, port, threads })
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn https_port(&self) -> Option<u16> {
+        self.shared.https_port
+    }
+
+    /// Send one JSON message to a phone mic (by phoneId). false = that phone is not connected.
+    pub fn mic_send(&self, phone_id: &str, msg: &Value) -> bool {
+        self.shared.mic_send(phone_id, msg)
     }
 
     pub fn port(&self) -> u16 {
@@ -104,7 +162,11 @@ impl GuestServer {
         if urls.is_empty() {
             urls.push(format!("http://127.0.0.1:{}/", self.port));
         }
-        ServerInfo { urls, port: self.port }
+        let mic_urls = match self.shared.https_port {
+            Some(hp) => urls.iter().map(|u| https_url(u, hp)).collect(),
+            None => Vec::new(),
+        };
+        ServerInfo { urls, port: self.port, mic_urls, https_port: self.shared.https_port }
     }
 
     /// Replace the snapshot phones see and push it to every connected phone.
@@ -118,7 +180,7 @@ impl GuestServer {
 
     fn shutdown(&mut self) {
         self.shared.stop.store(true, Ordering::SeqCst);
-        if let Some(t) = self.thread.take() {
+        for t in self.threads.drain(..) {
             let _ = t.join();
         }
     }
@@ -143,6 +205,34 @@ fn bind(port: u16) -> io::Result<TcpListener> {
         }
     }
     TcpListener::bind((any, 0)).map_err(|e| last.unwrap_or(e))
+}
+
+/// Bind `first..first+10` (skipping `avoid`), then any free port.
+fn bind_avoiding(first: u16, avoid: u16) -> io::Result<TcpListener> {
+    let any = Ipv4Addr::UNSPECIFIED;
+    for p in first..first.saturating_add(11) {
+        if p == avoid {
+            continue;
+        }
+        if let Ok(l) = TcpListener::bind((any, p)) {
+            return Ok(l);
+        }
+    }
+    TcpListener::bind((any, 0))
+}
+
+/// `http://1.2.3.4:7878/` -> `https://1.2.3.4:<hp>/mic`
+fn https_url(http_url: &str, hp: u16) -> String {
+    let host = http_url.trim_start_matches("http://").split('/').next().unwrap_or("");
+    format!("https://{}:{hp}/mic", strip_port(host))
+}
+
+/// `host:port` -> `host` (IPv6 `[::1]:80` -> `[::1]`).
+fn strip_port(host: &str) -> &str {
+    match host.rfind(':') {
+        Some(i) if !host[i + 1..].is_empty() && host[i + 1..].bytes().all(|b| b.is_ascii_digit()) && !host.ends_with(']') => &host[..i],
+        _ => host,
+    }
 }
 
 /// LAN IPv4 addresses: private ranges first, the default-route interface first among those.
@@ -228,6 +318,75 @@ impl Shared {
 
     fn emit(&self, name: &str, payload: Value) {
         (self.emit)(name, payload);
+    }
+
+    fn mic_send(&self, phone_id: &str, msg: &Value) -> bool {
+        let Ok(mut p) = self.phones.lock() else { return false };
+        match p.get(phone_id) {
+            Some((_, tx)) if tx.send(msg.to_string()).is_ok() => true,
+            Some(_) => {
+                p.remove(phone_id);
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// One phone-mic message on socket `conn` (`mic-hello` | `mic-frames` | `mic-pong`), relayed to the
+    /// host as a `phone-mic` event. Returns the reply for `mic-hello`; frames and pongs get none.
+    fn mic_message(&self, conn: u64, tx: &mpsc::Sender<String>, phone: &mut Option<String>, kind: &str, msg: &Value) -> Option<Value> {
+        let num = |k: &str| msg.get(k).and_then(Value::as_f64).filter(|v| v.is_finite());
+        match kind {
+            "mic-hello" => {
+                let Some(id) = msg.get("phoneId").and_then(Value::as_str).filter(|g| valid_id(g)) else {
+                    return Some(json!({ "ok": false, "error": "Bad phone id" }));
+                };
+                let name = msg.get("name").and_then(Value::as_str).and_then(clean_name).unwrap_or_else(|| "Phone".into());
+                let slot = msg.get("slot").and_then(Value::as_i64).filter(|s| (-1..16).contains(s)).unwrap_or(-1);
+                if let Ok(mut p) = self.phones.lock() {
+                    p.insert(id.to_string(), (conn, tx.clone()));
+                }
+                *phone = Some(id.to_string());
+                self.emit("phone-mic", json!({ "type": "join", "phoneId": id, "name": name, "slot": slot }));
+                Some(json!({ "ok": true, "phoneId": id, "name": name }))
+            }
+            "mic-frames" => {
+                let id = phone.as_ref()?;
+                let frames = msg.get("frames").and_then(Value::as_array)?;
+                if frames.len() > MAX_MIC_FRAMES || !frames.iter().all(Value::is_object) {
+                    return None;
+                }
+                self.emit("phone-mic", json!({ "type": "frames", "phoneId": id, "seq": num("seq").unwrap_or(0.0), "frames": frames }));
+                None
+            }
+            "mic-pong" => {
+                let id = phone.as_ref()?;
+                let (Some(t0), Some(t1), Some(t2)) = (num("t0"), num("t1"), num("t2")) else { return None };
+                self.emit("phone-mic", json!({ "type": "pong", "phoneId": id, "id": msg.get("id").cloned().unwrap_or(Value::Null), "t0": t0, "t1": t1, "t2": t2 }));
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// A socket closed: if it was the phone's current socket, the phone mic left.
+    fn mic_closed(&self, conn: u64, phone: Option<String>) {
+        let Some(id) = phone else { return };
+        let gone = self
+            .phones
+            .lock()
+            .map(|mut p| {
+                if p.get(&id).is_some_and(|(c, _)| *c == conn) {
+                    p.remove(&id);
+                    true
+                } else {
+                    false
+                }
+            })
+            .unwrap_or(false);
+        if gone {
+            self.emit("phone-mic", json!({ "type": "leave", "phoneId": id }));
+        }
     }
 
     fn guest_name(&self, id: &str) -> Option<String> {
@@ -336,13 +495,49 @@ pub fn clean_name(s: &str) -> Option<String> {
 
 // ---------------------------------------------------------------- connections
 
-fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
+/// A connection: plain TCP or TLS over TCP.
+trait NetStream: Read + Write {
+    fn set_timeout(&self, d: Option<Duration>) -> io::Result<()>;
+}
+
+impl NetStream for TcpStream {
+    fn set_timeout(&self, d: Option<Duration>) -> io::Result<()> {
+        self.set_read_timeout(d)
+    }
+}
+
+type TlsStream = rustls::StreamOwned<rustls::ServerConnection, TcpStream>;
+
+impl NetStream for TlsStream {
+    fn set_timeout(&self, d: Option<Duration>) -> io::Result<()> {
+        self.sock.set_read_timeout(d)
+    }
+}
+
+fn accept_loop(listener: TcpListener, shared: Arc<Shared>, tls: Option<Arc<rustls::ServerConfig>>) {
     while !shared.stop.load(Ordering::SeqCst) {
         match listener.accept() {
-            Ok((stream, peer)) => {
+            Ok((stream, _peer)) => {
                 let sh = shared.clone();
+                let tls = tls.clone();
                 let _ = std::thread::Builder::new().name("guest-conn".into()).spawn(move || {
-                    let _ = handle_conn(stream, peer, sh);
+                    if stream.set_nonblocking(false).is_err() {
+                        return;
+                    }
+                    stream.set_nodelay(true).ok();
+                    match tls {
+                        None => {
+                            let mut s = stream;
+                            let _ = handle_conn(&mut s, false, sh);
+                        }
+                        Some(cfg) => {
+                            let Ok(conn) = rustls::ServerConnection::new(cfg) else { return };
+                            let mut s: TlsStream = rustls::StreamOwned::new(conn, stream);
+                            let _ = handle_conn(&mut s, true, sh);
+                            s.conn.send_close_notify();
+                            let _ = s.flush();
+                        }
+                    }
                 });
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(25)),
@@ -358,7 +553,7 @@ struct Req {
     body: Vec<u8>,
 }
 
-fn read_request(stream: &mut TcpStream) -> io::Result<Option<Req>> {
+fn read_request<S: Read>(stream: &mut S) -> io::Result<Option<Req>> {
     let mut buf = Vec::with_capacity(2048);
     let mut chunk = [0u8; 4096];
     let head_end = loop {
@@ -405,7 +600,7 @@ fn find(h: &[u8], n: &[u8]) -> Option<usize> {
     h.windows(n.len()).position(|w| w == n)
 }
 
-fn respond(stream: &mut TcpStream, status: &str, ctype: &str, extra: &str, body: &[u8]) -> io::Result<()> {
+fn respond<S: Write>(stream: &mut S, status: &str, ctype: &str, extra: &str, body: &[u8]) -> io::Result<()> {
     let head = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n{extra}\r\n",
         body.len()
@@ -415,14 +610,13 @@ fn respond(stream: &mut TcpStream, status: &str, ctype: &str, extra: &str, body:
     stream.flush()
 }
 
-fn respond_json(stream: &mut TcpStream, status: &str, v: &Value) -> io::Result<()> {
+fn respond_json<S: Write>(stream: &mut S, status: &str, v: &Value) -> io::Result<()> {
     respond(stream, status, "application/json; charset=utf-8", "Cache-Control: no-store\r\n", v.to_string().as_bytes())
 }
 
-fn handle_conn(mut stream: TcpStream, _peer: SocketAddr, shared: Arc<Shared>) -> io::Result<()> {
-    stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-    stream.set_nodelay(true).ok();
+fn handle_conn<S: NetStream>(stream: &mut S, secure: bool, shared: Arc<Shared>) -> io::Result<()> {
+    let mut stream = stream;
+    stream.set_timeout(Some(Duration::from_secs(10)))?;
     let Some(req) = read_request(&mut stream)? else {
         return respond(&mut stream, "400 Bad Request", "text/plain", "", b"bad request");
     };
@@ -431,6 +625,19 @@ fn handle_conn(mut stream: TcpStream, _peer: SocketAddr, shared: Arc<Shared>) ->
     let is_ws = req.headers.get("upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
     match (req.method.as_str(), path.as_str()) {
         ("GET", "/ws") if is_ws => ws_session(stream, &req, shared),
+        ("GET" | "HEAD", "/mic" | "/mic.html") if secure => {
+            let page = MIC_PAGE.replacen(PAGE_MARKER, "<script>window.KARAOKEY_SERVER=1</script>", 1);
+            respond(&mut stream, "200 OK", "text/html; charset=utf-8", "Cache-Control: no-cache\r\n", page.as_bytes())
+        }
+        ("GET" | "HEAD", "/mic" | "/mic.html") => match shared.https_port {
+            // plain HTTP -> the secure port (getUserMedia needs it)
+            Some(hp) => {
+                let host = req.headers.get("host").map(String::as_str).unwrap_or("127.0.0.1");
+                let to = format!("https://{}:{hp}/mic", strip_port(host));
+                respond(&mut stream, "302 Found", "text/plain", &format!("Location: {to}\r\nCache-Control: no-store\r\n"), to.as_bytes())
+            }
+            None => respond(&mut stream, "503 Service Unavailable", "text/plain; charset=utf-8", "", b"Phone mics need the secure (HTTPS) server, which is not running."),
+        },
         ("GET" | "HEAD", "/" | "/guest" | "/guest.html" | "/index.html") => {
             let page = PAGE.replacen(PAGE_MARKER, "<script>window.KARAOKEY_SERVER=1</script>", 1);
             respond(&mut stream, "200 OK", "text/html; charset=utf-8", "Cache-Control: no-cache\r\n", page.as_bytes())
@@ -472,7 +679,7 @@ fn handle_conn(mut stream: TcpStream, _peer: SocketAddr, shared: Arc<Shared>) ->
     }
 }
 
-fn ws_session(mut stream: TcpStream, req: &Req, shared: Arc<Shared>) -> io::Result<()> {
+fn ws_session<S: NetStream>(mut stream: &mut S, req: &Req, shared: Arc<Shared>) -> io::Result<()> {
     let Some(key) = req.headers.get("sec-websocket-key") else {
         return respond(&mut stream, "400 Bad Request", "text/plain", "", b"missing key");
     };
@@ -485,14 +692,15 @@ fn ws_session(mut stream: TcpStream, req: &Req, shared: Arc<Shared>) -> io::Resu
             .as_bytes(),
     )?;
     stream.flush()?;
-    stream.set_read_timeout(Some(Duration::from_millis(60)))?;
+    stream.set_timeout(Some(Duration::from_millis(30)))?;
     let cfg = WebSocketConfig::default().max_message_size(Some(MAX_BODY)).max_frame_size(Some(MAX_BODY));
     let mut ws = WebSocket::from_raw_socket(stream, Role::Server, Some(cfg));
     let (tx, rx) = mpsc::channel::<String>();
     let conn = shared.next_id.fetch_add(1, Ordering::SeqCst);
     if let Ok(mut c) = shared.clients.lock() {
-        c.insert(conn, (None, tx));
+        c.insert(conn, (None, tx.clone()));
     }
+    let mut phone: Option<String> = None;
     // current snapshot right away
     let first = shared.published.read().map(|p| p.frame.clone()).unwrap_or_default();
     let _ = ws.send(Message::text(first));
@@ -504,10 +712,35 @@ fn ws_session(mut stream: TcpStream, req: &Req, shared: Arc<Shared>) -> io::Resu
             let _ = ws.flush();
             break;
         }
+        // outbox first (host -> phone clock-sync pings must not wait behind a read)
+        while let Ok(frame) = rx.try_recv() {
+            if ws.send(Message::text(frame)).is_err() {
+                break 'outer;
+            }
+        }
         match ws.read() {
             Ok(Message::Text(t)) => {
                 let msg: Value = serde_json::from_str(t.as_str()).unwrap_or(Value::Null);
                 let kind = msg.get("type").and_then(Value::as_str).unwrap_or("").to_string();
+                if kind.starts_with("mic-") {
+                    let was_phone = phone.is_some();
+                    let reply = shared.mic_message(conn, &tx, &mut phone, &kind, &msg);
+                    if !was_phone && phone.is_some() {
+                        // phone mics: poll the outbox often so ping latency stays small and symmetric
+                        let _ = ws.get_ref().set_timeout(Some(Duration::from_millis(4)));
+                    }
+                    if let Some(mut r) = reply {
+                        r["type"] = json!("ack");
+                        r["for"] = json!(kind);
+                        if let Some(rid) = msg.get("rid") {
+                            r["rid"] = rid.clone();
+                        }
+                        if ws.send(Message::text(r.to_string())).is_err() {
+                            break;
+                        }
+                    }
+                    continue;
+                }
                 let mut msg = msg;
                 if let (Some(g), Some(obj)) = (&guest, msg.as_object_mut()) {
                     obj.entry("guestId").or_insert_with(|| Value::String(g.clone()));
@@ -541,11 +774,6 @@ fn ws_session(mut stream: TcpStream, req: &Req, shared: Arc<Shared>) -> io::Resu
             Err(tungstenite::Error::Io(e)) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
             Err(_) => break,
         }
-        while let Ok(frame) = rx.try_recv() {
-            if ws.send(Message::text(frame)).is_err() {
-                break 'outer;
-            }
-        }
         if last_ping.elapsed() > Duration::from_secs(20) {
             last_ping = Instant::now();
             if ws.send(Message::Ping(Vec::new().into())).is_err() {
@@ -553,6 +781,7 @@ fn ws_session(mut stream: TcpStream, req: &Req, shared: Arc<Shared>) -> io::Resu
             }
         }
     }
+    shared.mic_closed(conn, phone);
     let remaining = shared.clients.lock().map(|mut c| {
         c.remove(&conn);
         guest.as_ref().map(|g| c.values().filter(|(x, _)| x.as_ref() == Some(g)).count()).unwrap_or(1)
@@ -591,10 +820,17 @@ pub fn guest_server_start(app: tauri::AppHandle, state: tauri::State<GuestState>
     if let Some(old) = slot.take() {
         old.stop();
     }
+    // HTTPS for phone mics: self-signed cert persisted in <app data>/tls. Failure only disables phone mics.
+    let https = crate::paths::app_data_root(&app)
+        .map_err(|e| e.to_string())
+        .and_then(|root| crate::tls::load_or_create(&root.join("tls"), &lan_ipv4()).map_err(|e| e.to_string()))
+        .map_err(|e| eprintln!("[guests] no HTTPS for phone mics: {e}"))
+        .ok()
+        .map(|config| HttpsOptions { port: None, config });
     let emit: Emit = Arc::new(move |name: &str, payload: Value| {
         let _ = app.emit(name, payload);
     });
-    let srv = GuestServer::start(port, emit).map_err(|e| format!("Could not open the guest server: {e}"))?;
+    let srv = GuestServer::start_with(port, https, emit).map_err(|e| format!("Could not open the guest server: {e}"))?;
     let info = srv.info();
     *slot = Some(srv);
     Ok(info)
@@ -625,6 +861,16 @@ pub fn guest_server_publish(state: tauri::State<GuestState>, value: Value) -> Re
         srv.publish(v);
     }
     Ok(())
+}
+
+/// Relay one JSON message (`{type: "mic-ping", id, t0}` / `{type: "mic-status", ...}`) to a phone mic.
+/// Returns false when that phone is not connected.
+#[tauri::command]
+pub fn guest_mic_send(state: tauri::State<GuestState>, phone_id: String, msg: Value) -> Result<bool, String> {
+    if !msg.is_object() {
+        return Err("msg must be a JSON object".into());
+    }
+    Ok(state.0.lock().map_err(|e| e.to_string())?.as_ref().is_some_and(|srv| srv.mic_send(&phone_id, &msg)))
 }
 
 // ---------------------------------------------------------------- tests
@@ -754,7 +1000,7 @@ mod tests {
         let port = srv.port();
         srv.publish(sample_state(""));
         let (mut ws, _) = tungstenite::connect(format!("ws://127.0.0.1:{port}/ws")).expect("ws connect");
-        let mut read_json = |ws: &mut WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>| -> Value {
+        let read_json = |ws: &mut WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>| -> Value {
             loop {
                 match ws.read().expect("ws read") {
                     Message::Text(t) => return serde_json::from_str(t.as_str()).unwrap(),
@@ -802,6 +1048,183 @@ mod tests {
         srv.stop();
     }
 
+    // ------------------------------------------------ HTTPS / WSS (phone as a mic)
+
+    /// Test client that accepts the self-signed cert (signatures are still checked).
+    #[derive(Debug)]
+    struct AcceptAny(Arc<rustls::crypto::CryptoProvider>);
+
+    impl rustls::client::danger::ServerCertVerifier for AcceptAny {
+        fn verify_server_cert(
+            &self,
+            _: &rustls::pki_types::CertificateDer<'_>,
+            _: &[rustls::pki_types::CertificateDer<'_>],
+            _: &rustls::pki_types::ServerName<'_>,
+            _: &[u8],
+            _: rustls::pki_types::UnixTime,
+        ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+            Ok(rustls::client::danger::ServerCertVerified::assertion())
+        }
+        fn verify_tls12_signature(
+            &self,
+            m: &[u8],
+            c: &rustls::pki_types::CertificateDer<'_>,
+            d: &rustls::DigitallySignedStruct,
+        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            rustls::crypto::verify_tls12_signature(m, c, d, &self.0.signature_verification_algorithms)
+        }
+        fn verify_tls13_signature(
+            &self,
+            m: &[u8],
+            c: &rustls::pki_types::CertificateDer<'_>,
+            d: &rustls::DigitallySignedStruct,
+        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            rustls::crypto::verify_tls13_signature(m, c, d, &self.0.signature_verification_algorithms)
+        }
+        fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+            self.0.signature_verification_algorithms.supported_schemes()
+        }
+    }
+
+    type ClientTls = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
+
+    fn tls_connect(port: u16) -> ClientTls {
+        let provider = crate::tls::provider();
+        let cfg = rustls::ClientConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(AcceptAny(provider)))
+            .with_no_client_auth();
+        let conn = rustls::ClientConnection::new(Arc::new(cfg), "localhost".try_into().unwrap()).unwrap();
+        let tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        rustls::StreamOwned::new(conn, tcp)
+    }
+
+    fn tls_server(dir: &std::path::Path) -> (GuestServer, Receiver<(String, Value)>) {
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let emit: Emit = Arc::new(move |n: &str, v: Value| {
+            let _ = tx.lock().unwrap().send((n.to_string(), v));
+        });
+        let config = crate::tls::load_or_create(dir, &[]).expect("cert");
+        let srv = GuestServer::start_with(Some(0), Some(HttpsOptions { port: Some(0), config }), emit).expect("start");
+        (srv, rx)
+    }
+
+    #[test]
+    fn https_serves_mic_page_with_the_persisted_cert_and_http_redirects() {
+        let dir = std::env::temp_dir().join(format!("karaokey-mic-https-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (srv, _rx) = tls_server(&dir);
+        let hp = srv.https_port().expect("https port");
+        assert_ne!(hp, srv.port());
+        let info = srv.info();
+        assert!(info.mic_urls[0].starts_with("https://") && info.mic_urls[0].ends_with(&format!(":{hp}/mic")), "{info:?}");
+
+        let mut s = tls_connect(hp);
+        write!(s, "GET /mic HTTP/1.1\r\nHost: localhost:{hp}\r\n\r\n").unwrap();
+        s.flush().unwrap();
+        let mut out = Vec::new();
+        let _ = s.read_to_end(&mut out); // close_notify or EOF
+        let text = String::from_utf8_lossy(&out);
+        assert!(text.starts_with("HTTP/1.1 200"), "{}", &text[..text.len().min(200)]);
+        assert!(text.contains("window.KARAOKEY_SERVER=1"));
+        assert!(text.contains("PITCHY:BEGIN") && text.contains("window.Pitchy"), "pitchy is inlined");
+        // the cert the phone sees is the one persisted in the app data dir
+        let peer = s.conn.peer_certificates().expect("peer cert")[0].to_vec();
+        assert_eq!(peer, std::fs::read(dir.join("cert.der")).unwrap());
+
+        // plain HTTP: /mic redirects to the secure port, the guest page stays on HTTP
+        let mut h = TcpStream::connect(("127.0.0.1", srv.port())).unwrap();
+        h.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(h, "GET /mic HTTP/1.1\r\nHost: 192.168.1.20:{}\r\n\r\n", srv.port()).unwrap();
+        let mut out = Vec::new();
+        h.read_to_end(&mut out).unwrap();
+        let text = String::from_utf8_lossy(&out);
+        assert!(text.starts_with("HTTP/1.1 302"), "{text}");
+        assert!(text.contains(&format!("Location: https://192.168.1.20:{hp}/mic\r\n")), "{text}");
+        assert_eq!(http(srv.port(), "GET", "/", None).0, 200);
+        srv.stop();
+
+        // restart: same cert
+        let (srv, _rx) = tls_server(&dir);
+        let mut s = tls_connect(srv.https_port().unwrap());
+        write!(s, "GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        let mut out = Vec::new();
+        let _ = s.read_to_end(&mut out);
+        assert!(String::from_utf8_lossy(&out).contains("karaokey"));
+        assert_eq!(s.conn.peer_certificates().unwrap()[0].to_vec(), std::fs::read(dir.join("cert.der")).unwrap());
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wss_phone_mic_round_trip() {
+        let dir = std::env::temp_dir().join(format!("karaokey-mic-wss-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (srv, rx) = tls_server(&dir);
+        let hp = srv.https_port().unwrap();
+        let (mut ws, _) = tungstenite::client(format!("wss://localhost:{hp}/ws"), tls_connect(hp)).expect("wss handshake");
+        let read_json = |ws: &mut WebSocket<ClientTls>| -> Value {
+            loop {
+                match ws.read().expect("wss read") {
+                    Message::Text(t) => return serde_json::from_str(t.as_str()).unwrap(),
+                    _ => continue,
+                }
+            }
+        };
+        assert_eq!(read_json(&mut ws)["type"], "state");
+
+        // not joined yet: frames are ignored, the host cannot reach the phone
+        ws.send(Message::text(json!({ "type": "mic-frames", "seq": 1, "frames": [{ "tPhone": 1.0, "hz": 220.0 }] }).to_string())).unwrap();
+        assert!(!srv.mic_send("pAnna1234", &json!({ "type": "mic-ping" })));
+
+        ws.send(Message::text(json!({ "type": "mic-hello", "phoneId": "pAnna1234", "name": " Anna ", "slot": 1, "rid": 7 }).to_string())).unwrap();
+        let ack = read_json(&mut ws);
+        assert_eq!((ack["type"].as_str(), ack["for"].as_str(), ack["ok"].as_bool(), ack["rid"].as_i64()), (Some("ack"), Some("mic-hello"), Some(true), Some(7)));
+        let join = next_event(&rx, "phone-mic");
+        assert_eq!(join, json!({ "type": "join", "phoneId": "pAnna1234", "name": "Anna", "slot": 1 }));
+
+        // host -> phone ping, phone -> host pong
+        assert!(srv.mic_send("pAnna1234", &json!({ "type": "mic-ping", "id": 3, "t0": 1000.5 })));
+        let ping = read_json(&mut ws);
+        assert_eq!(ping["type"], "mic-ping");
+        assert_eq!(ping["t0"], 1000.5);
+        ws.send(Message::text(json!({ "type": "mic-pong", "id": 3, "t0": 1000.5, "t1": 5.25, "t2": 5.5 }).to_string())).unwrap();
+        let pong = next_event(&rx, "phone-mic");
+        assert_eq!(pong, json!({ "type": "pong", "phoneId": "pAnna1234", "id": 3, "t0": 1000.5, "t1": 5.25, "t2": 5.5 }));
+
+        // frames are relayed as-is
+        let frames = json!([{ "tPhone": 10.0, "hz": 220.0, "clarity": 0.97, "db": -18.5 }, { "tPhone": 31.3, "hz": 0.0, "clarity": 0.2, "db": -60.0 }]);
+        ws.send(Message::text(json!({ "type": "mic-frames", "seq": 2, "frames": frames }).to_string())).unwrap();
+        let ev = next_event(&rx, "phone-mic");
+        assert_eq!(ev["type"], "frames");
+        assert_eq!(ev["seq"], 2.0);
+        assert_eq!(ev["frames"], frames);
+        // oversized batches are dropped
+        let big: Vec<Value> = (0..MAX_MIC_FRAMES + 1).map(|i| json!({ "tPhone": i, "hz": 1 })).collect();
+        ws.send(Message::text(json!({ "type": "mic-frames", "seq": 3, "frames": big }).to_string())).unwrap();
+        ws.send(Message::text(json!({ "type": "mic-frames", "seq": 4, "frames": [] }).to_string())).unwrap();
+        assert_eq!(next_event(&rx, "phone-mic")["seq"], 4.0);
+
+        ws.close(None).unwrap();
+        let _ = ws.flush();
+        assert_eq!(next_event(&rx, "phone-mic"), json!({ "type": "leave", "phoneId": "pAnna1234" }));
+        assert!(!srv.mic_send("pAnna1234", &json!({ "type": "mic-ping" })));
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn strip_port_and_https_urls() {
+        assert_eq!(strip_port("192.168.1.2:7878"), "192.168.1.2");
+        assert_eq!(strip_port("karaokey.local"), "karaokey.local");
+        assert_eq!(strip_port("[::1]:80"), "[::1]");
+        assert_eq!(https_url("http://10.0.0.5:7878/", 7879), "https://10.0.0.5:7879/mic");
+    }
+
     #[test]
     fn stop_frees_the_port() {
         let (srv, _rx) = server();
@@ -811,21 +1234,45 @@ mod tests {
         TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).expect("port is free after stop");
     }
 
-    /// Manual check of the real phone page against the real server:
+    /// Manual check of the real phone pages against the real server:
     /// `KARAOKEY_GUEST_DEMO_SECS=60 cargo test guests::tests::demo_server -- --ignored --nocapture`
-    /// then open http://127.0.0.1:7979/ (events are printed).
+    /// then open http://127.0.0.1:7979/ (guest page) or https://<lan-ip>:7980/mic (phone mic; events are
+    /// printed, frame batches summarised, and the server pings each phone mic once a second).
     #[test]
     #[ignore]
     fn demo_server() {
         let secs: u64 = std::env::var("KARAOKEY_GUEST_DEMO_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(30);
-        let emit: Emit = Arc::new(|n: &str, v: Value| println!("EVENT {n} {v}"));
-        let srv = GuestServer::start(Some(7979), emit).expect("start");
+        let phones: Arc<Mutex<Vec<String>>> = Arc::default();
+        let ph = phones.clone();
+        let emit: Emit = Arc::new(move |n: &str, v: Value| {
+            if v["type"] == "frames" {
+                let f = &v["frames"];
+                let voiced: Vec<String> = f.as_array().into_iter().flatten().filter(|x| x["hz"].as_f64().unwrap_or(0.0) > 0.0).map(|x| format!("{:.0}", x["hz"].as_f64().unwrap())).collect();
+                println!("EVENT {n} frames seq={} n={} voiced_hz={voiced:?}", v["seq"], f.as_array().map_or(0, Vec::len));
+            } else {
+                println!("EVENT {n} {v}");
+            }
+            if v["type"] == "join" {
+                ph.lock().unwrap().push(v["phoneId"].as_str().unwrap_or("").to_string());
+            }
+        });
+        let dir = std::env::temp_dir().join("karaokey-guest-demo-tls");
+        let config = crate::tls::load_or_create(&dir, &lan_ipv4()).expect("cert");
+        let srv = GuestServer::start_with(Some(7979), Some(HttpsOptions { port: Some(7980), config }), emit).expect("start");
         println!("LISTENING {:?}", srv.info());
         let mut st = sample_state("");
         st["now"] = json!({ "id": "q0", "songId": "Ada - Song", "title": "Song", "artist": "Ada", "singers": ["Ada"] });
         st["queue"] = json!([{ "id": "q1", "songId": "Bob - Tune", "title": "Tune", "artist": "Bob", "singers": ["Bob"], "requestedBy": "Bob" }]);
         srv.publish(st);
-        std::thread::sleep(Duration::from_secs(secs));
+        let t0 = Instant::now();
+        let mut id = 0;
+        while t0.elapsed() < Duration::from_secs(secs) {
+            std::thread::sleep(Duration::from_secs(1));
+            for p in phones.lock().unwrap().iter() {
+                id += 1;
+                srv.mic_send(p, &json!({ "type": "mic-ping", "id": id, "t0": t0.elapsed().as_secs_f64() * 1000.0 }));
+            }
+        }
         srv.stop();
     }
 

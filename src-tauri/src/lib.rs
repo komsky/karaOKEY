@@ -5,6 +5,7 @@
 mod analyzer;
 mod commands;
 mod guests;
+mod tls;
 mod paths;
 
 use tauri::webview::{PermissionKind, PermissionResponse};
@@ -75,6 +76,7 @@ pub fn run() {
             guests::guest_server_stop,
             guests::guest_server_status,
             guests::guest_server_publish,
+            guests::guest_mic_send,
         ])
         .build(tauri::generate_context!())
         .expect("error while building KaraOKEY");

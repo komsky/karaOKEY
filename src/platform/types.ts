@@ -81,6 +81,10 @@ export interface GuestServerInfo {
   /** phone URLs (one per LAN IPv4 address, best guess first) */
   urls: string[];
   port: number;
+  /** "phone as a mic" page URLs (desktop: `https://<lan-ip>:<httpsPort>/mic`; web: `/mic.html`), same order as `urls` */
+  micUrls?: string[];
+  /** desktop: HTTPS port (self-signed cert); absent when TLS could not start */
+  httpsPort?: number;
 }
 
 export interface GuestSong {
@@ -118,6 +122,41 @@ export interface GuestPublicState {
   skip?: { votes: number; voters: string[] };
   /** filled in by the server: number of guests who joined */
   guests?: number;
+  /** party singers, in slot order: the phone mic page lets a phone take one of these slots */
+  players?: { name: string; color?: string; phone?: boolean }[];
+}
+
+/* ------------------------------------------------------------------ phone as a mic */
+
+/** One pitch reading from a phone (pitch detected on the phone, same gating as src/audio/pitch.ts). */
+export interface PhoneMicFrame {
+  /** phone clock (performance.now() ms on the phone) at the analysis window centre */
+  tPhone: number;
+  /** Hz, 0 when unvoiced / below the gate */
+  hz: number;
+  clarity: number;
+  /** RMS dBFS (>= -120) */
+  db: number;
+}
+
+/** What a phone mic did. Desktop: Tauri event `phone-mic`; web: BroadcastChannel `karaokey-mics`. */
+export type PhoneMicEvent =
+  | { type: "join"; phoneId: string; name: string; /** party player index the singer picked, -1 = new singer */ slot: number }
+  | { type: "leave"; phoneId: string }
+  | { type: "frames"; phoneId: string; seq: number; frames: PhoneMicFrame[] }
+  /** answer to a `mic-ping`: t0 = host send time (echoed), t1/t2 = phone receive/send time */
+  | { type: "pong"; phoneId: string; id: number; t0: number; t1: number; t2: number };
+
+/** Host -> phone messages. */
+export type PhoneMicHostMessage =
+  | { type: "mic-ping"; id: number; t0: number }
+  | { type: "mic-status"; player?: string; slotLabel?: string; rttMs?: number };
+
+/** Relay between the host and phone mics (pitch is detected on the phone; see src/audio/remote-mic.ts). */
+export interface PhoneMicHub {
+  /** resolves false when that phone is not connected */
+  send(phoneId: string, msg: PhoneMicHostMessage): Promise<boolean>;
+  onEvent(handler: (e: PhoneMicEvent) => void): () => void;
 }
 
 export interface GuestServerApi {
@@ -202,6 +241,8 @@ export interface Platform {
   openLibraryDir(): Promise<void>;
   /** Optional: LAN server so guests can join from their phones (desktop: real server; web: BroadcastChannel mock). */
   guests?: GuestServerApi;
+  /** Optional: phones as mics (relayed by the guest server; desktop needs `guests.start()` first). */
+  phoneMics?: PhoneMicHub;
   /** Optional: saved performance recordings (see RecordingsApi). */
   recordings?: RecordingsApi;
 }

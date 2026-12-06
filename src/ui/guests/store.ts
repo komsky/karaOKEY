@@ -6,6 +6,8 @@
  *   and phone events (join/leave/request/reaction/skip) update the party store.
  * - `useGuests.getState().reactions` / `onGuestReaction(fn)` is the store event the stage may display;
  *   `GuestReactions` (./GuestReactions.tsx) renders them as floating icons over the sing screen.
+ * - Phone mics (src/audio/remote-mic.ts): installed into the audio engine at startup; a phone that joins as a
+ *   singer takes the party slot it picked (or becomes a new singer) with mic `phone:<id>`. `useGuests().phones`.
  */
 import { create } from "zustand";
 import { platform } from "../../platform";
@@ -15,6 +17,8 @@ import { useParty, type QueueItem } from "../../state/party";
 import { useLibraryStore, isDuet, songDuration } from "../../state/library";
 import { useSettings } from "../../state/settings";
 import { toast } from "../../state/toasts";
+import { getAudioEngine } from "../../audio";
+import { installPhoneMics, isPhoneMic, phoneMicId, type PhoneInfo, type PhoneMics } from "../../audio/remote-mic";
 
 export interface GuestInfo {
   guestId: string;
@@ -52,6 +56,8 @@ interface GuestsState {
   reactions: GuestReaction[];
   /** skip votes for the song being sung now */
   skip: { itemId?: string; voters: string[] };
+  /** phones used as mics this session (online or away) */
+  phones: PhoneInfo[];
   available: boolean;
   start(port?: number): Promise<void>;
   stop(): Promise<void>;
@@ -84,6 +90,7 @@ export const useGuests = create<GuestsState>((set, get) => ({
   pending: [],
   reactions: [],
   skip: { voters: [] },
+  phones: [],
   available: !!platform.guests,
   async start(port) {
     const api = platform.guests;
@@ -250,6 +257,7 @@ export function buildGuestState(): GuestPublicState {
       return { requestId: p.requestId, songId: p.songId, title: e?.song.header.title ?? p.songId, artist: e?.song.header.artist ?? "", name: p.name, guestId: p.guestId };
     }),
     skip: cur && g.skip.itemId === cur.id ? { votes: g.skip.voters.length, voters: g.skip.voters.map((id) => g.guests[id]?.name ?? "Guest") } : { votes: 0, voters: [] },
+    players: party.players.map((p) => ({ name: p.name, color: p.color, phone: isPhoneMic(p.micDeviceId) || undefined })),
   };
 }
 
@@ -290,3 +298,46 @@ function bridge() {
     if (timer) clearTimeout(timer);
   };
 }
+
+/* ------------------------------------------------------------------ phone mics */
+
+/**
+ * A phone joined as a singer: give it the party slot it picked (`slot` = index in party.players), else the
+ * player with its name, else a new player. Its mic becomes `phone:<id>`; any other player using that phone
+ * goes back to the default mic. Returns the player.
+ */
+export function assignPhoneMic(phoneId: string, name: string, slot: number) {
+  const dev = phoneMicId(phoneId);
+  const party = useParty.getState();
+  const st = useSettings.getState();
+  let player = slot >= 0 ? party.players[slot] : undefined;
+  player ??= party.players.find((p) => p.micDeviceId === dev) ?? party.players.find((p) => p.name.trim().toLowerCase() === name.trim().toLowerCase());
+  if (!player) player = party.addPlayer({ name, difficulty: st.defaultDifficulty, micDeviceId: dev, channel: 0 });
+  else if (player.micDeviceId !== dev) useParty.getState().updatePlayer(player.id, { micDeviceId: dev, channel: 0 });
+  for (const p of useParty.getState().players)
+    if (p.id !== player.id && p.micDeviceId === dev) useParty.getState().updatePlayer(p.id, { micDeviceId: st.micDeviceId, channel: st.micChannel });
+  const idx = useParty.getState().players.findIndex((p) => p.id === player.id);
+  void platform.phoneMics?.send(phoneId, { type: "mic-status", player: player.name, slotLabel: idx >= 0 ? `Player ${idx + 1}` : undefined });
+  return player;
+}
+
+let phoneRegistry: PhoneMics | null = null;
+
+/** Hook phone mics into the audio engine and the party (once, at app start). */
+export function initPhoneMics(): PhoneMics | null {
+  if (phoneRegistry) return phoneRegistry;
+  phoneRegistry = installPhoneMics(getAudioEngine(), platform.phoneMics);
+  // diagnostics (devtools / e2e): __karaokeyPhoneMics.list(), .stats(phoneId)
+  if (phoneRegistry && typeof window !== "undefined") (window as unknown as { __karaokeyPhoneMics?: PhoneMics }).__karaokeyPhoneMics = phoneRegistry;
+  phoneRegistry?.subscribe((e, phones) => {
+    useGuests.setState({ phones });
+    if (e.type === "join") {
+      const p = assignPhoneMic(e.phoneId, e.name, e.slot);
+      toast(`${p.name} is singing with their phone`, "ok", 2600);
+    }
+  });
+  return phoneRegistry;
+}
+
+// at app start (not in unit tests: the web hub would open a BroadcastChannel)
+if (typeof window !== "undefined" && import.meta.env?.MODE !== "test") initPhoneMics();

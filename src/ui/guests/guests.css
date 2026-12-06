@@ -181,3 +181,37 @@
   color: #ffc53d;
   font-weight: 600;
 }
+
+/* phone as a mic */
+.guestpanel__mic {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 1.2rem;
+  align-items: center;
+  margin-top: 1.1rem;
+  padding-top: 1.1rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.guestpanel__micqr img {
+  display: block;
+  width: 9.5rem;
+  height: 9.5rem;
+  border-radius: 0.8rem;
+  background: #fff;
+}
+.guestpanel__micmain {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.guestpanel__url--sm {
+  font-size: 1rem;
+}
+.guestpanel__phones {
+  max-width: 16rem;
+}
+.guestchip__meta {
+  opacity: 0.65;
+  font-weight: 500;
+}

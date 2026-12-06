@@ -110,6 +110,7 @@
       <div style="height: 0.8rem"></div>
       <button class="btn primary" style="width: 100%" type="submit">Join the party</button>
     </form>
+    <p>No mic for you? <a id="micLink" href="/mic.html" style="color: var(--p2); font-weight: 700">Sing with this phone</a></p>
   </section>
 
   <section id="app" class="hidden" aria-label="Party">
@@ -153,6 +154,8 @@
 (() => {
   "use strict";
   const SERVER = !!window.KARAOKEY_SERVER;
+  // the mic page needs HTTPS: the desktop server redirects /mic to its secure port
+  if (SERVER) document.getElementById("micLink").setAttribute("href", "/mic");
   // one guest per browser on phones; one per tab in the browser preview
   const store = SERVER ? localStorage : sessionStorage;
   const $ = (id) => document.getElementById(id);

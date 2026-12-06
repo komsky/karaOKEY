@@ -8,9 +8,21 @@
  * - host -> phones `{ dir: "h2g", type: "state", state }`, `{ dir: "h2g", type: "ack", to, for, ok, error?, requestId?, rid? }`,
  *   `{ dir: "h2g", type: "closed" }`
  */
-import { GUEST_REACTIONS, type GuestEvent, type GuestPublicState, type GuestReactionKind, type GuestServerApi } from "./types";
+import {
+  GUEST_REACTIONS,
+  type GuestEvent,
+  type GuestPublicState,
+  type GuestReactionKind,
+  type GuestServerApi,
+  type PhoneMicEvent,
+  type PhoneMicFrame,
+  type PhoneMicHub,
+} from "./types";
 
 export const GUEST_CHANNEL = "karaokey-guests";
+/** Phone mic page (`/mic.html`) <-> host: `{dir:"p2h", type:"mic-hello"|"mic-frames"|"mic-pong"|"mic-bye", phoneId, ...}`, `{dir:"h2p", to, ...msg}` */
+export const MIC_CHANNEL = "karaokey-mics";
+const MAX_MIC_FRAMES = 128;
 const REACTION_GAP_MS = 200;
 
 /** Trim, control chars to spaces, collapse spaces, max 20 chars (same as the Rust server). */
@@ -110,7 +122,7 @@ export function createWebGuests(): GuestServerApi {
         if (state) send({ type: "state", state: withGuests(state) });
       }
       const port = Number(location.port) || (location.protocol === "https:" ? 443 : 80);
-      return { urls: [new URL("guest.html", location.origin + "/").href], port };
+      return { urls: [new URL("guest.html", location.origin + "/").href], micUrls: [new URL("mic.html", location.origin + "/").href], port };
     },
     async stop() {
       send({ type: "closed" });
@@ -123,6 +135,78 @@ export function createWebGuests(): GuestServerApi {
       send({ type: "state", state: withGuests(s) });
     },
     onEvent(h) {
+      handlers.add(h);
+      return () => handlers.delete(h);
+    },
+  };
+}
+
+const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+
+/** Parse a `mic-frames` batch like the Rust server: objects only, at most 128, numeric fields. */
+export function cleanMicFrames(v: unknown): PhoneMicFrame[] | undefined {
+  if (!Array.isArray(v) || v.length > MAX_MIC_FRAMES) return undefined;
+  const out: PhoneMicFrame[] = [];
+  for (const f of v) {
+    if (!f || typeof f !== "object") return undefined;
+    const o = f as Record<string, unknown>;
+    const tPhone = num(o.tPhone);
+    if (tPhone === undefined) continue;
+    out.push({ tPhone, hz: Math.max(0, num(o.hz) ?? 0), clarity: num(o.clarity) ?? 0, db: num(o.db) ?? -120 });
+  }
+  return out;
+}
+
+/**
+ * Web/dev mock of the phone mic relay: the mic page (`/mic.html` in another tab) and the host talk over
+ * BroadcastChannel `karaokey-mics` (desktop: WSS to the guest server). The channel opens on the first subscriber.
+ */
+export function createWebPhoneMics(): PhoneMicHub {
+  let ch: BroadcastChannel | null = null;
+  const handlers = new Set<(e: PhoneMicEvent) => void>();
+  const phones = new Set<string>();
+  const emit = (e: PhoneMicEvent) => handlers.forEach((h) => h(e));
+
+  function onMessage(ev: MessageEvent<Record<string, unknown>>) {
+    const m = ev.data;
+    if (!m || m.dir !== "p2h" || !validId(m.phoneId)) return;
+    const phoneId = m.phoneId;
+    switch (m.type) {
+      case "mic-hello": {
+        const name = cleanGuestName(m.name) ?? "Phone";
+        const slot = typeof m.slot === "number" && Number.isInteger(m.slot) && m.slot >= -1 && m.slot < 16 ? m.slot : -1;
+        phones.add(phoneId);
+        emit({ type: "join", phoneId, name, slot });
+        ch?.postMessage({ dir: "h2p", to: phoneId, type: "ack", for: "mic-hello", ok: true, phoneId, name });
+        return;
+      }
+      case "mic-frames": {
+        const frames = phones.has(phoneId) ? cleanMicFrames(m.frames) : undefined;
+        if (frames) emit({ type: "frames", phoneId, seq: num(m.seq) ?? 0, frames });
+        return;
+      }
+      case "mic-pong": {
+        const [t0, t1, t2] = [num(m.t0), num(m.t1), num(m.t2)];
+        if (phones.has(phoneId) && t0 !== undefined && t1 !== undefined && t2 !== undefined) emit({ type: "pong", phoneId, id: num(m.id) ?? 0, t0, t1, t2 });
+        return;
+      }
+      case "mic-bye":
+        if (phones.delete(phoneId)) emit({ type: "leave", phoneId });
+        return;
+    }
+  }
+
+  return {
+    async send(phoneId, msg) {
+      if (!ch || !phones.has(phoneId)) return false;
+      ch.postMessage({ dir: "h2p", to: phoneId, ...msg });
+      return true;
+    },
+    onEvent(h) {
+      if (!ch && typeof BroadcastChannel !== "undefined") {
+        ch = new BroadcastChannel(MIC_CHANNEL);
+        ch.onmessage = onMessage;
+      }
       handlers.add(h);
       return () => handlers.delete(h);
     },

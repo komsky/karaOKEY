@@ -27,6 +27,9 @@ encoding_rs = "0.8"
 tokio = { version = "1", features = ["sync", "time"] }
 tungstenite = "0.29"
 if-addrs = "0.15"
+# HTTPS for "phone as a mic" (getUserMedia needs a secure context): self-signed cert, ring backend
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring", "pem"] }
 
 [profile.release]
 codegen-units = 1

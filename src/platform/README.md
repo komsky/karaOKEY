@@ -48,6 +48,11 @@ both `sunoUrl` and `audioPath`: metadata from Suno, audio from the user's downlo
 - Web/dev (`guests-web.ts`): BroadcastChannel `karaokey-guests` mock with the same checks; the phone page is `/guest.html`
   (`public/guest.html`, the same file the desktop server embeds) opened in another tab of the same origin.
 - App side: `src/ui/guests` (`useGuests` store + publishing bridge, lobby `GuestPanel`, `GuestReactions` overlay).
+- Phone as a mic (`platform.phoneMics?: PhoneMicHub`, optional): `send(phoneId, msg)`, `onEvent(handler)` with `PhoneMicEvent` =
+  `join | leave | frames | pong`. Desktop (`guests-tauri.ts`): command `guest_mic_send`, event `phone-mic`; phones open
+  `GuestServerInfo.micUrls[i]` (`https://<lan-ip>:7879/mic`, self-signed). Web (`guests-web.ts`): BroadcastChannel `karaokey-mics`,
+  page `/mic.html`. Host side: `src/audio/remote-mic.ts` (clock sync, interpolation, `phone:<id>` mics in the audio engine),
+  wired at startup by `initPhoneMics()` in `src/ui/guests/store.ts`.
   The stage may subscribe to reactions with `onGuestReaction(fn)` or read `useGuests.getState().reactions`.
 
 ## Recordings (`platform.recordings?: RecordingsApi`, optional)
