@@ -11,6 +11,7 @@ import {
 import { useImports } from "../../state/imports";
 import { useLibraryStore } from "../../state/library";
 import { toast } from "../../state/toasts";
+import { t } from "../../i18n";
 
 /** Mic names, library stats, recent import errors, user agent (WebView2 version is in it on Windows). */
 export async function gatherClientInfo(): Promise<ClientInfo> {
@@ -52,10 +53,10 @@ export function useDiagnosticsActions() {
     setBusy("copy");
     try {
       const { text } = await diagnosticsReport(await gatherClientInfo(), false);
-      if (await copyText(text)) toast("Diagnostics copied: paste them into a message or issue", "ok");
-      else toast("Could not copy; use Save report instead", "error");
+      if (await copyText(text)) toast(t("diag.copied"), "ok");
+      else toast(t("diag.copyFailed"), "error");
     } catch (e) {
-      toast(`Diagnostics failed: ${String((e as Error)?.message ?? e)}`, "error");
+      toast(t("diag.error", { error: String((e as Error)?.message ?? e) }), "error");
     } finally {
       setBusy("");
     }
@@ -69,7 +70,7 @@ export function useDiagnosticsActions() {
       if (path) {
         setSavedPath(path);
         await copyText(text);
-        toast("Report saved (and copied); its folder is open", "ok");
+        toast(t("diag.savedToast"), "ok");
       } else if (typeof document !== "undefined") {
         // browser build: download the text file
         const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
@@ -80,7 +81,7 @@ export function useDiagnosticsActions() {
         setTimeout(() => URL.revokeObjectURL(url), 5000);
       }
     } catch (e) {
-      toast(`Saving the report failed: ${String((e as Error)?.message ?? e)}`, "error");
+      toast(t("diag.saveFailed", { error: String((e as Error)?.message ?? e) }), "error");
     } finally {
       setBusy("");
     }
@@ -96,13 +97,13 @@ export function useSelfTest() {
   const run = useCallback(async () => {
     setRunning(true);
     setReport(undefined);
-    setStatus("Starting the analyzer...");
+    setStatus(t("diag.starting"));
     try {
       const r = await runSelfTest((m) => setStatus(m));
       setReport(r);
-      toast(r.ok ? "Self-test passed: the import pipeline works on this computer" : "Self-test found a problem (see the failed step)", r.ok ? "ok" : "error");
+      toast(r.ok ? t("diag.stPassed") : t("diag.stFailed"), r.ok ? "ok" : "error");
     } catch (e) {
-      setReport({ ok: false, steps: [{ name: "self-test", label: "Self-test", ok: false, ms: 0, detail: String((e as Error)?.message ?? e) }] });
+      setReport({ ok: false, steps: [{ name: "self-test", label: t("diag.selfTest"), ok: false, ms: 0, detail: String((e as Error)?.message ?? e) }] });
     } finally {
       setRunning(false);
       setStatus(undefined);

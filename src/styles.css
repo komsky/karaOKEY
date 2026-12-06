@@ -35,8 +35,8 @@
   /* type */
   --font-display: "Space Grotesk", "Inter", system-ui, sans-serif;
   --font-ui: "Inter", system-ui, sans-serif;
-  --fs-xs: 0.78rem;
-  --fs-sm: 0.89rem;
+  --fs-xs: max(14px, 0.78rem); /* 10-foot floor: never below 14px (720p) */
+  --fs-sm: max(14px, 0.89rem);
   --fs-md: 1rem;
   --fs-lg: 1.25rem;
   --fs-xl: 1.6rem;

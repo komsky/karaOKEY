@@ -71,7 +71,7 @@
 .hs-banner__row.is-best svg { color: var(--gold); }
 .hs-banner__title { font: 700 3vmin/1.1 var(--font-display); }
 .hs-banner__row.is-best .hs-banner__title { color: var(--gold); }
-.hs-banner__sub { color: var(--ink-2); font-size: 1.8vmin; margin-top: 0.3vmin; }
+.hs-banner__sub { color: var(--ink-2); font-size: max(14px, 1.8vmin); margin-top: 0.3vmin; }
 @keyframes hsIn {
   from { opacity: 0; transform: translateY(-2vmin) scale(0.9); }
   to { opacity: 1; transform: none; }

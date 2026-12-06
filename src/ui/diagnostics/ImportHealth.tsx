@@ -9,6 +9,7 @@ import { cancelJob, onAnalyzerHealth, type AnalyzerHealthEvent } from "../../pla
 import { useImports } from "../../state/imports";
 import { DiagnosticsActions, SelfTestResults } from "./DiagnosticsCard";
 import { useSelfTest } from "./useDiagnostics";
+import { useT } from "../../i18n";
 import "./diagnostics.css";
 
 type Stuck = Extract<AnalyzerHealthEvent, { event: "stuck" }>;
@@ -18,6 +19,7 @@ export function ImportHealth() {
   const jobs = useImports((s) => s.jobs);
   const failed = jobs.filter((j) => j.stage === "error");
   const st = useSelfTest();
+  const t = useT();
 
   useEffect(
     () =>
@@ -46,11 +48,11 @@ export function ImportHealth() {
           <Card key={s.jobId} className="diag__stuck">
             <IconAlert />
             <div className="grow">
-              <b>{job ? `"${job.label}"` : "An analyzer job"} looks stuck</b>
+              <b>{job ? t("diag.stuck", { label: job.label }) : t("diag.stuckAnon")}</b>
               <div className="muted">{s.message}</div>
             </div>
             <Button size="sm" variant="danger" icon={<IconClose />} onClick={() => void cancelJob(s.jobId)}>
-              Cancel
+              {t("common.cancel")}
             </Button>
           </Card>
         );
@@ -60,14 +62,13 @@ export function ImportHealth() {
           <div className="row">
             <IconAlert />
             <b className="grow">
-              {failed.length === 1 ? "An import failed." : `${failed.length} imports failed.`} Send a diagnostics report, or check this
-              computer with the self-test.
+              {t("diag.importsFailed", { count: failed.length })} {t("diag.importsFailedHint")}
             </b>
           </div>
           <div className="row">
             <DiagnosticsActions compact />
             <Button size="sm" variant="cyan" icon={<IconCheck />} disabled={st.running} onClick={() => void st.run()}>
-              {st.running ? "Testing..." : "Run self-test"}
+              {st.running ? t("diag.testing") : t("diag.runSelfTest")}
             </Button>
             {st.status && <span className="muted diag__status">{st.status}</span>}
           </div>

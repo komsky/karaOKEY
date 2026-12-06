@@ -5,44 +5,29 @@
  * survives every route change and never takes focus.
  */
 import { useRouter } from "../state/router";
+import { t, type MsgKey } from "../i18n";
 
 type Glyph = "A" | "B" | "X" | "Y" | "LB" | "RB" | "LT" | "RT" | "Start";
 type Hint = [Glyph, string];
 
-const STR = {
-  en: {
-    select: "Select",
-    back: "Back",
-    close: "Close",
-    tabs: "Tabs",
-    fullscreen: "Fullscreen",
-    resume: "Resume",
-    continue: "Continue",
-    pause: "Pause",
-    guide: "Guide vocal",
-    connected: "Controller connected",
-    disconnected: "Controller disconnected",
-  },
-  pl: {
-    select: "Wybierz",
-    back: "Wstecz",
-    close: "Zamknij",
-    tabs: "Karty",
-    fullscreen: "Pełny ekran",
-    resume: "Wznów",
-    continue: "Dalej",
-    pause: "Pauza",
-    guide: "Głos prowadzący",
-    connected: "Kontroler podłączony",
-    disconnected: "Kontroler odłączony",
-  },
-};
-export type HintKey = keyof typeof STR.en;
+const KEYS = {
+  select: "hint.select",
+  back: "hint.back",
+  close: "hint.close",
+  tabs: "hint.tabs",
+  fullscreen: "hint.fullscreen",
+  resume: "hint.resume",
+  continue: "hint.continue",
+  pause: "hint.pause",
+  guide: "hint.guide",
+  connected: "hint.connected",
+  disconnected: "hint.disconnected",
+} as const satisfies Record<string, MsgKey>;
+export type HintKey = keyof typeof KEYS;
 
-/** Strings follow <html lang> (set by the i18n layer); English otherwise. */
+/** Hint labels come from the i18n catalogs (hint.*), in the current UI language. */
 export function hintText(k: HintKey): string {
-  const lang = typeof document !== "undefined" && /^pl\b/i.test(document.documentElement.lang) ? "pl" : "en";
-  return STR[lang][k];
+  return t(KEYS[k]);
 }
 
 /** Which hints fit the current screen (empty = hide). */
@@ -64,7 +49,7 @@ export function hintsFor(): Hint[] {
 const CSS = `
 .kin-hints{position:fixed;right:max(1.2vw,14px);bottom:max(1.4vh,12px);z-index:2147483000;display:flex;gap:1.1em;
   align-items:center;padding:.45em .9em;border-radius:999px;background:rgba(14,11,31,.78);color:#f4f1ff;
-  font:600 clamp(12px,1.05vmin + 4px,20px)/1.2 Inter,system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.35);
+  font:600 clamp(14px,1.05vmin + 4px,20px)/1.2 Inter,system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.35);
   pointer-events:none;opacity:0;transform:translateY(6px);transition:opacity .2s ease,transform .2s ease}
 .kin-hints.is-on{opacity:1;transform:none}
 .kin-hint{display:inline-flex;align-items:center;gap:.4em;white-space:nowrap}

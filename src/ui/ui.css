@@ -641,7 +641,7 @@
   border-bottom-width: 2px;
   background: var(--panel);
   font-family: var(--font-ui);
-  font-size: 0.82em;
+  font-size: max(14px, 0.82em);
   text-align: center;
   color: var(--ink-2);
 }

@@ -39,7 +39,7 @@
   border-radius: 0.35rem;
   background: #221a42;
   color: var(--ke-ink);
-  font: 600 0.78rem var(--ke-ui);
+  font: 600 max(14px, 0.78rem) var(--ke-ui);
   text-align: center;
 }
 .ke-mute {
@@ -73,7 +73,7 @@
   color: var(--ke-p1);
 }
 .ke-crumb {
-  font-size: 0.72rem;
+  font-size: max(14px, 0.72rem);
   text-transform: uppercase;
   letter-spacing: 0.12em;
   color: var(--ke-mute);
@@ -90,7 +90,7 @@
 }
 .ke-artist {
   color: var(--ke-mute);
-  font-size: 0.88rem;
+  font-size: max(14px, 0.88rem);
 }
 .ke-chip {
   display: inline-flex;
@@ -101,7 +101,7 @@
   border: 1px solid var(--ke-line-2);
   background: #1a1436;
   color: var(--ke-ink);
-  font-size: 0.85rem;
+  font-size: max(14px, 0.85rem);
   font-weight: 600;
   cursor: pointer;
 }
@@ -156,7 +156,7 @@
   border: 1px solid var(--ke-line-2);
   background: #1f1844;
   color: var(--ke-ink);
-  font-size: 0.92rem;
+  font-size: max(14px, 0.92rem);
   font-weight: 600;
   cursor: pointer;
   transition: background 0.12s, border-color 0.12s, transform 0.06s;
@@ -181,7 +181,7 @@
 .ke-btn.sm {
   height: 2rem;
   padding: 0 0.7rem;
-  font-size: 0.84rem;
+  font-size: max(14px, 0.84rem);
 }
 .ke-btn.primary {
   background: var(--ke-p1);
@@ -224,7 +224,8 @@
   align-items: center;
 }
 .ke-group.labelled label {
-  font-size: 0.72rem;
+  white-space: nowrap;
+  font-size: max(14px, 0.72rem);
   text-transform: uppercase;
   letter-spacing: 0.1em;
   color: var(--ke-mute);
@@ -253,7 +254,7 @@
   justify-content: space-between;
   padding: 0.8rem 1rem 0.6rem;
   background: #0b0920;
-  font: 700 0.75rem var(--ke-ui);
+  font: 700 max(14px, 0.75rem) var(--ke-ui);
   text-transform: uppercase;
   letter-spacing: 0.14em;
   color: var(--ke-mute);
@@ -266,7 +267,7 @@
   border-radius: 0.35rem;
   background: rgba(139, 92, 255, 0.18);
   color: #c4b0ff;
-  font: 700 0.7rem var(--ke-ui);
+  font: 700 max(14px, 0.7rem) var(--ke-ui);
   text-transform: uppercase;
   letter-spacing: 0.1em;
 }
@@ -283,7 +284,7 @@
   color: var(--ke-ink);
   text-align: left;
   cursor: pointer;
-  font-size: 0.93rem;
+  font-size: max(14px, 0.93rem);
 }
 .ke-line:hover {
   background: rgba(255, 255, 255, 0.04);
@@ -297,7 +298,7 @@
 }
 .ke-ln {
   color: var(--ke-mute);
-  font: 600 0.78rem var(--ke-ui);
+  font: 600 max(14px, 0.78rem) var(--ke-ui);
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
@@ -314,7 +315,7 @@
   align-items: center;
   gap: 0.4rem;
   color: var(--ke-mute);
-  font-size: 0.75rem;
+  font-size: max(14px, 0.75rem);
   font-variant-numeric: tabular-nums;
 }
 .ke-amber {
@@ -351,7 +352,7 @@
   border: 2px solid var(--ke-p1);
   background: #1a0f2e;
   color: #fff;
-  font: 600 0.95rem var(--ke-ui);
+  font: 600 max(14px, 0.95rem) var(--ke-ui);
   outline: none;
   box-shadow: 0 0 1rem rgba(255, 61, 139, 0.45);
   user-select: text;
@@ -369,7 +370,7 @@
   background: rgba(26, 20, 54, 0.95);
   border: 1px solid rgba(255, 197, 61, 0.55);
   box-shadow: 0 0.6rem 2rem rgba(0, 0, 0, 0.5);
-  font-size: 0.9rem;
+  font-size: max(14px, 0.9rem);
 }
 .ke-banner span::before {
   content: "↻ ";
@@ -387,7 +388,7 @@
   background: rgba(124, 240, 169, 0.14);
   border: 1px solid var(--ke-ok);
   color: var(--ke-ok);
-  font: 700 0.82rem var(--ke-ui);
+  font: 700 max(14px, 0.82rem) var(--ke-ui);
   letter-spacing: 0.04em;
 }
 
@@ -411,7 +412,7 @@
   border-left: 1px solid var(--ke-line);
 }
 .ke-panel-title {
-  font: 700 0.72rem var(--ke-ui);
+  font: 700 max(14px, 0.72rem) var(--ke-ui);
   text-transform: uppercase;
   letter-spacing: 0.14em;
   color: var(--ke-mute);
@@ -423,7 +424,7 @@
 }
 .ke-field label {
   display: block;
-  font-size: 0.7rem;
+  font-size: max(14px, 0.7rem);
   color: var(--ke-mute);
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -467,7 +468,7 @@
 }
 .ke-hint {
   color: var(--ke-mute);
-  font-size: 0.95rem;
+  font-size: max(14px, 0.95rem);
   line-height: 1.6;
 }
 .ke-actions {
@@ -508,11 +509,19 @@
 /* ---------- transport */
 .ke-transport {
   display: flex;
+  flex-wrap: wrap; /* 720p + longer Polish labels: wrap to a second row instead of squeezing the buttons */
   align-items: center;
-  gap: 1.2rem;
+  gap: 0.6rem 1.2rem;
   padding: 0.7rem 1.2rem;
   background: linear-gradient(0deg, #151032, #110d29);
   border-top: 1px solid var(--ke-line);
+}
+.ke-transport > *,
+.ke-transport .ke-group > * {
+  flex-shrink: 0;
+}
+.ke-transport .ke-spacer {
+  flex-shrink: 1;
 }
 .ke-play {
   width: 3.2rem;
@@ -535,21 +544,22 @@
   min-width: 10.5rem;
 }
 .ke-time small {
-  font: 500 0.85rem var(--ke-ui);
+  font: 500 max(14px, 0.85rem) var(--ke-ui);
   color: var(--ke-mute);
   margin-left: 0.35rem;
 }
 .ke-slider {
   display: flex;
   align-items: center;
+  white-space: nowrap;
   gap: 0.55rem;
-  font-size: 0.8rem;
+  font-size: max(14px, 0.8rem);
   color: var(--ke-mute);
 }
 .ke-slider span {
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  font-size: 0.7rem;
+  font-size: max(14px, 0.7rem);
   font-weight: 700;
 }
 .ke-slider b {
@@ -563,8 +573,9 @@
 }
 .ke-status {
   min-width: 10rem;
+  white-space: nowrap;
   text-align: right;
-  font-size: 0.82rem;
+  font-size: max(14px, 0.82rem);
   color: var(--ke-mute);
 }
 
@@ -606,6 +617,9 @@
   background: #171134;
   border: 1px solid var(--ke-line-2);
   box-shadow: 0 1.5rem 4rem rgba(0, 0, 0, 0.6);
+}
+.ke-modal:focus {
+  outline: none;
 }
 .ke-modal.wide {
   width: min(104rem, 96vw);
@@ -649,18 +663,18 @@
 }
 .ke-keygroup h3 {
   margin: 0 0 0.5rem;
-  font: 700 0.75rem var(--ke-ui);
+  font: 700 max(14px, 0.75rem) var(--ke-ui);
   text-transform: uppercase;
   letter-spacing: 0.14em;
   color: var(--ke-p1);
 }
 .ke-keyrow {
   display: grid;
-  grid-template-columns: 8.5rem 1fr;
+  grid-template-columns: minmax(8.5rem, max-content) 1fr; /* long Polish combos (Shift+przeciągnij) widen the row instead of spilling */
   gap: 0.6rem;
   align-items: center;
   padding: 0.24rem 0;
-  font-size: 0.9rem;
+  font-size: max(14px, 0.9rem);
   border-bottom: 1px solid rgba(46, 39, 82, 0.6);
 }
 .ke-kbds {
@@ -728,10 +742,10 @@
   transition: width 0.25s ease;
 }
 .ke-review-keys {
-  font-size: 0.8rem;
+  font-size: max(14px, 0.8rem);
   color: var(--ke-mute);
 }
 .ke-review-keys kbd {
-  font-size: 0.72rem;
+  font-size: max(14px, 0.72rem);
   margin: 0 0.08rem;
 }

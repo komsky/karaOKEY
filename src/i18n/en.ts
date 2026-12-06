@@ -975,7 +975,7 @@ export const en = {
   "sc.speed": "Speed down / up (0.5× · 0.75× · 1×)",
   "sc.home": "Back to start",
   "sc.tap": "Tap-along: hold Space per syllable",
-  "sc.esc": "Stop tap-along / clear selection",
+  "sc.esc": "Stop tap-along / clear selection / close the editor",
   "sc.navigate": "Navigate",
   "sc.prevNextNote": "Previous / next note",
   "sc.prevNextLine": "Previous / next line",

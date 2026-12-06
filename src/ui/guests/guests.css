@@ -25,7 +25,7 @@
 }
 .greact__name {
   margin-top: 0.4vmin;
-  font: 700 1.9vmin/1 var(--font-display, sans-serif);
+  font: 700 max(14px, 1.9vmin)/1 var(--font-display, sans-serif);
   color: #fff;
   white-space: nowrap;
   text-shadow: 0 0.2vmin 0.6vmin rgba(0, 0, 0, 0.9);
@@ -115,7 +115,7 @@
   user-select: all;
 }
 .guestpanel__hint {
-  font-size: var(--fs-sm, 0.95rem);
+  font-size: var(--fs-sm, max(14px, 0.95rem));
   margin: 0;
 }
 .guestpanel__side {

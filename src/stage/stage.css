@@ -26,16 +26,16 @@
 .kst-card.kst-onpitch { box-shadow: 0 0 3vmin color-mix(in srgb, var(--pc) 55%, transparent); }
 .kst-card-name { font: 700 2vmin/1.2 "Space Grotesk", Inter, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; color: color-mix(in srgb, var(--pc) 70%, white); }
 .kst-card-score { font: 700 5vmin/1.05 "Space Grotesk", Inter, sans-serif; color: #fff; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
-.kst-card-meta { display: flex; gap: 1vmin; align-items: center; min-height: 2.6vmin; font-size: 1.6vmin; color: #A9A2C6; text-transform: capitalize; }
+.kst-card-meta { display: flex; gap: 1vmin; align-items: center; min-height: 2.6vmin; font-size: max(14px, 1.6vmin); color: #A9A2C6; text-transform: capitalize; }
 .kst-card-r .kst-card-meta { justify-content: flex-end; }
 .kst-combo { display: none; }
-.kst-combo-on { display: inline-block; background: var(--pc); color: #12081A; font-weight: 800; border-radius: 99vmin; padding: 0.2vmin 1vmin; text-transform: none; font-size: 1.6vmin; }
+.kst-combo-on { display: inline-block; background: var(--pc); color: #12081A; font-weight: 800; border-radius: 99vmin; padding: 0.2vmin 1vmin; text-transform: none; font-size: max(14px, 1.6vmin); }
 .kst-combo-bump { animation: kstBump 420ms cubic-bezier(.3,1.8,.5,1); }
 @keyframes kstBump { 0% { transform: scale(0.6); } 100% { transform: scale(1); } }
 
 .kst-info { position: absolute; top: 3vmin; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; max-width: 44vw; text-align: center; }
 .kst-info-title { font: 700 2.6vmin/1.2 "Space Grotesk", Inter, sans-serif; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-.kst-info-artist { font-size: 1.9vmin; color: #A9A2C6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.kst-info-artist { font-size: max(14px, 1.9vmin); color: #A9A2C6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 
 /* ---------- lyrics ---------- */
 .kst-lyrics { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 0.6vmin; transition: opacity 300ms; }
@@ -43,7 +43,7 @@
 .kst-cur { font: 700 var(--fs)/1.18 "Space Grotesk", Inter, sans-serif; letter-spacing: -0.005em; }
 .kst-enter { animation: kstEnter 280ms ease-out; }
 @keyframes kstEnter { from { opacity: 0; transform: translateY(1.2vmin); } to { opacity: 1; transform: none; } }
-.kst-next { font: 600 var(--fsn)/1.2 Inter, system-ui, sans-serif; color: rgba(200,192,235,0.5); overflow: hidden; text-overflow: ellipsis; }
+.kst-next { font: 600 var(--fsn)/1.2 Inter, system-ui, sans-serif; color: rgba(200,192,235,0.72); /* >= 4.5:1 on the stage backdrop */ overflow: hidden; text-overflow: ellipsis; }
 .kst-waiting .kst-cur { opacity: 0.5; }
 .kst-syl { position: relative; display: inline-block; white-space: pre; transition: transform 140ms ease-out; transform-origin: 50% 80%; }
 .kst-lo { color: rgba(236,232,252,0.78); text-shadow: 0 0.04em 0.12em rgba(0,0,0,0.5); }
@@ -96,7 +96,7 @@
 .kst-intro-who { margin-top: 1.6vmin; display: flex; gap: 1.4vmin; align-items: center; font: 600 2.6vmin Inter, sans-serif; color: #A9A2C6; }
 .kst-intro-player { color: #fff; padding: 0.6vmin 1.8vmin; border-radius: 99vmin; border: 0.25vmin solid var(--pc); background: color-mix(in srgb, var(--pc) 18%, transparent); }
 .kst-intro-player { display: inline-flex; align-items: baseline; gap: 1vmin; }
-.kst-intro-diff { font: 600 1.7vmin Inter, sans-serif; text-transform: uppercase; letter-spacing: 0.12em; color: color-mix(in srgb, var(--pc) 55%, white); opacity: 0.85; }
+.kst-intro-diff { font: 600 max(14px, 1.7vmin) Inter, sans-serif; text-transform: uppercase; letter-spacing: 0.12em; color: color-mix(in srgb, var(--pc) 55%, white); opacity: 0.85; }
 .kst-intro-cdwrap { margin-top: 2.6vmin; display: flex; align-items: center; gap: 1.8vmin; min-height: 9vmin; }
 .kst-intro-cdlabel { font: 600 2vmin Inter, sans-serif; letter-spacing: 0.2em; text-transform: uppercase; color: #8D86AD; }
 .kst-countdown { width: 9vmin; height: 9vmin; border-radius: 50%; display: flex; align-items: center; justify-content: center; box-sizing: border-box;
@@ -117,7 +117,7 @@
 .kst-end-row { margin-top: 3vmin; display: flex; gap: 3vmin; }
 .kst-end-player { display: flex; flex-direction: column; align-items: center; gap: 0.4vmin; padding: 1.4vmin 3.4vmin; border-radius: 2vmin; border: 0.25vmin solid var(--pc);
   background: color-mix(in srgb, var(--pc) 14%, rgba(20,15,43,0.85)); box-shadow: 0 0 3vmin color-mix(in srgb, var(--pc) 30%, transparent); animation: kstEndChip 600ms cubic-bezier(.3,1.6,.5,1) both; }
-.kst-end-name { font: 700 1.9vmin "Space Grotesk", Inter, sans-serif; letter-spacing: 0.14em; text-transform: uppercase; color: color-mix(in srgb, var(--pc) 70%, white); }
+.kst-end-name { font: 700 max(14px, 1.9vmin) "Space Grotesk", Inter, sans-serif; letter-spacing: 0.14em; text-transform: uppercase; color: color-mix(in srgb, var(--pc) 70%, white); }
 .kst-end-score { font: 700 5vmin/1 "Space Grotesk", Inter, sans-serif; color: #fff; font-variant-numeric: tabular-nums; }
 @keyframes kstEndChip { from { opacity: 0; transform: translateY(2vmin) scale(0.85); } to { opacity: 1; transform: none; } }
 
@@ -128,7 +128,7 @@
 .kst-menu h2 { margin: 0 0 1vmin; font: 700 5vmin "Space Grotesk", sans-serif; color: #fff; text-align: center; }
 .kst-menu button { font: 600 3vmin Inter, sans-serif; color: #E9E6F5; background: #241C4A; border: 0.3vmin solid transparent; border-radius: 1.6vmin; padding: 1.6vmin 3vmin; cursor: pointer; text-align: center; transition: background 120ms, transform 120ms, border-color 120ms; }
 .kst-menu button.kst-sel, .kst-menu button:hover { background: #FF3D8B; color: #1A0612; transform: scale(1.03); border-color: #FF9CC2; }
-.kst-menu-hint { margin-top: 1vmin; font-size: 1.7vmin; color: #8D86AD; text-align: center; line-height: 1.6; }
+.kst-menu-hint { margin-top: 1vmin; font-size: max(14px, 1.7vmin); color: #8D86AD; text-align: center; line-height: 1.6; }
 .kst-toast { position: absolute; left: 50%; bottom: 6vmin; transform: translateX(-50%); padding: 1.2vmin 3vmin; border-radius: 99vmin; background: rgba(28,21,64,0.92); border: 1px solid #3A3266; color: #fff; font: 600 2.4vmin Inter, sans-serif; animation: kstToast 2.4s ease forwards; pointer-events: none; }
 @keyframes kstToast { 0% { opacity: 0; transform: translate(-50%, 1vmin); } 10%, 80% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; } }
 .kst-outro { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 700 9vmin "Space Grotesk", sans-serif; color: #fff; text-shadow: 0 0 4vmin rgba(255,61,139,0.6); animation: kstFade 600ms ease-out; pointer-events: none; }
@@ -137,13 +137,13 @@
 .kst-cursor .kst-pausebtn { opacity: 1; }
 
 /* ---------- crowd meter label ---------- */
-.kst-meter-label { position: absolute; transform: translateX(-50%); font: 700 1.2vmin/1 "Space Grotesk", Inter, sans-serif; letter-spacing: 0.2em; color: rgba(201,195,224,0.55); writing-mode: vertical-rl; text-orientation: mixed; }
+.kst-meter-label { position: absolute; transform: translateX(-50%); font: 700 max(14px, 1.2vmin)/1.25 "Space Grotesk", Inter, sans-serif; letter-spacing: 0.2em; color: rgba(201,195,224,0.72); writing-mode: vertical-rl; text-orientation: mixed; }
 
 /* ---------- practice badge ---------- */
 .kst-practice { position: absolute; top: 9.6vmin; left: 50%; transform: translateX(-50%); display: none; gap: 1vmin; align-items: center; white-space: nowrap;
-  padding: 0.6vmin 0.8vmin 0.6vmin 0.6vmin; border-radius: 99vmin; background: rgba(20,15,43,0.82); border: 1px solid rgba(124,240,169,0.35); font: 600 1.7vmin/1 Inter, sans-serif; color: #C9C3E0; }
+  padding: 0.6vmin 0.8vmin 0.6vmin 0.6vmin; border-radius: 99vmin; background: rgba(20,15,43,0.82); border: 1px solid rgba(124,240,169,0.35); font: 600 max(14px, 1.7vmin)/1 Inter, sans-serif; color: #C9C3E0; }
 .kst-practice.kst-show { display: flex; animation: kstFade 300ms ease-out; }
-.kst-practice-tag { background: #7CF0A9; color: #0E1A12; font: 700 1.5vmin/1 "Space Grotesk", Inter, sans-serif; letter-spacing: 0.14em; padding: 0.6vmin 1.2vmin; border-radius: 99vmin; }
+.kst-practice-tag { background: #7CF0A9; color: #0E1A12; font: 700 max(14px, 1.5vmin)/1 "Space Grotesk", Inter, sans-serif; letter-spacing: 0.14em; padding: 0.6vmin 1.2vmin; border-radius: 99vmin; }
 .kst-practice-item { padding: 0 0.4vmin; }
 .kst-practice-item.kst-on { color: #fff; }
 .kst-practice-keys { color: #8D86AD; font-weight: 500; padding-right: 0.8vmin; border-left: 1px solid #3A3266; padding-left: 1.2vmin; }

@@ -11,7 +11,7 @@ const ROOT = join(__dirname, "..");
 const DIRS = ["ui", "party", "stage", "editor"].map((d) => join(ROOT, d));
 const SKIP = /[\\/](dev|__tests__)[\\/]|\.test\.tsx?$/;
 /** folders still being built by another stream; translate them when they land (remove from here) */
-const PENDING = /[\\/]ui[\\/]diagnostics[\\/]/;
+const PENDING = /(?!)/; // none left (ui/diagnostics is translated)
 
 /** whole strings that may stay as they are */
 const ALLOW = new Set(

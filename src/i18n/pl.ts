@@ -981,7 +981,7 @@ export const pl: Record<MsgKey, Msg> = {
   "sc.speed": "Wolniej / szybciej (0,5× · 0,75× · 1×)",
   "sc.home": "Na początek",
   "sc.tap": "Wystukiwanie: trzymaj Spację przy każdej sylabie",
-  "sc.esc": "Zakończ wystukiwanie / wyczyść zaznaczenie",
+  "sc.esc": "Zakończ wystukiwanie / wyczyść zaznaczenie / zamknij edytor",
   "sc.navigate": "Nawigacja",
   "sc.prevNextNote": "Poprzednia / następna nuta",
   "sc.prevNextLine": "Poprzednia / następna linijka",

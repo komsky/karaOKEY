@@ -8,7 +8,7 @@
   gap: 0.4rem;
 }
 .diag__path code {
-  font-size: 0.9em;
+  font-size: max(14px, 0.9em);
 }
 .diag__selftest {
   display: flex;
@@ -18,7 +18,7 @@
   padding-top: 1rem;
 }
 .diag__status {
-  font-size: var(--fs-sm, 0.9rem);
+  font-size: var(--fs-sm, max(14px, 0.9rem));
 }
 .diag__steps {
   list-style: none;
@@ -99,7 +99,7 @@
 }
 .diag__error-raw {
   opacity: 0.7;
-  font-size: 0.85em;
+  font-size: max(14px, 0.85em);
   word-break: break-all;
 }
 .diag__import {

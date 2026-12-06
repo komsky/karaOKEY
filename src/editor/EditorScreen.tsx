@@ -1221,17 +1221,18 @@ export function EditorScreen(props: EditorScreenProps) {
     const tgt = e.target as HTMLElement | null;
     if (tgt && (tgt.tagName === "INPUT" || tgt.tagName === "TEXTAREA" || tgt.isContentEditable)) return;
     if (editing || shiftOpen || confirmClose) return;
-    if (tgt && tgt.tagName === "BUTTON") tgt.blur(); // keys belong to the editor, not the last clicked button
     const k = e.key;
-    const ctrl = e.ctrlKey || e.metaKey;
-    const S = H.present;
     if (help) {
+      // the cheat-sheet is a dialog: its buttons keep focus (Tab stays inside it)
       if (k === "Escape" || k === "?") {
         setHelp(false);
         e.preventDefault();
       }
       return;
     }
+    if (tgt && tgt.tagName === "BUTTON") tgt.blur(); // keys belong to the editor, not the last clicked button
+    const ctrl = e.ctrlKey || e.metaKey;
+    const S = H.present;
     let handled = true;
     const lowered = k.length === 1 ? k.toLowerCase() : k;
     if (live.current.review && !ctrl) {
@@ -1363,7 +1364,8 @@ export function EditorScreen(props: EditorScreenProps) {
     else if (k === "?") setHelp(true);
     else if (k === "Escape") {
       if (isPlaying() && live.current.tapMode) pause();
-      else select([]);
+      else if (S.sel.length) select([]);
+      else requestClose(); // nothing left to clear: Esc goes back (asks first when there are unsaved edits)
     } else handled = false;
     if (handled) e.preventDefault();
   };
@@ -1759,9 +1761,8 @@ export function EditorScreen(props: EditorScreenProps) {
       {toast && <div className={`ke-toast ${toast.kind ?? ""}`}>{toast.msg}</div>}
 
       {help && (
-        <div className="ke-modal-bg" onClick={() => setHelp(false)}>
-          <div className="ke-modal wide" onClick={(e) => e.stopPropagation()}>
-            <h2>{tr("ed.shortcuts")}</h2>
+        <EdModal wide labelId="ke-help-title" onClose={() => setHelp(false)}>
+            <h2 id="ke-help-title">{tr("ed.shortcuts")}</h2>
             <div className="ke-keys">
               {shortcuts().map((g) => (
                 <div key={g.group} className="ke-keygroup">
@@ -1780,18 +1781,16 @@ export function EditorScreen(props: EditorScreenProps) {
               ))}
             </div>
             <div className="ke-modal-foot">
-              <button className="ke-btn primary" onClick={() => setHelp(false)}>
+              <button className="ke-btn primary" autoFocus onClick={() => setHelp(false)}>
                 {tr("ed.gotIt")}
               </button>
             </div>
-          </div>
-        </div>
+        </EdModal>
       )}
 
       {shiftOpen && (
-        <div className="ke-modal-bg" onClick={() => setShiftOpen(false)}>
-          <div className="ke-modal" onClick={(e) => e.stopPropagation()}>
-            <h2>{tr("ed.shiftTitle")}</h2>
+        <EdModal labelId="ke-shift-title" onClose={() => setShiftOpen(false)}>
+            <h2 id="ke-shift-title">{tr("ed.shiftTitle")}</h2>
             <p className="ke-mute">{tr("ed.shiftBody")}</p>
             <div className="ke-shift">
               {[-100, -10].map((d) => (
@@ -1835,14 +1834,12 @@ export function EditorScreen(props: EditorScreenProps) {
                 {tr("ed.apply")}
               </button>
             </div>
-          </div>
-        </div>
+        </EdModal>
       )}
 
       {confirmClose && (
-        <div className="ke-modal-bg">
-          <div className="ke-modal">
-            <h2>{tr("ed.unsavedTitle")}</h2>
+        <EdModal labelId="ke-unsaved-title" backdropCloses={false} onClose={() => setConfirmClose(false)}>
+            <h2 id="ke-unsaved-title">{tr("ed.unsavedTitle")}</h2>
             <p className="ke-mute">{tr("ed.unsavedBody")}</p>
             <div className="ke-modal-foot">
               <button className="ke-btn ghost" onClick={() => setConfirmClose(false)}>
@@ -1873,8 +1870,7 @@ export function EditorScreen(props: EditorScreenProps) {
                 {tr("ed.saveClose")}
               </button>
             </div>
-          </div>
-        </div>
+        </EdModal>
       )}
     </div>
   );
@@ -1896,5 +1892,64 @@ function Slider({ label, value, onChange, color }: { label: string; value: numbe
       <input type="range" min={0} max={1} step={0.01} value={value} onChange={(e) => onChange(Number(e.target.value))} />
       <b>{Math.round(value * 100)}</b>
     </label>
+  );
+}
+
+/**
+ * Editor modal: a labelled dialog that takes focus, keeps Tab inside, closes on Esc (and on a backdrop click unless
+ * `backdropCloses` is false) and gives focus back to whatever had it before.
+ */
+function EdModal({
+  labelId,
+  onClose,
+  wide,
+  backdropCloses = true,
+  children,
+}: {
+  labelId: string;
+  onClose: () => void;
+  wide?: boolean;
+  backdropCloses?: boolean;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    const el = ref.current;
+    if (el && !el.contains(document.activeElement)) el.focus();
+    return () => {
+      if (prev && document.contains(prev)) prev.focus({ preventScroll: true });
+    };
+  }, []);
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    } else if (e.key === "Tab") {
+      const f = Array.from(ref.current?.querySelectorAll<HTMLElement>("button:not([disabled]), input, [tabindex]:not([tabindex='-1'])") ?? []);
+      if (!f.length) return;
+      const i = f.indexOf(document.activeElement as HTMLElement);
+      const next = e.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : i === f.length - 1 ? 0 : i + 1;
+      e.preventDefault();
+      f[next].focus();
+    }
+  };
+  return (
+    <div className="ke-modal-bg" onClick={backdropCloses ? onClose : undefined}>
+      <div
+        ref={ref}
+        className={`ke-modal${wide ? " wide" : ""}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={labelId}
+        tabIndex={-1}
+        data-nav-scope=""
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={onKeyDown}
+      >
+        {children}
+      </div>
+    </div>
   );
 }

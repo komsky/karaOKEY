@@ -595,7 +595,7 @@
   bottom: 4.6vmin;
   padding: 0.6vmin 1.8vmin;
   border-radius: 99vmin;
-  font: 800 1.7vmin "Space Grotesk", Inter, sans-serif;
+  font: 800 max(14px, 1.7vmin) "Space Grotesk", Inter, sans-serif;
   letter-spacing: 0.18em;
   text-transform: uppercase;
   color: color-mix(in srgb, var(--mc) 75%, white);
@@ -634,7 +634,7 @@
   transform: scale(1.04);
 }
 .pl-team__name {
-  font: 800 1.6vmin "Space Grotesk", Inter, sans-serif;
+  font: 800 max(14px, 1.6vmin) "Space Grotesk", Inter, sans-serif;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: color-mix(in srgb, var(--tc) 70%, white);
@@ -646,7 +646,7 @@
 }
 .pl-team__who {
   grid-column: 1 / -1;
-  font-size: 1.7vmin;
+  font-size: max(14px, 1.7vmin);
   color: #c9c3e0;
 }
 .pl-team__who b {
@@ -798,7 +798,7 @@
   gap: 1.4vmin;
 }
 .pl-race__name {
-  font: 700 1.8vmin "Space Grotesk", Inter, sans-serif;
+  font: 700 max(14px, 1.8vmin) "Space Grotesk", Inter, sans-serif;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: color-mix(in srgb, var(--tc) 70%, white);
@@ -826,7 +826,7 @@
   display: flex;
   align-items: center;
   gap: 0.6vmin;
-  font: 800 1.6vmin "Space Grotesk", Inter, sans-serif;
+  font: 800 max(14px, 1.6vmin) "Space Grotesk", Inter, sans-serif;
   letter-spacing: 0.1em;
   color: #ffc53d;
 }

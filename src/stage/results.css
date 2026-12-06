@@ -2,7 +2,7 @@
 .krs-bg { position: absolute; inset: 0; pointer-events: none;
   background: radial-gradient(60vmax 40vmax at 50% 110%, rgba(255,61,139,0.22), rgba(0,0,0,0) 70%), radial-gradient(50vmax 35vmax at 10% -10%, rgba(61,224,255,0.12), rgba(0,0,0,0) 70%), radial-gradient(50vmax 35vmax at 90% -10%, rgba(255,197,61,0.10), rgba(0,0,0,0) 70%); }
 .krs-head { position: relative; text-align: center; animation: krsIn 600ms ease-out both; }
-.krs-kicker { font: 600 1.9vmin Inter, sans-serif; letter-spacing: 0.16em; color: #FFC53D; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.krs-kicker { font: 600 max(14px, 1.9vmin) Inter, sans-serif; letter-spacing: 0.16em; color: #FFC53D; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .krs-title { margin: 0.6vmin 0 0; font: 700 8vmin/1.05 "Space Grotesk", Inter, sans-serif; color: #fff; letter-spacing: -0.02em; }
 .krs-podium { position: relative; flex: 1; display: flex; align-items: flex-end; justify-content: center; gap: 4vmin; min-height: 0; padding-top: 2vmin; }
 .krs-col { width: min(64vmin, 44vw); display: flex; flex-direction: column; align-items: center; gap: 0.6vmin; animation: krsRise 800ms cubic-bezier(.2,.9,.3,1) both; }
@@ -26,17 +26,17 @@
 .krs-chip-gold b { color: #FFC53D; }
 .krs-lines { width: 100%; height: 9vmin; display: flex; align-items: flex-end; gap: 0.4vmin; padding: 0 0.5vmin; box-sizing: border-box; }
 .krs-lines i { flex: 1; min-width: 0.3vmin; border-radius: 0.5vmin 0.5vmin 0.2vmin 0.2vmin; transform-origin: 50% 100%; animation: krsBar 500ms cubic-bezier(.2,.9,.3,1) both; }
-.krs-breakdown { font-size: 1.8vmin; color: #8D86AD; }
+.krs-breakdown { font-size: max(14px, 1.8vmin); color: #8D86AD; }
 .krs-foot { position: relative; display: flex; justify-content: center; padding-top: 2.4vmin; }
 .krs-continue { font: 700 3vmin Inter, sans-serif; color: #1A0612; background: #FF3D8B; border: 0; border-radius: 1.8vmin; padding: 1.8vmin 5vmin; cursor: pointer; display: flex; align-items: center; gap: 1.6vmin; opacity: 0; transform: translateY(1vmin); transition: opacity 400ms, transform 400ms, box-shadow 200ms; box-shadow: 0 0 4vmin rgba(255,61,139,0.4); }
 .krs-continue.krs-ready { opacity: 1; transform: none; }
 .krs-continue:hover, .krs-continue:focus-visible { box-shadow: 0 0 6vmin rgba(255,61,139,0.7); outline: none; }
-.krs-key { font-size: 1.8vmin; font-weight: 700; padding: 0.4vmin 1vmin; border-radius: 0.8vmin; background: rgba(26,6,18,0.2); }
+.krs-key { font-size: max(14px, 1.8vmin); font-weight: 700; padding: 0.4vmin 1vmin; border-radius: 0.8vmin; background: rgba(255,255,255,0.22); }
 @keyframes krsIn { from { opacity: 0; transform: translateY(-2vmin); } to { opacity: 1; transform: none; } }
 @keyframes krsRise { from { opacity: 0; transform: translateY(8vmin); } to { opacity: 1; transform: none; } }
 @keyframes krsStar { from { opacity: 0; transform: scale(0.2) rotate(-30deg); } to { opacity: 1; transform: none; } }
 @keyframes krsBar { from { transform: scaleY(0); } to { transform: scaleY(1); } }
-.krs-legend { display: flex; gap: 1.6vmin; font-size: 1.5vmin; color: #8D86AD; margin-top: -0.6vmin; }
+.krs-legend { display: flex; gap: 1.6vmin; font-size: max(14px, 1.5vmin); color: #8D86AD; margin-top: -0.6vmin; }
 .krs-legend span { display: inline-flex; align-items: center; gap: 0.5vmin; }
 .krs-legend i { display: inline-block; width: 1.2vmin; height: 1.2vmin; border-radius: 0.3vmin; }
 .krs-foot { gap: 2vmin; align-items: center; flex-wrap: wrap; }
@@ -45,5 +45,5 @@
 .krs-replay:hover, .krs-replay:focus-visible { border-color: #3DE0FF; outline: none; box-shadow: 0 0 4vmin rgba(61,224,255,0.35); }
 .krs-replay .krs-key { background: rgba(255,255,255,0.1); }
 .krs-replay-ico { width: 0; height: 0; border-left: 1.6vmin solid #3DE0FF; border-top: 1vmin solid transparent; border-bottom: 1vmin solid transparent; }
-.krs-saved { position: absolute; left: 0; top: 0; max-width: 28vw; text-align: left; font-size: 1.7vmin; color: #8D86AD; padding: 0.6vmin 1.4vmin; border-radius: 99vmin; background: rgba(28,21,64,0.7); border: 1px solid #2E2752; }
+.krs-saved { position: absolute; left: 0; top: 0; max-width: 28vw; text-align: left; font-size: max(14px, 1.7vmin); color: #8D86AD; padding: 0.6vmin 1.4vmin; border-radius: 99vmin; background: rgba(28,21,64,0.7); border: 1px solid #2E2752; }
 .krs-saved.krs-saved-ok { color: #7CF0A9; }

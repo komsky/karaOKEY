@@ -136,6 +136,21 @@ export function installNav(opts: NavOptions) {
       else opts.onBack();
       return;
     }
+    if (e.key === "Tab" && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      // a modal scope keeps Tab inside it (no escaping into the page behind an open dialog)
+      const scope = activeScope();
+      if (scope === document.body || scope.getAttribute("aria-modal") !== "true") return;
+      const cands = focusables(scope);
+      if (!cands.length) return;
+      const i = active ? cands.indexOf(active) : -1;
+      const outside = !active || !scope.contains(active);
+      const wrap = e.shiftKey ? i <= 0 : i === cands.length - 1;
+      if (outside || wrap) {
+        e.preventDefault();
+        focusEl(e.shiftKey ? cands[cands.length - 1] : cands[0]);
+      }
+      return;
+    }
     const dirs: Record<string, Dir> = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
     const dir = dirs[e.key];
     if (!dir || e.altKey || e.ctrlKey || e.metaKey) return;

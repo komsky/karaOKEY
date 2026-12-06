@@ -10,7 +10,8 @@
     "test": "vitest run",
     "typecheck": "tsc -b --noEmit",
     "tauri": "tauri",
-    "e2e": "playwright test --trace off"
+    "e2e": "playwright test --trace off --grep-invert @qa",
+    "e2e:qa": "playwright test e2e/qa-matrix.spec.ts --trace off --grep @qa"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.0",

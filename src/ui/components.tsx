@@ -83,7 +83,12 @@ export function Modal({
     return () => {
       clearTimeout(tm);
       const p = prevFocus.current;
-      if (p && document.contains(p)) setTimeout(() => p.focus({ preventScroll: true }), 0);
+      // virtualized lists re-create their rows: find the same song card again when the old node is gone
+      const sel = p?.dataset?.songId ? `${p.tagName}[data-song-id="${CSS.escape(p.dataset.songId)}"]` : p?.id ? `#${CSS.escape(p.id)}` : null;
+      setTimeout(() => {
+        const el = p && document.contains(p) ? p : sel ? document.querySelector<HTMLElement>(sel) : null;
+        el?.focus({ preventScroll: true });
+      }, 0);
     };
   }, [open]);
   if (!open) return null;
