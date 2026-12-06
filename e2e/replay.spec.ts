@@ -11,7 +11,7 @@ import { test, expect, openApp, openSheet, songList, SHORT_SONG, mainNav } from 
 
 const CHART = "fixtures/charts/Fixture Chór - Mała Chmurka/song.txt";
 const WAV = join("e2e", "artifacts", "replay-melody.wav");
-const SCREENS = process.env.REPLAY_SCREENS_DIR ?? "/mnt/project-files/screens";
+const SCREENS = process.env.REPLAY_SCREENS_DIR ?? "e2e/artifacts";
 
 /** Sing the chart: sine + harmonics at each note pitch, `lead` s of silence first (the countdown). */
 function synthMelody(lead: number): Buffer {

@@ -11,7 +11,7 @@ import { test, expect, openApp, openSheet, mainNav, hudScore, readNumber, waitPh
  */
 
 const WAV = join("e2e", "artifacts", "phone-mic-melody.wav");
-const SCREENS = process.env.PHONE_MIC_SCREENS_DIR ?? "/mnt/project-files/screens";
+const SCREENS = process.env.PHONE_MIC_SCREENS_DIR ?? "e2e/artifacts";
 
 /**
  * A looping melody over the fixture's pitches (D4 F4 A4 C5, 140 ms each, with harmonics like a voice), so
