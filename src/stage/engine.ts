@@ -93,6 +93,8 @@ interface PRt {
   coachA: number;
   coachDir: number;
   coachTol: number;
+  /** recent in-note credit (EMA, ~1.5 s) for the crowd meter */
+  credEma: number;
 }
 
 interface Particle { x: number; y: number; vx: number; vy: number; life: number; max: number; size: number; img: HTMLCanvasElement; spin: number }
@@ -155,6 +157,12 @@ export class StageEngine {
   private firstNote = 0;
   private lastFrameWall = 0;
   private energy = 0;
+  /** crowd/hype meter 0..1 and its "Perfect line!" burst 0..1 */
+  private crowd = 0;
+  private crowdBurst = 0;
+  private meter: Rect = { x: 0, y: 0, w: 0, h: 0 };
+  private meterGrad: CanvasGradient | null = null;
+  private meterLabel!: HTMLDivElement;
   private particles: Particle[] = [];
   private ambient: { x: number; y: number; s: number; v: number; a: number; ph: number; img: number }[] = [];
   private ambientImgs: HTMLCanvasElement[] = [];
@@ -199,6 +207,7 @@ export class StageEngine {
     const prog = el("div", "kst-progress", this.hud);
     this.progressFill = el("div", "kst-progress-fill", prog);
     this.skipHint = el("div", "kst-skip", this.hud, "Press Enter to skip to results");
+    this.meterLabel = el("div", "kst-meter-label", this.hud, "CROWD");
     this.intro = this.buildIntro();
     this.countdownEl = el("div", "kst-countdown", this.hud);
 
@@ -262,7 +271,7 @@ export class StageEngine {
         hits: new Map(), tT: new Float64Array(TRAIL_CAP), tM: new Float32Array(TRAIL_CAP), tC: new Float32Array(TRAIL_CAP),
         tHead: 0, tLen: 0, prevT: NaN, lastWall: 0, lastMidi: NaN, lastCredit: 0, curY: NaN, curA: 0,
         card, scoreEl, comboEl, popup, shown: 0, shownInt: -1, lastCombo: 0, dot: null, goldEmit: 0,
-        coachErr: 0, coachEma: 0, coachWall: 0, coachA: 0, coachDir: 0,
+        credEma: 0, coachErr: 0, coachEma: 0, coachWall: 0, coachA: 0, coachDir: 0,
         coachTol: (DIFFICULTY_TOLERANCE[setup.difficulty] ?? DIFFICULTY_TOLERANCE.normal).full,
       };
       lane.players.push(prt);
@@ -431,6 +440,8 @@ export class StageEngine {
     }
     for (const l of this.lanes) l.curLine = -2;
     this.particles.length = 0;
+    this.crowd = this.crowdBurst = 0;
+    for (const p of this.prts) p.credEma = 0;
     this.beginCountdown();
   }
   adjustGuide(delta: number) {
@@ -619,6 +630,21 @@ export class StageEngine {
       p.popup.style.top = l.hw.y + (l.hw.h / per) * p.slot + v * 1.5 + "px";
       p.dot = makeDot(p.color, v * 4, dpr, 0.12);
     }
+    {
+      const first = this.lanes[0].hw;
+      const last = this.lanes[this.lanes.length - 1].hw;
+      const mw = Math.max(7, v * 1.15);
+      const right = first.x + first.w;
+      this.meter = { x: right + (W - right) / 2 - mw / 2, y: first.y + v * 1.5, w: mw, h: last.y + last.h - first.y - v * 3 };
+      const g = this.ctx.createLinearGradient(0, this.meter.y + this.meter.h, 0, this.meter.y);
+      g.addColorStop(0, "#3DE0FF");
+      g.addColorStop(0.5, "#FF3D8B");
+      g.addColorStop(0.85, "#FFC53D");
+      g.addColorStop(1, "#FFF3C9");
+      this.meterGrad = g;
+      this.meterLabel.style.left = this.meter.x + mw / 2 + "px";
+      this.meterLabel.style.top = this.meter.y + this.meter.h + v * 1.2 + "px";
+    }
     this.sparkle = makeSparkle(GOLD, v * 1.6, dpr);
     this.goldDot = makeDot(GOLD, v * 1.2, dpr);
     this.ambientImgs = ["#FF3D8B", "#3DE0FF", "#B48CFF", "#FFC53D"].map((c) => makeDot(c, v * 1.4, dpr, 0.05));
@@ -671,12 +697,32 @@ export class StageEngine {
     for (const p of this.prts) if (performance.now() - p.lastWall < 150 && p.lastCredit >= 0.5) on++;
     const target = this.prts.length ? on / this.prts.length : 0;
     this.energy += (target - this.energy) * (1 - Math.exp(-dt * (target > this.energy ? 6 : 1.5)));
+    this.updateCrowd(now, dt);
 
     const j0 = performance.now();
     this.draw(now, dt);
     this.updateDom(now, dt);
     this.jsAcc += performance.now() - j0;
   };
+
+  /** crowd meter: rises with recent on-pitch credit (inside notes) and the line combo */
+  private updateCrowd(now: number, dt: number) {
+    if (!this.prts.length) return;
+    let sum = 0;
+    const wall = performance.now();
+    for (const p of this.prts) {
+      const n = this.phase === "playing" ? this.noteAt(p.lane, now) : null;
+      if (n && n.kind !== "freestyle") {
+        const c = wall - p.lastWall < 150 ? p.lastCredit : 0;
+        p.credEma += (c - p.credEma) * (1 - Math.exp(-dt / 1.5));
+      } else p.credEma *= Math.exp(-dt / 8); // gaps: slow cool-down
+      const combo = p.scorer?.state.combo ?? 0;
+      sum += 0.68 * p.credEma + 0.32 * Math.min(1, combo / 6);
+    }
+    const target = clamp(sum / this.prts.length + this.crowdBurst * 0.12, 0, 1);
+    this.crowd += (target - this.crowd) * (1 - Math.exp(-dt * (target > this.crowd ? 2.5 : 0.8)));
+    this.crowdBurst = Math.max(0, this.crowdBurst - dt / 1.3);
+  }
 
   private fps(dt: number) {
     const a = this.fpsAcc;
@@ -747,6 +793,7 @@ export class StageEngine {
       this.drawLane(l, now);
     }
     for (const l of this.lanes) for (const p of l.players) this.drawTrail(p, now, dt);
+    this.drawMeter();
     this.drawParticles(dt);
   }
 
@@ -985,7 +1032,7 @@ export class StageEngine {
     if (on) {
       const note = this.noteAt(l, now);
       const golden = note && (note.kind === "golden" || note.kind === "rapGolden");
-      p.goldEmit += dt * (golden ? 40 : 18);
+      p.goldEmit += dt * (golden ? 40 : 18) * this.hype();
       while (p.goldEmit >= 1) {
         p.goldEmit -= 1;
         this.emit(phx, p.curY, golden ? this.sparkle! : p.dot!, golden ? bh * 0.9 : bh * 0.35, l.pps);
@@ -1044,6 +1091,55 @@ export class StageEngine {
     ctx.globalAlpha = 1;
   }
 
+  /** vertical crowd meter at the right edge of the highway */
+  private drawMeter() {
+    const ctx = this.ctx;
+    const { x, y, w, h } = this.meter;
+    if (h <= 0) return;
+    const r = w / 2;
+    const c = this.crowd;
+    const b = this.crowdBurst;
+    ctx.fillStyle = "rgba(255,255,255,0.07)";
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+    ctx.fill();
+    const fh = Math.max(w, h * c);
+    const top = y + h - fh;
+    ctx.fillStyle = this.meterGrad ?? "#FF3D8B";
+    ctx.globalAlpha = 0.55 + 0.45 * Math.min(1, c * 1.4 + b);
+    ctx.beginPath();
+    ctx.roundRect(x, top, w, fh, r);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    // notches every 10%
+    ctx.fillStyle = "rgba(14,11,31,0.55)";
+    for (let i = 1; i < 10; i++) ctx.fillRect(x, Math.round(y + (h * i) / 10), w, 1.5);
+    // glowing cap + burst flash
+    const img = c > 0.8 || b > 0 ? this.goldDot : this.lanes[0]?.players[0]?.dot ?? this.goldDot;
+    if (img) {
+      ctx.globalCompositeOperation = "lighter";
+      const R = w * (1.6 + c * 1.2 + b * 5);
+      ctx.globalAlpha = 0.35 + c * 0.4 + b * 0.6;
+      ctx.drawImage(img, x + r - R, top - R, R * 2, R * 2);
+      if (b > 0) {
+        // shockwave ring
+        ctx.globalAlpha = b * 0.8;
+        ctx.strokeStyle = GOLD;
+        ctx.lineWidth = Math.max(2, w * 0.35);
+        ctx.beginPath();
+        ctx.arc(x + r, top, w * (2 + (1 - b) * 9), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = "source-over";
+    }
+  }
+
+  /** particle emission multiplier from the crowd meter (0.45..1.6) */
+  private hype(): number {
+    return 0.45 + this.crowd * 1.15;
+  }
+
   private emit(x: number, y: number, img: HTMLCanvasElement, size: number, pps: number) {
     if (this.particles.length > 260) return;
     const a = Math.random() * Math.PI * 2;
@@ -1087,12 +1183,20 @@ export class StageEngine {
     e.className = "kst-popup";
     void e.offsetWidth;
     e.className = `kst-popup kst-pop-${r.rating} kst-pop-go`;
+    if (r.rating === "perfect") {
+      this.crowdBurst = 1;
+      // crowd goes wild: sparkles fountain out of the meter top
+      const m = this.meter;
+      const top = m.y + m.h * (1 - this.crowd);
+      for (let i = 0; i < 26 && this.sparkle; i++) this.emit(m.x + m.w / 2, top, this.sparkle, m.w * 2.2, this.vmin * 3);
+    }
     if (r.rating === "perfect" || r.rating === "great") {
       // burst
       const l = p.lane;
       const phx = l.hw.x + l.hw.w * PLAYHEAD;
       const y = Number.isFinite(p.curY) ? p.curY : l.hw.y + l.hw.h / 2;
-      for (let i = 0; i < (r.rating === "perfect" ? 40 : 18); i++) this.emit(phx, y, r.rating === "perfect" ? this.sparkle! : p.dot!, l.bh * 0.8, l.pps * 0.3);
+      const k = Math.round((r.rating === "perfect" ? 40 : 18) * this.hype());
+      for (let i = 0; i < k; i++) this.emit(phx, y, r.rating === "perfect" ? this.sparkle! : p.dot!, l.bh * 0.8, l.pps * 0.3);
     }
   }
 
