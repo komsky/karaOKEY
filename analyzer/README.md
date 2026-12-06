@@ -71,6 +71,11 @@ Suno:
 - `suno_info {urls, sunoToken?}` -> `[{url, id, title, artist, durationSec, coverUrl, hasLyrics, tags}]`, or
   `{url, id?, error, code}` per failed link. `audio_info {paths}` -> `[{path, name, durationSec, title?, artist?, format}]`
   (ID3 title). The import screen uses both to match downloaded files to links.
+- `suno_resolve {urls, sunoToken?, maxPages?, maxClips?}` (suno_lists.py): playlist / profile links -> their songs, as
+  `{url, kind, id, title, artist, coverUrl, clips: [suno_info entries], total?, truncated?}` or `{url, clips: [], error, code}`.
+  Reads `GET /api/playlist/<uuid>?page=N` (`playlist_clips[].clip`) and
+  `GET /api/profiles/<handle>?clips_sort_by=created_at&playlists_sort_by=created_at&page=N` (`clips[]`), parsed defensively;
+  stops at an empty / repeated page, the reported total, or the caps (40 pages, 500 songs; `truncated: true` then).
 - Errors carry `code`: `suno-no-token`, `suno-token-expired` (401/403), `suno-unreachable`; messages say what to do.
 - Tokens, JWTs, `__session`/`__client` cookies and signed-URL signatures are redacted from logs, progress events and
   error messages (`util.redact`, installed as a log-record factory).

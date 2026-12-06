@@ -6,7 +6,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { writeUltraStar } from "../chart";
 import type { SongEntry } from "../chart/types";
-import type { AnalyzerStatus, AudioFileInfo, ImportProgress, ImportRequest, Platform, SunoClipInfo } from "./types";
+import type { AnalyzerStatus, AudioFileInfo, ImportProgress, ImportRequest, Platform, SunoClipInfo, SunoCollectionInfo } from "./types";
 import { basename, buildEntry, joinPath, pickChartFile, safeFolderName, sortEntries } from "./common";
 import { fetchSunoInfoDirect } from "./suno";
 import { tauriGuests, tauriPhoneMics } from "./guests-tauri";
@@ -218,6 +218,7 @@ export const tauriPlatform: Platform = {
         onProgress({ ...last, message: String(ev.message ?? "No progress for a while; the analyzer may be stuck.") });
       }
     });
+    onProgress(last); // hands the job id to the caller right away (cancel before the analyzer's first event)
     try {
       const sunoToken = await tauriPlatform.getSetting<string>("sunoToken", "");
       const quality = await tauriPlatform.getSetting<string>("importQuality", "");
@@ -269,6 +270,32 @@ export const tauriPlatform: Platform = {
       return await invoke<string>("suno_sign_in");
     } catch (e) {
       throw new Error(e instanceof Error ? e.message : String(e));
+    }
+  },
+
+  async sunoResolve(urls: string[]): Promise<SunoCollectionInfo[]> {
+    if (!urls.length) return [];
+    try {
+      const sunoToken = await tauriPlatform.getSetting<string>("sunoToken", "");
+      const res = await invoke<SunoCollectionInfo[]>("analyzer_call", {
+        method: "suno_resolve",
+        params: sunoToken ? { urls, sunoToken } : { urls },
+      });
+      if (Array.isArray(res)) return res;
+      throw new Error("unexpected answer from the analyzer");
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      return urls.map((url) => ({ url, clips: [], error: message, code: "analyzer" }));
+    }
+  },
+
+  async cancelImport(jobId: string): Promise<boolean> {
+    try {
+      const res = await invoke<{ ok?: boolean }>("analyzer_call", { method: "cancel", params: { jobId } });
+      return !!res?.ok;
+    } catch (e) {
+      console.warn("[platform/tauri] cancel failed", e);
+      return false;
     }
   },
 

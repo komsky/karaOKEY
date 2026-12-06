@@ -1,0 +1,83 @@
+{
+ "user_id": "synthetic-user",
+ "display_name": "Synthetic Singer",
+ "handle": "synthsinger",
+ "profile_description": "fixture profile",
+ "avatar_image_url": "https://cdn1.suno.ai/avatar_fixture.jpg",
+ "clips": [
+  {
+   "id": "00000000-0000-4000-8000-000000000007",
+   "status": "complete",
+   "title": "Profile Song A",
+   "display_name": "Synthetic Singer",
+   "handle": "synthsinger",
+   "audio_url": "https://cdn1.suno.ai/00000000-0000-4000-8000-000000000007.mp3",
+   "image_url": "https://cdn2.suno.ai/image_00000000-0000-4000-8000-000000000007.jpeg",
+   "image_large_url": "https://cdn2.suno.ai/image_large_00000000-0000-4000-8000-000000000007.jpeg",
+   "is_public": true,
+   "is_trashed": false,
+   "play_count": 3,
+   "upvote_count": 1,
+   "created_at": "2026-11-08T12:00:00.000Z",
+   "metadata": {
+    "tags": "synthetic pop",
+    "prompt": "[Verse]\nTest line for Profile Song A\n[Chorus]\nLa la la",
+    "duration": 127.0,
+    "type": "gen"
+   }
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000008",
+   "status": "complete",
+   "title": "Profile Song B",
+   "display_name": "Synthetic Singer",
+   "handle": "synthsinger",
+   "audio_url": "https://cdn1.suno.ai/00000000-0000-4000-8000-000000000008.mp3",
+   "image_url": "https://cdn2.suno.ai/image_00000000-0000-4000-8000-000000000008.jpeg",
+   "image_large_url": "https://cdn2.suno.ai/image_large_00000000-0000-4000-8000-000000000008.jpeg",
+   "is_public": true,
+   "is_trashed": false,
+   "play_count": 3,
+   "upvote_count": 1,
+   "created_at": "2026-11-09T12:00:00.000Z",
+   "metadata": {
+    "tags": "synthetic pop",
+    "prompt": "[Verse]\nTest line for Profile Song B\n[Chorus]\nLa la la",
+    "duration": 128.0,
+    "type": "gen"
+   }
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000009",
+   "status": "complete",
+   "title": "Trashed",
+   "display_name": "Synthetic Singer",
+   "handle": "synthsinger",
+   "audio_url": "https://cdn1.suno.ai/00000000-0000-4000-8000-000000000009.mp3",
+   "image_url": "https://cdn2.suno.ai/image_00000000-0000-4000-8000-000000000009.jpeg",
+   "image_large_url": "https://cdn2.suno.ai/image_large_00000000-0000-4000-8000-000000000009.jpeg",
+   "is_public": true,
+   "is_trashed": true,
+   "play_count": 3,
+   "upvote_count": 1,
+   "created_at": "2026-11-01T12:00:00.000Z",
+   "metadata": {
+    "tags": "synthetic pop",
+    "prompt": "[Verse]\nTest line for Trashed\n[Chorus]\nLa la la",
+    "duration": 129.0,
+    "type": "gen"
+   }
+  }
+ ],
+ "playlists": [
+  {
+   "id": "11111111-2222-4333-8444-555555555555",
+   "name": "Party Mix (synthetic)"
+  }
+ ],
+ "num_total_clips": 3,
+ "current_page": 1,
+ "stats": {
+  "followers_count": 0
+ }
+}

@@ -67,6 +67,10 @@ Methods:
   resumable (HTTP Range into `<file>.part`) and size/SHA-256 verified; network failures carry `code: "network"` and name the URL.
 - `self_test` params `{jobId?, steps?}` -> `{ok, steps: [{name, label, ok, ms, detail}]}`: bundled MP3/M4A decode, SwiftF0, synthetic
   end-to-end import (offline).
+- `suno_resolve` params `{urls, sunoToken?, maxPages?, maxClips?}` -> one entry per Suno playlist (`suno.com/playlist/<uuid>`)
+  or profile (`suno.com/@handle`) link: `{url, kind, id, title, artist, coverUrl, clips: [suno_info entries], total?, truncated?}`,
+  or `{url, clips: [], error, code}`. Pages through Suno's public playlist / profile JSON (caps: 40 pages, 500 songs).
+  Platform: `sunoResolve?(urls)`; `cancelImport?(jobId)` calls `cancel`.
 - `cancel` params `{jobId}` -> `{ok}` (import, download_models, self_test).
 
 ## Look

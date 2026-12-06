@@ -27,6 +27,7 @@ class Server:
             "ping": self.ping,
             "import": self.import_,
             "suno_info": self.suno_info,
+            "suno_resolve": self.suno_resolve,
             "audio_info": self.audio_info,
             "repitch": self.repitch,
             "models": self.models,
@@ -140,6 +141,19 @@ class Server:
         if not isinstance(urls, list):
             raise ValueError("urls must be a list")
         return suno_info([str(u) for u in urls], params.get("sunoToken"))
+
+    def suno_resolve(self, params: dict, rid: Any) -> list:
+        """{urls: [...], sunoToken?, maxPages?, maxClips?} -> per playlist/profile link
+        [{url, kind, id, title, artist, coverUrl, clips: [suno_info entries], total?, truncated?} | {url, clips: [], error, code}]"""
+        from .suno_lists import MAX_CLIPS, MAX_PAGES, suno_resolve
+
+        urls = params.get("urls") or ([params["url"]] if params.get("url") else [])
+        if not isinstance(urls, list):
+            raise ValueError("urls must be a list")
+        max_pages = int(params.get("maxPages") or MAX_PAGES)
+        max_clips = int(params.get("maxClips") or MAX_CLIPS)
+        return suno_resolve([str(u) for u in urls], params.get("sunoToken"), max_pages=max(1, min(max_pages, 200)),
+                            max_clips=max(1, min(max_clips, 5000)))
 
     def audio_info(self, params: dict, rid: Any) -> list:
         """{paths: [...]} -> [{path, name, durationSec, title?, artist?, format}]"""

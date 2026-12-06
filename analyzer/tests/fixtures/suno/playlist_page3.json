@@ -1,0 +1,12 @@
+{
+ "id": "11111111-2222-4333-8444-555555555555",
+ "name": "Party Mix (synthetic)",
+ "description": "fixture",
+ "image_url": "https://cdn2.suno.ai/playlist_fixture.jpeg",
+ "user_display_name": "Synthetic Host",
+ "user_handle": "synthhost",
+ "is_public": true,
+ "num_total_results": 6,
+ "current_page": 3,
+ "playlist_clips": []
+}

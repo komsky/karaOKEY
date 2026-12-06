@@ -45,6 +45,28 @@ export interface SunoClipInfo {
   code?: string;
 }
 
+/**
+ * Songs in a Suno playlist (`suno.com/playlist/<uuid>`) or profile (`suno.com/@handle`) link (analyzer `suno_resolve`).
+ * `clips` are the same entries `sunoInfo` returns, with `url` = `https://suno.com/song/<id>`. On failure: `clips: []`
+ * plus `error` + `code` (same codes as SunoClipInfo).
+ */
+export interface SunoCollectionInfo {
+  url: string;
+  kind?: "playlist" | "profile";
+  /** playlist uuid or profile handle */
+  id?: string;
+  title?: string;
+  artist?: string;
+  coverUrl?: string | null;
+  clips: SunoClipInfo[];
+  /** songs Suno says the list has (may include ones that can't be imported) */
+  total?: number;
+  /** true when not every song could be listed (page / song cap, or a later page failed) */
+  truncated?: boolean;
+  error?: string;
+  code?: string;
+}
+
 /** Local audio file facts (analyzer `audio_info`), used to match downloaded Suno MP3s to links. */
 export interface AudioFileInfo {
   path: string;
@@ -250,6 +272,10 @@ export interface Platform {
   startImport(req: ImportRequest, onProgress: (p: ImportProgress) => void): Promise<string>;
   /** Optional: metadata for Suno links (title, duration, cover...) without downloading audio. */
   sunoInfo?(urls: string[]): Promise<SunoClipInfo[]>;
+  /** Optional: the songs in Suno playlist / profile links, one entry per link, in order. Never rejects. */
+  sunoResolve?(urls: string[]): Promise<SunoCollectionInfo[]>;
+  /** Optional: stop a running import (`jobId` from its progress events). Resolves false when no such job runs. */
+  cancelImport?(jobId: string): Promise<boolean>;
   /**
    * Optional: "Sign in to Suno". Desktop opens a suno.com sign-in window and resolves with a Cookie header
    * (`__client=...; __session=...`) to store as the `sunoToken` setting; rejects with "sign-in cancelled" when the

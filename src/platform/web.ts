@@ -9,6 +9,7 @@ import { NO_ANALYZER, SUNO_SIGN_IN_DESKTOP_ONLY, buildEntry, pickChartFile, safe
 import { createWebGuests, createWebPhoneMics } from "./guests-web";
 import { createWebRecordings } from "./recordings-web";
 import { createWebUpdates } from "./updates-web";
+import { cancelMockImport, mockStartImport, mockSunoInfo, mockSunoResolve, webSunoMock } from "./suno-web";
 
 /* ------------------------------------------------------------- bundled fixtures */
 
@@ -302,9 +303,12 @@ export const webPlatform: Platform = {
     onLog(NO_ANALYZER);
     throw new Error(NO_ANALYZER);
   },
-  async startImport(_req: ImportRequest, _onProgress: (p: ImportProgress) => void): Promise<string> {
+  async startImport(req: ImportRequest, onProgress: (p: ImportProgress) => void): Promise<string> {
+    if (webSunoMock() && req.sunoUrl) return mockStartImport(req, onProgress);
     throw new Error(NO_ANALYZER);
   },
+  // Suno lookups / cancel only exist with the Playwright mock (see suno-web.ts)
+  ...(webSunoMock() ? { sunoInfo: mockSunoInfo, sunoResolve: mockSunoResolve, cancelImport: cancelMockImport } : {}),
   async repitch() {
     throw new Error(NO_ANALYZER);
   },

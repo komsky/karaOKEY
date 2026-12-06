@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { AnalyzerStatus } from "../../platform/types";
-import { platform } from "../deps";
+import { platform, canImport } from "../deps";
 import { useRouter } from "../../state/router";
-import { useImports, STAGE_LABEL, type ImportJob } from "../../state/imports";
+import { useImports, STAGE_LABEL, isActive, type ImportJob } from "../../state/imports";
 import { useLibraryStore } from "../../state/library";
 import { toast } from "../../state/toasts";
 import { Button, Card, ProgressBar, Tabs, Badge, Toggle } from "../components";
-import { IconAlert, IconCheck, IconFolder, IconLink, IconSettings, IconSparkle, IconWave } from "../Icons";
+import { IconAlert, IconCheck, IconClose, IconFolder, IconLink, IconSettings, IconSparkle, IconWave } from "../Icons";
 import { SunoForm } from "./import/SunoForm";
 import { FilesForm } from "./import/FilesForm";
 import { explainImportError } from "./import/errors";
@@ -55,7 +55,7 @@ export function ImportScreen() {
               { value: "files", label: t("imp.audioFiles"), icon: <IconWave /> },
             ]}
           />
-          {tab === "suno" ? <SunoForm desktop={desktop} /> : <FilesForm desktop={desktop} />}
+          {tab === "suno" ? <SunoForm desktop={desktop} canImport={canImport} /> : <FilesForm desktop={desktop} />}
         </Card>
 
         <div className="import__side">
@@ -185,49 +185,91 @@ function AnalyzerCard() {
 function JobList({ jobs }: { jobs: ImportJob[] }) {
   const clear = useImports((s) => s.clearFinished);
   const t = useT();
-  const add = useImports((s) => s.add);
+  const retry = useImports((s) => s.retry);
+  const retryFailed = useImports((s) => s.retryFailed);
+  const cancel = useImports((s) => s.cancel);
+  const cancelAll = useImports((s) => s.cancelAll);
+  const remove = useImports((s) => s.remove);
   const go = useRouter((s) => s.go);
   const desktop = platform.kind === "tauri";
-  const retry = (j: ImportJob, audioPath?: string) =>
-    add([{ label: audioPath && !j.req.sunoUrl ? stripExt(baseName(audioPath)) : j.label, req: audioPath ? { ...j.req, audioPath, audioFile: undefined } : j.req }]);
   const attach = async (j: ImportJob) => {
     try {
       const p = await pickAudioPaths(false);
-      if (p[0]) retry(j, p[0]);
+      if (p[0]) retry(j.key, { ...j.req, audioPath: p[0], audioFile: undefined }, j.req.sunoUrl ? undefined : stripExt(baseName(p[0])));
     } catch (e) {
       toast(String((e as Error)?.message ?? e), "error");
     }
   };
-  const finished = jobs.some((j) => j.stage === "done" || j.stage === "error");
+  const done = jobs.filter((j) => j.stage === "done").length;
+  const failed = jobs.filter((j) => j.stage === "error" || j.stage === "cancelled").length;
+  const failedOnly = jobs.filter((j) => j.stage === "error").length;
+  const active = jobs.filter(isActive).length;
+  const finished = jobs.length - active;
   return (
     <Card className="jobs">
-      <div className="row">
-        <h3 className="grow">{t("imp.queue")}</h3>
-        {finished && (
+      <div className="row jobs__head">
+        <h3>{t("imp.queue")}</h3>
+        <span className="jobs__summary grow" aria-live="polite">
+          {t("imp.summary", { done, total: jobs.length })}
+          {failedOnly > 0 && <span className="warn-text"> · {t("imp.summaryFailed", { count: failedOnly })}</span>}
+        </span>
+        {failed > 0 && (
+          <Button size="sm" variant="cyan" onClick={retryFailed}>
+            {t("imp.retryFailed", { count: failed })}
+          </Button>
+        )}
+        {active > 1 && (
+          <Button size="sm" variant="ghost" onClick={cancelAll}>
+            {t("imp.cancelAll")}
+          </Button>
+        )}
+        {finished > 0 && (
           <Button size="sm" variant="ghost" onClick={clear}>
             {t("imp.clearFinished")}
           </Button>
         )}
       </div>
-      <ul className="jobs__list">
+      <ul className="jobs__list" aria-label={t("imp.queue")}>
         {jobs.map((j) => (
           <li key={j.key} className={`job job--${j.stage}`}>
-            <span className="job__icon">{j.stage === "done" ? <IconCheck /> : j.stage === "error" ? <IconAlert /> : <IconWave />}</span>
+            <span className="job__icon">
+              {j.cover && j.stage !== "error" && j.stage !== "done" ? (
+                <img src={j.cover} alt="" loading="lazy" />
+              ) : j.stage === "done" ? (
+                <IconCheck />
+              ) : j.stage === "error" || j.stage === "cancelled" ? (
+                <IconAlert />
+              ) : (
+                <IconWave />
+              )}
+            </span>
             <div className="job__main">
               <div className="row">
                 <b className="job__label grow">{j.label}</b>
-                <span className="job__stage">{STAGE_LABEL[j.stage]}</span>
-                <span className="job__pct">{j.stage === "queued" ? "" : `${Math.round(j.progress * 100)}%`}</span>
+                <span className="job__stage">{j.cancelling ? t("imp.cancelling") : STAGE_LABEL[j.stage]}</span>
+                <span className="job__pct">{j.stage === "queued" || j.stage === "cancelled" ? "" : `${Math.round(j.progress * 100)}%`}</span>
+                {isActive(j) ? (
+                  <Button size="sm" variant="ghost" icon={<IconClose />} disabled={j.cancelling} aria-label={t("imp.cancelJob", { label: j.label })} onClick={() => cancel(j.key)}>
+                    {t("common.cancel")}
+                  </Button>
+                ) : j.stage === "cancelled" ? (
+                  <>
+                    <Button size="sm" variant="ghost" aria-label={t("imp.retryJob", { label: j.label })} onClick={() => retry(j.key)}>
+                      {t("common.retry")}
+                    </Button>
+                    <Button size="sm" variant="ghost" icon={<IconClose />} aria-label={t("imp.removeJob", { label: j.label })} onClick={() => remove(j.key)} />
+                  </>
+                ) : null}
               </div>
               <ProgressBar
-                value={j.progress}
+                value={j.stage === "cancelled" ? 0 : j.progress}
                 tone={j.stage === "done" ? "ok" : j.stage === "error" ? "danger" : "p2"}
                 label={t("imp.progress", { label: j.label })}
               />
               {j.stage === "error" ? (
-                <JobError job={j} desktop={desktop} onRetry={() => retry(j)} onAttach={() => attach(j)} onSettings={() => go({ name: "settings" })} />
+                <JobError job={j} desktop={desktop} onRetry={() => retry(j.key)} onAttach={() => attach(j)} onSettings={() => go({ name: "settings" })} />
               ) : (
-                j.message && <small className="muted">{j.message}</small>
+                j.message && j.stage !== "cancelled" && <small className="muted">{j.message}</small>
               )}
             </div>
           </li>

@@ -1,6 +1,7 @@
 /** Audio files picked/dropped on the import screen + Suno link metadata, shared by both import forms. */
 import { useEffect, useRef, useState } from "react";
-import type { SunoClipInfo } from "../../../platform/types";
+import type { SunoClipInfo, SunoCollectionInfo } from "../../../platform/types";
+import { classifySunoLink, type SunoLink } from "../../../platform/suno";
 import { platform } from "../../deps";
 import { t } from "../../../i18n";
 
@@ -25,19 +26,31 @@ export const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 export const stripExt = (n: string) => n.replace(/\.[^.]+$/, "");
 export const sunoIdOf = (u: string) => UUID_RE.exec(u)?.[0].toLowerCase();
 
-/** Every Suno link in a blob of text (one per line, or pasted with spaces/commas). */
-export function parseLinks(text: string): { valid: string[]; invalid: number } {
+export type CollectionLink = Extract<SunoLink, { kind: "playlist" | "profile" }>;
+
+/**
+ * Every Suno link in a blob of text (one per line, or pasted with spaces/commas): song links in `valid`, playlist /
+ * profile links in `collections`, duplicates dropped, anything else counted in `invalid`.
+ */
+export function parseLinks(text: string): { valid: string[]; invalid: number; collections: CollectionLink[] } {
   const parts = text.split(/[\s,;]+/).map((l) => l.trim()).filter(Boolean);
   const seen = new Set<string>();
   const valid: string[] = [];
+  const collections: CollectionLink[] = [];
+  let invalid = 0;
   for (const p of parts) {
-    if (!SUNO_RE.test(p)) continue;
-    const id = sunoIdOf(p) ?? p;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    valid.push(p);
+    const l = classifySunoLink(p);
+    if (!l) {
+      invalid++;
+      continue;
+    }
+    const key = `${l.kind}:${l.kind === "profile" ? l.id.toLowerCase() : l.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (l.kind === "song") valid.push(l.url);
+    else collections.push(l);
   }
-  return { valid, invalid: parts.filter((p) => !SUNO_RE.test(p)).length };
+  return { valid, invalid, collections };
 }
 
 export function srcFromPath(path: string): AudioSrc {
@@ -142,6 +155,66 @@ export function useSunoInfo(urls: string[]): Record<string, InfoState> {
     const id = sunoIdOf(u);
     if (!id) continue;
     out[id] = infoCache.get(id) ?? (loading.has(id) ? "loading" : unreachable.get(id));
+  }
+  return out;
+}
+
+/** Remember clip metadata that arrived with a playlist / profile, so its songs are not looked up one by one. */
+export function primeSunoInfo(infos: SunoClipInfo[]) {
+  for (const i of infos) if (i.id && !i.error) infoCache.set(i.id.toLowerCase(), i);
+}
+
+/* ------------------------------------------------------------- Suno playlists / profiles */
+
+export type CollectionState = SunoCollectionInfo | "loading";
+const collCache = new Map<string, SunoCollectionInfo>();
+const failed = new Map<string, SunoCollectionInfo>();
+const collKey = (l: CollectionLink) => `${l.kind}:${l.kind === "profile" ? l.id.toLowerCase() : l.id}`;
+
+/** Songs in the pasted playlist / profile links (debounced, cached for the session; failures are retried next time). */
+export function useSunoCollections(links: CollectionLink[]): Record<string, CollectionState> {
+  const [, setTick] = useState(0);
+  const [loading, setLoading] = useState<Set<string>>(new Set());
+  const key = links.map(collKey).join(",");
+  useEffect(() => {
+    const want = links.filter((l) => !collCache.has(collKey(l)));
+    if (!want.length) return;
+    let alive = true;
+    const keys = want.map(collKey);
+    const timer = setTimeout(() => {
+      if (!platform.sunoResolve) {
+        for (const l of want)
+          collCache.set(collKey(l), { url: l.url, kind: l.kind, id: l.id, clips: [], error: t("suno.collNeedsDesktop"), code: "unsupported" });
+        if (alive) setTick((n) => n + 1);
+        return;
+      }
+      setLoading((s) => new Set([...s, ...keys]));
+      platform
+        .sunoResolve(want.map((l) => l.url))
+        .then((res) => {
+          res.forEach((c, i) => {
+            primeSunoInfo(c.clips ?? []);
+            if (c.code !== "suno-unreachable" && c.code !== "analyzer") collCache.set(keys[i], { ...c, clips: c.clips ?? [] });
+            else failed.set(keys[i], { ...c, clips: [] });
+          });
+        })
+        .catch(() => {})
+        .finally(() => {
+          setLoading((s) => new Set([...s].filter((x) => !keys.includes(x))));
+          if (alive) setTick((n) => n + 1);
+        });
+    }, 350);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  const out: Record<string, CollectionState> = {};
+  for (const l of links) {
+    const k = collKey(l);
+    const v = collCache.get(k) ?? (loading.has(k) ? "loading" : failed.get(k));
+    if (v) out[l.url] = v;
   }
   return out;
 }

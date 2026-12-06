@@ -6,6 +6,7 @@ import type { Platform } from "./types";
 import type { SongEntry } from "../chart/types";
 import { tauriPlatform, addSongPaths, listSongsProgressive as tauriListSongsProgressive } from "./tauri";
 import { webPlatform, addDroppedItems } from "./web";
+import { webSunoMock } from "./suno-web";
 
 export * from "./types";
 export { songStatus, LOW_CONFIDENCE } from "./common";
@@ -13,6 +14,9 @@ export { songStatus, LOW_CONFIDENCE } from "./common";
 export const isTauri: boolean = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 export const platform: Platform = isTauri ? tauriPlatform : webPlatform;
+
+/** true when AI imports can run here: the desktop app, or the browser build under the Playwright Suno mock. */
+export const canImport: boolean = isTauri || !!webSunoMock();
 
 /**
  * `platform.listSongs()` that can show the library before every song is parsed: on the desktop,

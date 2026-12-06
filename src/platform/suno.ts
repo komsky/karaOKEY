@@ -45,3 +45,27 @@ export async function fetchSunoInfoDirect(urls: string[], fetchImpl: typeof fetc
     }),
   );
 }
+
+export type SunoLink =
+  | { kind: "song"; url: string; id: string }
+  | { kind: "playlist"; url: string; id: string }
+  | { kind: "profile"; url: string; id: string };
+
+const PLAYLIST_RE = /suno\.(?:com|ai)\/playlists?\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
+const PROFILE_RE = /suno\.(?:com|ai)\/(?:@|profile\/@?)([A-Za-z0-9_.-]{1,64})(?=$|[/?#])/i;
+const SONG_RE = /(suno\.(com|ai)\/(song|s)\/[\w-]+)|^[0-9a-f]{8}-[0-9a-f-]{27,}$/i;
+
+/** What one pasted token is: a song (id = uuid, or the url for short `suno.com/s/...` links), a playlist, a profile. */
+export function classifySunoLink(raw: string): SunoLink | null {
+  const url = raw.trim().replace(/^[<("'[]+/, "").replace(/[>)"'\].,;]+$/, "");
+  if (!url) return null;
+  let m = PLAYLIST_RE.exec(url);
+  if (m) return { kind: "playlist", url, id: m[1].toLowerCase() };
+  m = PROFILE_RE.exec(url);
+  if (m) return { kind: "profile", url, id: m[1] };
+  if (SONG_RE.test(url)) return { kind: "song", url, id: sunoId(url) ?? url };
+  return null;
+}
+
+/** Song page URL for a clip id (what the analyzer's `import` takes as `sunoUrl`). */
+export const sunoSongUrl = (id: string) => `https://suno.com/song/${id}`;

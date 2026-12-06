@@ -1,7 +1,7 @@
 /**
  * Single switchboard for modules owned by other streams (all real now).
  */
-export { platform } from "../platform";
+export { platform, canImport } from "../platform";
 export { getAudioEngine } from "../audio";
 import { ratingTitle as rawRatingTitle } from "../score";
 import { localizeRating } from "../i18n";
