@@ -10,6 +10,17 @@ import type { Player } from "../audio/types";
 import type { Platform } from "../platform/types";
 import {
   History,
+  acceptNotes,
+  copyLinesToTrack,
+  moveLine,
+  otherTrack,
+  reviewProgress,
+  reviewQueue,
+  reviewWindow,
+  snapPitchToF0,
+  snapStartsToOnsets,
+  stretchLine,
+  switchTrack,
   applyTaps,
   applyToRepeats,
   changedLines,
@@ -39,6 +50,7 @@ import {
   trustWords,
   withWordConfidence,
   type EditState,
+  type F0Curve,
   type NoteRef,
   type Tap,
 } from "./model";
@@ -49,13 +61,16 @@ import {
   drawPreview,
   fmtTime,
   hitTest,
+  miniT,
   noteName,
   pitchRange,
   tx,
   xt,
   type Layout,
+  type SpectroView,
   type View,
 } from "./render";
+import { ROWS_PER_SEMI, SPEC_HI, f0ForSpans, spectroPalette, type Spectrogram } from "./spectrogram";
 import { computeOnsets, computePeaks, snapTo, type Peaks } from "./waveform";
 import { createPlayer, decodeMono, getPlatform } from "./deps";
 import { SHORTCUTS } from "./shortcuts";
@@ -87,6 +102,18 @@ type Drag =
       additive: boolean;
     }
   | { type: "ruler"; x0: number; t0: number; moved: boolean }
+  | {
+      type: "line";
+      line: number;
+      part: "body" | "start" | "end";
+      base: EditState;
+      x0: number;
+      moved: boolean;
+      pushed: boolean;
+      /** live readout drawn next to the dragged line ("+0.25 s", "×1.20") */
+      label?: string;
+    }
+  | { type: "minimap" }
   | { type: "box"; x0: number; y0: number; x1: number; y1: number; add: boolean; baseSel: NoteRef[] };
 
 interface TapSession {
@@ -94,6 +121,49 @@ interface TapSession {
   from: NoteRef;
   taps: Tap[];
   down: number | null;
+}
+
+/** Spectrograms survive closing / reopening the editor within a session (keyed by song id + file). */
+const spectroCache = new Map<string, SpectroView>();
+const SPEC_TILE = 2048;
+
+/** Spectrogram grid -> canvas tiles coloured with the editor palette. */
+function spectroTiles(sp: Spectrogram): SpectroView {
+  const lut = spectroPalette();
+  const tiles: CanvasImageSource[] = [];
+  for (let c0 = 0; c0 < sp.cols; c0 += SPEC_TILE) {
+    const w = Math.min(SPEC_TILE, sp.cols - c0);
+    const cv = document.createElement("canvas");
+    cv.width = w;
+    cv.height = sp.rows;
+    const g = cv.getContext("2d")!;
+    const img = g.createImageData(w, sp.rows);
+    const px = img.data;
+    for (let r = 0; r < sp.rows; r++) {
+      const row = r * sp.cols + c0;
+      const o = r * w * 4;
+      for (let c = 0; c < w; c++) {
+        const v = sp.data[row + c] * 4;
+        const q = o + c * 4;
+        px[q] = lut[v];
+        px[q + 1] = lut[v + 1];
+        px[q + 2] = lut[v + 2];
+        px[q + 3] = lut[v + 3];
+      }
+    }
+    g.putImageData(img, 0, 0);
+    tiles.push(cv);
+  }
+  return { hop: sp.hop, cols: sp.cols, rows: sp.rows, hi: SPEC_HI, perSemi: ROWS_PER_SEMI, tileW: SPEC_TILE, tiles, progress: 1 };
+}
+
+/** Pitch window for the edited track, widened to keep the other duet track's notes in view. */
+function displayRange(song: Song, track: number): [number, number] {
+  const r = pitchRange(song, track);
+  const o = otherTrack(song, track);
+  if (o === null) return r;
+  const q = pitchRange(song, o);
+  return [Math.min(r[0], q[0]), Math.max(r[1], q[1])];
 }
 
 function remPx(): number {
@@ -152,6 +222,10 @@ export function EditorScreen(props: EditorScreenProps) {
   const [playing, setPlaying] = useState(false);
   const [audioState, setAudioState] = useState<"loading" | "ready" | "none">("loading");
   const [pfKind, setPfKind] = useState<Platform["kind"] | null>(null);
+  const [showSpectro, setShowSpectro] = useState(false);
+  const [specState, setSpecState] = useState<"idle" | "computing" | "ready" | "none">("idle");
+  /** "Review uncertain" mode: uncertain-note count when it started */
+  const [review, setReview] = useState<{ total: number } | null>(null);
 
   /* ---------------------------------------------------------------- refs */
   const platformRef = useRef<Platform | null>(null);
@@ -160,7 +234,12 @@ export function EditorScreen(props: EditorScreenProps) {
   const onsetsRef = useRef<number[]>([]);
   const viewRef = useRef<View>({ t0: 0, pps: 120 });
   const layoutRef = useRef<Layout | null>(null);
-  const rangeRef = useRef<[number, number]>(pitchRange(st.song, st.track));
+  const rangeRef = useRef<[number, number]>(displayRange(st.song, st.track));
+  const samplesRef = useRef<{ samples: Float32Array; sampleRate: number; file: string } | null>(null);
+  const spectroRef = useRef<SpectroView | null>(null);
+  const workerRef = useRef<Worker | null>(null);
+  const hoverHandleRef = useRef<{ line: number; part: "start" | "end" | "body" } | null>(null);
+  const reviewRef = useRef<{ start: number; end: number } | null>(null);
   const dragRef = useRef<Drag | null>(null);
   const hoverRef = useRef<string | null>(null);
   const tapRef = useRef<TapSession | null>(null);
@@ -198,14 +277,14 @@ export function EditorScreen(props: EditorScreenProps) {
 
   /* keep the pitch window stable; only grow it when notes leave it */
   {
-    const [lo, hi] = pitchRange(st.song, st.track);
+    const [lo, hi] = displayRange(st.song, st.track);
     const r = rangeRef.current;
     if (lo < r[0] || hi > r[1]) rangeRef.current = [Math.min(lo, r[0]), Math.max(hi, r[1])];
   }
 
   /* live mirror of state for the rAF loop and global key handlers */
-  const live = useRef({ snap, loop, tapMode, speed, focusLine, f0, songEnd });
-  live.current = { snap, loop, tapMode, speed, focusLine, f0, songEnd };
+  const live = useRef({ snap, loop, tapMode, speed, focusLine, f0, songEnd, showSpectro, review });
+  live.current = { snap, loop, tapMode, speed, focusLine, f0, songEnd, showSpectro, review };
 
   /* ---------------------------------------------------------------- commits */
   const commit = useCallback(
@@ -228,6 +307,58 @@ export function EditorScreen(props: EditorScreenProps) {
     },
     [H, bump],
   );
+
+  /* ---------------------------------------------------------------- spectrogram (Web Worker, cached per song) */
+  const spectroWanted = useRef(false);
+  const startSpectro = useCallback(() => {
+    spectroWanted.current = true;
+    const smp = samplesRef.current;
+    if (!smp) return; // starts once the vocal is decoded
+    const key = `${entry.id}|${smp.file}`;
+    const hit = spectroCache.get(key);
+    if (hit) {
+      spectroRef.current = hit;
+      setSpecState("ready");
+      return;
+    }
+    if (workerRef.current) return;
+    setSpecState("computing");
+    const hop = 0.01;
+    const cols = Math.ceil(smp.samples.length / smp.sampleRate / hop);
+    spectroRef.current = { hop, cols, rows: 0, hi: SPEC_HI, perSemi: ROWS_PER_SEMI, tileW: SPEC_TILE, tiles: [], progress: 0 };
+    let w: Worker;
+    try {
+      w = new Worker(new URL("./spectro.worker.ts", import.meta.url), { type: "module" });
+    } catch (e) {
+      console.warn("[editor] spectrogram worker unavailable", e);
+      setSpecState("none");
+      return;
+    }
+    workerRef.current = w;
+    w.onmessage = (ev: MessageEvent<{ progress?: number; spec?: Spectrogram; error?: string; ms?: number }>) => {
+      const m = ev.data;
+      if (m.progress !== undefined && spectroRef.current) spectroRef.current.progress = Math.min(0.99, m.progress);
+      if (m.spec) {
+        const view = spectroTiles(m.spec);
+        spectroCache.set(key, view);
+        spectroRef.current = view;
+        setSpecState("ready");
+        console.info(`[editor] spectrogram ${m.spec.cols}x${m.spec.rows} in ${Math.round(m.ms ?? 0)} ms`);
+      }
+      if (m.error) {
+        console.warn("[editor] spectrogram failed", m.error);
+        spectroRef.current = null;
+        setSpecState("none");
+      }
+      if (m.spec || m.error) {
+        w.terminate();
+        workerRef.current = null;
+      }
+    };
+    // copy: the waveform keeps its own samples for f0
+    const copy = smp.samples.slice();
+    w.postMessage({ id: 1, samples: copy, sampleRate: smp.sampleRate, hop }, [copy.buffer]);
+  }, [entry.id]);
 
   /* ---------------------------------------------------------------- audio + waveform */
   useEffect(() => {
@@ -266,6 +397,7 @@ export function EditorScreen(props: EditorScreenProps) {
           const buf = await pf.readFile(entry, wav);
           const { samples, sampleRate } = await decodeMono(buf);
           if (dead) return;
+          samplesRef.current = { samples, sampleRate, file: wav };
           const p = computePeaks(samples, sampleRate, 0.01);
           peaksRef.current = p;
           onsetsRef.current = computeOnsets(p.rms, p.hop);
@@ -273,11 +405,15 @@ export function EditorScreen(props: EditorScreenProps) {
           console.warn("[editor] waveform decode failed", e);
         }
       }
+      if (!samplesRef.current) setSpecState("none");
+      else if (spectroWanted.current) startSpectro();
     })();
     return () => {
       dead = true;
       player?.dispose();
       playerRef.current = null;
+      workerRef.current?.terminate();
+      workerRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entry.id]);
@@ -423,6 +559,39 @@ export function EditorScreen(props: EditorScreenProps) {
   }, []);
 
   /* ---------------------------------------------------------------- rAF loop */
+  const stats = useRef({ draw: [] as number[], gap: [] as number[], last: 0 });
+  useEffect(() => {
+    // test/dev hook: geometry + frame stats (read-only snapshot, nothing here mutates the editor)
+    const w = window as unknown as { __keditor?: unknown };
+    w.__keditor = {
+      stats: () => {
+        const avg = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
+        const g = stats.current.gap;
+        return { drawMs: avg(stats.current.draw), frameMs: avg(g), fps: g.length ? 1000 / avg(g) : 0, maxDrawMs: Math.max(0, ...stats.current.draw) };
+      },
+      lineHandle: (i: number, part: "start" | "end" | "body" = "start") => {
+        const L = layoutRef.current;
+        const l = linesOf(H.present.song, H.present.track)[i];
+        const c = canvasRef.current;
+        if (!L || !l || !c) return null;
+        const r = c.getBoundingClientRect();
+        const x0 = tx(viewRef.current, L, l.start);
+        const x1 = tx(viewRef.current, L, l.end);
+        const x = part === "start" ? x0 + 3 : part === "end" ? x1 - 3 : (x0 + x1) / 2;
+        return { x: r.left + x, y: r.top + L.stripTop + L.stripH / 2 };
+      },
+      line: (i: number) => {
+        const l = linesOf(H.present.song, H.present.track)[i];
+        return l ? { start: l.start, end: l.end, notes: l.notes.map((n) => ({ start: n.start, duration: n.duration, pitch: n.pitch, confidence: n.confidence })) } : null;
+      },
+      reveal: (t0: number, t1: number) => reveal(t0, t1),
+      track: () => H.present.track,
+      tracks: () => H.present.song.tracks.length,
+    };
+    return () => {
+      delete w.__keditor;
+    };
+  }, [H, reveal]);
   useEffect(() => {
     let raf = 0;
     const frame = () => {
@@ -446,8 +615,14 @@ export function EditorScreen(props: EditorScreenProps) {
         pause();
         stopAtRef.current = null;
       }
+      // review: loop a window around the note under review
+      const rw = lv.review ? reviewRef.current : null;
+      if (rw && playingNow && (t > rw.end || t < rw.start - 0.5)) {
+        seek(rw.start);
+        t = rw.start;
+      }
       // loop line
-      if (lv.loop && playingNow && loopLineRef.current !== null) {
+      if (!rw && lv.loop && playingNow && loopLineRef.current !== null) {
         const l = lines[loopLineRef.current];
         if (l && (t > l.end + 0.35 || t < l.start - 2.5)) {
           seek(Math.max(0, l.start - 0.6));
@@ -476,9 +651,23 @@ export function EditorScreen(props: EditorScreenProps) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const d = dragRef.current;
       const ll = loopLineRef.current !== null && lv.loop ? lines[loopLineRef.current] : null;
+      const t0 = performance.now();
       drawEditor(ctx, {
         song: state.song,
         track: state.track,
+        other: otherTrack(state.song, state.track),
+        spectro: spectroRef.current,
+        showSpectro: lv.showSpectro,
+        hoverHandle: d ? null : hoverHandleRef.current,
+        dragLine: d?.type === "line" ? d.line : null,
+        dragGhost:
+          d?.type === "line" && d.moved
+            ? (() => {
+                const bl = linesOf(d.base.song, d.base.track)[d.line];
+                return bl ? { start: bl.start, end: bl.end, label: d.label ?? "" } : null;
+              })()
+            : null,
+        reviewKey: lv.review && state.sel[0] ? refKey(state.sel[0]) : null,
         sel: new Set(state.sel.map(refKey)),
         view: v,
         layout: L,
@@ -489,7 +678,7 @@ export function EditorScreen(props: EditorScreenProps) {
         onsets: onsetsRef.current,
         snap: lv.snap,
         f0: lv.f0,
-        loop: ll ? { start: ll.start - 0.6, end: ll.end + 0.35 } : null,
+        loop: rw ?? (ll ? { start: ll.start - 0.6, end: ll.end + 0.35 } : null),
         box: d?.type === "box" ? d : null,
         focusLine: fl,
         tapMode: lv.tapMode,
@@ -500,6 +689,14 @@ export function EditorScreen(props: EditorScreenProps) {
       const pctx = pv.getContext("2d")!;
       pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       drawPreview(pctx, pw, ph, rem, lines[fl], lines[fl + 1], t);
+      // frame stats for the perf check (dev harness / e2e): draw time + frame interval
+      const fs = stats.current;
+      const fnow = performance.now();
+      fs.draw.push(fnow - t0);
+      if (fs.last) fs.gap.push(fnow - fs.last);
+      fs.last = fnow;
+      if (fs.draw.length > 240) fs.draw.shift();
+      if (fs.gap.length > 240) fs.gap.shift();
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
@@ -517,15 +714,27 @@ export function EditorScreen(props: EditorScreenProps) {
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
 
+  const centerOn = (t: number) => {
+    const v = viewRef.current;
+    const L = layoutRef.current;
+    if (!L) return;
+    v.t0 = Math.max(-2, t - (L.w - L.gutter) / v.pps / 2);
+  };
+
   const onMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 0 || !layoutRef.current) return;
     const { x, y } = pos(e);
     const L = layoutRef.current;
     const v = viewRef.current;
     const S = H.present;
-    const hit = hitTest(S.song, S.track, v, L, x, y);
+    const hit = hitTest(S.song, S.track, v, L, x, y, remPx());
     if (hit.kind === "ruler") {
       dragRef.current = { type: "ruler", x0: x, t0: v.t0, moved: false };
+    } else if (hit.kind === "minimap") {
+      dragRef.current = { type: "minimap" };
+      centerOn(miniT(L, live.current.songEnd, x));
+    } else if (hit.kind === "line") {
+      dragRef.current = { type: "line", line: hit.line, part: hit.part, base: S, x0: x, moved: false, pushed: false };
     } else if (hit.kind === "note") {
       const isSel = S.sel.some((r) => sameRef(r, hit.ref));
       if (e.shiftKey || e.ctrlKey || e.metaKey) {
@@ -565,10 +774,59 @@ export function EditorScreen(props: EditorScreenProps) {
       const d = dragRef.current;
       if (!d) {
         if (e.target !== c) return;
-        const hit = hitTest(H.present.song, H.present.track, v, L, x, y);
+        const hit = hitTest(H.present.song, H.present.track, v, L, x, y, remPx());
         hoverRef.current = hit.kind === "note" ? refKey(hit.ref) : null;
+        hoverHandleRef.current = hit.kind === "line" ? { line: hit.line, part: hit.part } : null;
         c.style.cursor =
-          hit.kind === "note" ? (hit.part === "body" ? (hit.zone === "roll" ? "grab" : "ew-resize") : "col-resize") : hit.kind === "ruler" ? "pointer" : "crosshair";
+          hit.kind === "note"
+            ? hit.part === "body"
+              ? hit.zone === "roll"
+                ? "grab"
+                : "ew-resize"
+              : "col-resize"
+            : hit.kind === "line"
+              ? hit.part === "body"
+                ? "grab"
+                : e.shiftKey
+                  ? "col-resize"
+                  : "ew-resize"
+              : hit.kind === "ruler" || hit.kind === "minimap"
+                ? "pointer"
+                : "crosshair";
+        return;
+      }
+      if (d.type === "minimap") {
+        centerOn(miniT(L, live.current.songEnd, x));
+        return;
+      }
+      if (d.type === "line") {
+        const dx = x - d.x0;
+        if (!d.moved && Math.abs(dx) < 3) return;
+        d.moved = true;
+        const l = linesOf(d.base.song, d.base.track)[d.line];
+        if (!l) return;
+        let dt = dx / v.pps;
+        const stretch = e.shiftKey && d.part !== "body";
+        // onset snap on the grabbed edge (body: line start)
+        if (live.current.snap && !e.altKey && onsetsRef.current.length) {
+          const edge = d.part === "end" ? l.end : l.start;
+          const s = snapTo(edge + dt, onsetsRef.current, 9 / v.pps);
+          if (s !== null) dt = s - edge;
+        }
+        const next = stretch
+          ? d.part === "start"
+            ? stretchLine(d.base, d.line, Math.min(l.start + dt, l.end - 0.05), l.end)
+            : stretchLine(d.base, d.line, l.start, Math.max(l.end + dt, l.start + 0.05))
+          : moveLine(d.base, d.line, dt);
+        if (!d.pushed) {
+          H.push(next);
+          d.pushed = true;
+        } else H.replace(next);
+        const span = l.end - l.start;
+        d.label = stretch
+          ? `×${((span + (d.part === "end" ? dt : -dt)) / span).toFixed(2)}  ${Math.round(span * 1000)} → ${Math.round((span + (d.part === "end" ? dt : -dt)) * 1000)} ms`
+          : `${dt >= 0 ? "+" : "−"}${Math.abs(dt).toFixed(3)} s`;
+        c.style.cursor = stretch ? "col-resize" : "grabbing";
         return;
       }
       if (d.type === "ruler") {
@@ -616,6 +874,18 @@ export function EditorScreen(props: EditorScreenProps) {
       const v = viewRef.current;
       if (d.type === "ruler") {
         if (!d.moved) seek(xt(v, L, x));
+        return;
+      }
+      if (d.type === "minimap") return;
+      if (d.type === "line") {
+        if (!d.moved) {
+          const l = linesOf(H.present.song, H.present.track)[d.line];
+          if (l) select(l.notes.map((_, i) => ({ line: d.line, note: i })));
+        } else {
+          lastCommit.current = { key: "", at: 0 };
+          setLastEdited(d.line);
+          bump();
+        }
         return;
       }
       if (d.type === "box") {
@@ -801,6 +1071,137 @@ export function EditorScreen(props: EditorScreenProps) {
     stopAtRef.current = last.start + last.duration + 0.08;
   }, [H, play]);
 
+  /* ---------------------------------------------------------------- duets */
+  const toTrack = useCallback(
+    (i: number) => {
+      const next = switchTrack(H.present, i);
+      if (next === H.present) return;
+      H.replace(next);
+      rangeRef.current = displayRange(next.song, i);
+      setLastEdited(null);
+      bump();
+    },
+    [H, bump],
+  );
+  const copyToOther = useCallback(() => {
+    const S = H.present;
+    const idx = S.sel.length ? [...new Set(S.sel.map((r) => r.line))] : [focusRef.current];
+    const to = otherTrack(S.song, S.track) ?? 1;
+    const next = copyLinesToTrack(S, idx, to);
+    if (next === S) return;
+    commit(next);
+    rangeRef.current = displayRange(next.song, S.track);
+    const name = next.song.tracks[to]?.name || `P${to + 1}`;
+    flash(`${idx.length > 1 ? `${idx.length} lines` : `Line ${idx[0] + 1}`} copied to ${name}: both sing`, "ok");
+  }, [H, commit, flash]);
+
+  const toggleSpectro = useCallback(() => {
+    setShowSpectro((on) => {
+      if (!on) startSpectro();
+      return !on;
+    });
+  }, [startSpectro]);
+
+  /* ---------------------------------------------------------------- snap to melody / onsets */
+  const snapMelody = useCallback(() => {
+    const S = H.present;
+    const refs = S.sel.length
+      ? S.sel
+      : (linesOf(S.song, S.track)[focusRef.current]?.notes.map((_, i) => ({ line: focusRef.current, note: i })) ?? []);
+    if (!refs.length) return;
+    let curve: F0Curve | null = live.current.f0;
+    let source = "analysis f0";
+    if (!curve) {
+      const smp = samplesRef.current;
+      if (!smp) {
+        flash("No reference vocal to read the melody from", "err");
+        return;
+      }
+      const spans = refs
+        .map((r) => getNote(S.song, S.track, r))
+        .filter((n): n is NonNullable<typeof n> => !!n)
+        .map((n) => ({ start: n.start, end: n.start + n.duration }));
+      curve = f0ForSpans(smp.samples, smp.sampleRate, spans);
+      source = "vocal (pitchy)";
+    }
+    const { state, changed } = snapPitchToF0(S, refs, curve);
+    commit({ ...state, sel: S.sel.length ? state.sel : S.sel });
+    flash(changed ? `Snapped ${changed} of ${refs.length} note(s) to the melody (${source})` : `Pitches already match the melody (${source})`, "ok");
+  }, [H, commit, flash]);
+  const snapOnsets = useCallback(() => {
+    const S = H.present;
+    if (!S.sel.length) return;
+    if (!onsetsRef.current.length) {
+      flash("No vocal onsets detected yet", "err");
+      return;
+    }
+    const { state, changed } = snapStartsToOnsets(S, S.sel, onsetsRef.current, 0.12);
+    commit(state);
+    flash(`Snapped ${changed} of ${S.sel.length} start(s) to vocal onsets`, "ok");
+  }, [H, commit, flash]);
+
+  /* ---------------------------------------------------------------- review uncertain */
+  const reviewGo = useCallback(
+    (r: NoteRef | null, song = H.present.song) => {
+      const n = r && getNote(song, H.present.track, r);
+      if (!r || !n) return false;
+      select([r]);
+      revealRef(r, song);
+      const w = reviewWindow(n);
+      reviewRef.current = w;
+      play(w.start);
+      return true;
+    },
+    [H, select, revealRef, play],
+  );
+  const exitReview = useCallback(
+    (msg?: string) => {
+      reviewRef.current = null;
+      setReview(null);
+      pause();
+      if (msg) flash(msg, "ok");
+    },
+    [pause, flash],
+  );
+  const startReview = useCallback(() => {
+    const S = H.present;
+    const q = reviewQueue(S.song, S.track);
+    if (!q.length) {
+      flash("No uncertain notes to review", "ok");
+      return;
+    }
+    setTapMode(false);
+    setLoop(false);
+    loopLineRef.current = null;
+    setReview({ total: q.length });
+    const from = S.sel[0] && q.some((r) => sameRef(r, S.sel[0])) ? S.sel[0] : q[0];
+    reviewGo(from);
+  }, [H, flash, reviewGo]);
+  const reviewNext = useCallback(
+    (accept: boolean) => {
+      const total = live.current.review?.total ?? 0;
+      let S = H.present;
+      const cur = S.sel[0];
+      if (accept && cur) {
+        S = acceptNotes(S, [cur]);
+        commit(S);
+      }
+      const nx = nextUncertain(S.song, S.track, cur ?? null);
+      const p = reviewProgress(S.song, S.track, total);
+      if (!nx || (accept && sameRef(nx, cur))) exitReview(`Review complete: ${p.done} of ${p.total} reviewed`);
+      else reviewGo(nx, S.song);
+    },
+    [H, commit, exitReview, reviewGo],
+  );
+  const reviewAdjust = useCallback(
+    (next: EditState, key: string) => {
+      commit(next, key);
+      const n = next.sel[0] && getNote(next.song, next.track, next.sel[0]);
+      if (n) reviewRef.current = reviewWindow(n);
+    },
+    [commit],
+  );
+
   const nextNoteAfter = (t: number): NoteRef | null => {
     const lines = linesOf(H.present.song, H.present.track);
     for (let li = 0; li < lines.length; li++)
@@ -831,6 +1232,30 @@ export function EditorScreen(props: EditorScreenProps) {
     }
     let handled = true;
     const lowered = k.length === 1 ? k.toLowerCase() : k;
+    if (live.current.review && !ctrl) {
+      const cur = S.sel[0];
+      let used = true;
+      if (k === "Enter") reviewNext(true);
+      else if (k === "Tab") reviewNext(false);
+      else if (k === "Escape") exitReview();
+      else if (k === " ") {
+        if (!e.repeat) {
+          if (isPlaying()) pause();
+          else play(reviewRef.current?.start);
+        }
+      } else if (!cur) used = false;
+      else if (k === "ArrowLeft" || k === "ArrowRight") {
+        const dir = k === "ArrowLeft" ? -1 : 1;
+        const step = e.altKey ? 0.001 : 0.01;
+        if (e.shiftKey) reviewAdjust(resizeNotes(S, [cur], "end", dir * step), "rv-len");
+        else reviewAdjust(moveNotes(S, [cur], dir * step), "rv-nudge");
+      } else if (k === "ArrowUp" || k === "ArrowDown") reviewAdjust(moveNotes(S, [cur], 0, k === "ArrowUp" ? 1 : -1), "rv-pitch");
+      else used = false;
+      if (used) {
+        e.preventDefault();
+        return;
+      }
+    }
     if (ctrl && lowered === "s") void doSave();
     else if (ctrl && lowered === "z" && e.shiftKey) redo();
     else if (ctrl && lowered === "z") undo();
@@ -885,7 +1310,18 @@ export function EditorScreen(props: EditorScreenProps) {
         const li = S.sel.length ? S.sel[0].line - dir : focusRef.current;
         if (li >= 0 && li < linesOf(S.song, S.track).length) jumpToLine(li);
       } else handled = false;
+    } else if (k === "Tab") {
+      const o = otherTrack(S.song, S.track);
+      if (o !== null) {
+        toTrack(o);
+        flash(`Editing ${S.song.tracks[o].name || `P${o + 1}`}`);
+      } else flash("Solo song: press D to copy a line to P2 (both sing)");
     } else if (ctrl || e.altKey) handled = false;
+    else if (lowered === "d") copyToOther();
+    else if (lowered === "v") toggleSpectro();
+    else if (lowered === "m") snapMelody();
+    else if (lowered === "o" && e.shiftKey) snapOnsets();
+    else if (k === "U") startReview();
     else if (lowered === "g") kind("golden");
     else if (lowered === "f") kind("freestyle");
     else if (lowered === "r") kind("rap");
@@ -970,6 +1406,7 @@ export function EditorScreen(props: EditorScreenProps) {
   const lines = linesOf(st.song, st.track);
   const sections = useMemo(() => sectionLabels(lines, entry), [lines, entry]);
   const uncertainCount = useMemo(() => lines.reduce((a, l) => a + l.notes.filter(isUncertain).length, 0), [lines]);
+  const reviewDone = review ? reviewProgress(st.song, st.track, review.total).done : 0;
   const repeats = useMemo(
     () => (lastEdited !== null ? findRepeats(st.song, st.track, lastEdited) : []),
     [st.song, st.track, lastEdited],
@@ -1032,13 +1469,9 @@ export function EditorScreen(props: EditorScreenProps) {
             {st.song.tracks.map((t, i) => (
               <button
                 key={i}
-                className={i === st.track ? "on" : ""}
-                onClick={() => {
-                  H.replace({ ...H.present, track: i, sel: [] });
-                  rangeRef.current = pitchRange(H.present.song, i);
-                  setLastEdited(null);
-                  bump();
-                }}
+                className={`${i === st.track ? "on" : ""} trk${i % 2}`}
+                onClick={() => toTrack(i)}
+                title="Switch singer (Tab)"
               >
                 {t.name || `P${i + 1}`}
               </button>
@@ -1053,6 +1486,11 @@ export function EditorScreen(props: EditorScreenProps) {
           <i className="dot" />
           {uncertainCount ? `${uncertainCount} uncertain` : "All notes trusted"}
         </button>
+        {uncertainCount > 0 && !review && (
+          <button className="ke-btn sm" onClick={startReview} title="Step through uncertain notes one by one (Shift+U)">
+            ▶ Review
+          </button>
+        )}
         <div className="ke-spacer" />
         <div className="ke-group">
           <button className="ke-btn icon" onClick={undo} disabled={!H.canUndo} title="Undo (Ctrl+Z)">
@@ -1118,7 +1556,7 @@ export function EditorScreen(props: EditorScreenProps) {
                 const L = layoutRef.current;
                 if (!L) return;
                 const { x, y } = pos(e);
-                const hit = hitTest(H.present.song, H.present.track, viewRef.current, L, x, y);
+                const hit = hitTest(H.present.song, H.present.track, viewRef.current, L, x, y, remPx());
                 if (hit.kind === "note") startEdit(hit.ref);
               }}
               onMouseLeave={() => (hoverRef.current = null)}
@@ -1141,7 +1579,7 @@ export function EditorScreen(props: EditorScreenProps) {
                 }}
               />
             )}
-            {repeats.length > 0 && lastEdited !== null && (
+            {repeats.length > 0 && lastEdited !== null && !review && (
               <div className="ke-banner">
                 <span>
                   Line {lastEdited + 1} repeats {repeats.length}× ({repeats.map((r) => r + 1).join(", ")})
@@ -1159,6 +1597,28 @@ export function EditorScreen(props: EditorScreenProps) {
                 <button className="ke-btn ghost sm" onClick={() => setLastEdited(null)}>
                   Dismiss
                 </button>
+              </div>
+            )}
+            {review && (
+              <div className="ke-review" data-testid="editor-review">
+                <div className="ke-review-top">
+                  <b>Review uncertain</b>
+                  <span className="ke-review-count">
+                    {reviewDone} of {review.total} reviewed
+                  </span>
+                  <button className="ke-btn ghost sm" onClick={() => exitReview()}>
+                    Exit
+                  </button>
+                </div>
+                <div className="ke-review-bar">
+                  <i style={{ width: `${(100 * reviewDone) / Math.max(1, review.total)}%` }} />
+                </div>
+                <div className="ke-review-keys">
+                  <kbd>Enter</kbd> accept · <kbd>←</kbd>
+                  <kbd>→</kbd> nudge · <kbd>Shift</kbd>+<kbd>←</kbd>
+                  <kbd>→</kbd> length · <kbd>↑</kbd>
+                  <kbd>↓</kbd> pitch · <kbd>M</kbd> snap pitch · <kbd>Tab</kbd> skip · <kbd>Esc</kbd> exit
+                </div>
               </div>
             )}
             {tapMode && (
@@ -1228,6 +1688,15 @@ export function EditorScreen(props: EditorScreenProps) {
                 <button className="ke-btn sm" disabled={!sel.length} onClick={playNote} title="P">
                   ▶ Note
                 </button>
+                <button className="ke-btn sm" onClick={snapMelody} title="Set pitch from the reference melody (M)">
+                  ♪ Snap pitch
+                </button>
+                <button className="ke-btn sm" disabled={!sel.length} onClick={snapOnsets} title="Snap note starts to vocal onsets (Shift+O)">
+                  ⌖ Snap starts
+                </button>
+                <button className="ke-btn sm" onClick={copyToOther} title="Copy the line to the other singer: both sing (D)">
+                  ⇄ To {st.song.tracks.length > 1 ? st.song.tracks[otherTrack(st.song, st.track)!].name || "P2" : "P2"}
+                </button>
               </div>
             </section>
             <section className="ke-preview">
@@ -1267,6 +1736,14 @@ export function EditorScreen(props: EditorScreenProps) {
           </button>
           <button className={`ke-btn sm toggle tap ${tapMode ? "on" : ""}`} onClick={toggleTap} title="Tap-along mode (T)">
             ◉ Tap-along
+          </button>
+          <button
+            className={`ke-btn sm toggle ${showSpectro ? "on" : ""}`}
+            onClick={toggleSpectro}
+            disabled={specState === "none"}
+            title="Spectrogram of the vocal behind the piano roll (V)"
+          >
+            ▤ Spectrogram{showSpectro && specState === "computing" ? "…" : ""}
           </button>
         </div>
         <div className="ke-spacer" />

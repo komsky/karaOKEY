@@ -358,7 +358,7 @@
 }
 .ke-banner {
   position: absolute;
-  top: 2.8rem;
+  top: 5.8rem;
   right: 1rem;
   z-index: 2;
   display: flex;
@@ -378,7 +378,7 @@
 }
 .ke-tapbadge {
   position: absolute;
-  top: 2.8rem;
+  top: 5.8rem;
   left: 50%;
   transform: translateX(-50%);
   z-index: 2;
@@ -608,7 +608,9 @@
   box-shadow: 0 1.5rem 4rem rgba(0, 0, 0, 0.6);
 }
 .ke-modal.wide {
-  width: min(72rem, 94vw);
+  width: min(104rem, 96vw);
+  max-height: 94vh;
+  overflow-y: auto;
 }
 .ke-modal h2 {
   margin: 0 0 0.6rem;
@@ -637,10 +639,13 @@
   text-align: center;
 }
 .ke-keys {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 1.2rem 2.2rem;
+  columns: 4 20rem;
+  column-gap: 2.2rem;
   margin-top: 1rem;
+}
+.ke-keygroup {
+  break-inside: avoid;
+  margin-bottom: 1.2rem;
 }
 .ke-keygroup h3 {
   margin: 0 0 0.5rem;
@@ -651,10 +656,10 @@
 }
 .ke-keyrow {
   display: grid;
-  grid-template-columns: 9.5rem 1fr;
+  grid-template-columns: 8.5rem 1fr;
   gap: 0.6rem;
   align-items: center;
-  padding: 0.28rem 0;
+  padding: 0.24rem 0;
   font-size: 0.9rem;
   border-bottom: 1px solid rgba(46, 39, 82, 0.6);
 }
@@ -670,4 +675,63 @@
 .ke-root button:focus-visible {
   outline: 2px solid var(--ke-p2);
   outline-offset: 2px;
+}
+
+/* ---------- duet track switch */
+.ke-seg button.trk0:not(.on) {
+  box-shadow: inset 0 -2px 0 rgba(255, 61, 139, 0.6);
+}
+.ke-seg button.trk1:not(.on) {
+  box-shadow: inset 0 -2px 0 rgba(61, 224, 255, 0.6);
+}
+
+/* ---------- review uncertain */
+.ke-review {
+  position: absolute;
+  top: 5.8rem;
+  right: 1rem;
+  z-index: 3;
+  width: 30rem;
+  padding: 0.7rem 0.9rem 0.65rem 1.1rem;
+  border-radius: 0.9rem;
+  background: rgba(14, 11, 31, 0.94);
+  border: 1px solid rgba(124, 240, 169, 0.6);
+  box-shadow: 0 0.8rem 2.4rem rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.ke-review-top {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+}
+.ke-review-top b {
+  font: 700 1rem var(--ke-display);
+  color: var(--ke-ok);
+}
+.ke-review-count {
+  font: 700 1.05rem var(--ke-display);
+  font-variant-numeric: tabular-nums;
+  margin-right: auto;
+}
+.ke-review-bar {
+  height: 0.35rem;
+  border-radius: 999px;
+  background: rgba(124, 240, 169, 0.14);
+  overflow: hidden;
+}
+.ke-review-bar i {
+  display: block;
+  height: 100%;
+  background: var(--ke-ok);
+  transition: width 0.25s ease;
+}
+.ke-review-keys {
+  font-size: 0.8rem;
+  color: var(--ke-mute);
+}
+.ke-review-keys kbd {
+  font-size: 0.72rem;
+  margin: 0 0.08rem;
 }

@@ -78,7 +78,7 @@ function refresh(l: Line): void {
 }
 
 /** sort notes of every line by start, recompute line bounds, drop empty lines */
-function finalize(song: Song, track: number): void {
+function finalize(song: Song, track: number, sortLines = false): void {
   const t = song.tracks[track];
   if (!t) return;
   for (const l of t.lines) {
@@ -86,6 +86,7 @@ function finalize(song: Song, track: number): void {
     refresh(l);
   }
   t.lines = t.lines.filter((l) => l.notes.length > 0);
+  if (sortLines) t.lines.sort((a, b) => a.start - b.start);
 }
 
 function locate(lines: Line[], objs: Note[]): NoteRef[] {
@@ -107,12 +108,13 @@ function edit(
   st: EditState,
   refs: NoteRef[],
   fn: (notes: Note[], lines: Line[], song: Song) => Note[] | void,
+  sortLines = false,
 ): EditState {
   const song = cloneSong(st.song);
   const lines = linesOf(song, st.track);
   const objs = refs.map((r) => lines[r.line]?.notes[r.note]).filter((n): n is Note => !!n);
   const newSel = fn(objs, lines, song) ?? objs;
-  finalize(song, st.track);
+  finalize(song, st.track, sortLines);
   return { ...st, song, sel: locate(song.tracks[st.track]?.lines ?? [], newSel) };
 }
 
@@ -617,4 +619,225 @@ export function snapToSaved(song: Song): Song {
   s.header.bpm = back.header.bpm;
   s.header.gap = back.header.gap;
   return s;
+}
+
+/* ------------------------------------------------------------------ whole-line edits (ruler handles) */
+
+/** Move every note of line `lineIdx` by dt seconds (the line never goes before 0 s). Selection is kept. */
+export function moveLine(st: EditState, lineIdx: number, dt: number): EditState {
+  const l0 = linesOf(st.song, st.track)[lineIdx];
+  if (!l0 || !l0.notes.length || !dt) return st;
+  const d = Math.max(dt, -l0.start);
+  if (!d) return st;
+  return edit(st, st.sel, (sel, lines) => {
+    for (const n of lines[lineIdx].notes) {
+      n.start += d;
+      touch(n);
+    }
+    return sel;
+  }, true);
+}
+
+/**
+ * Stretch / compress line `lineIdx` so it spans [start, end]: every note start and end is mapped
+ * linearly from the old span (relative rhythm kept); notes keep at least MIN_DUR.
+ */
+export function stretchLine(st: EditState, lineIdx: number, start: number, end: number): EditState {
+  const l0 = linesOf(st.song, st.track)[lineIdx];
+  if (!l0 || !l0.notes.length) return st;
+  const s = Math.max(0, start);
+  const e = Math.max(s + MIN_DUR * l0.notes.length, end);
+  const span0 = l0.end - l0.start;
+  if (span0 <= 0) return st;
+  if (Math.abs(s - l0.start) < 1e-9 && Math.abs(e - l0.end) < 1e-9) return st;
+  const k = (e - s) / span0;
+  return edit(st, st.sel, (sel, lines) => {
+    const l = lines[lineIdx];
+    const a = l.start;
+    for (const n of l.notes) {
+      const ns = s + (n.start - a) * k;
+      const ne = s + (n.start + n.duration - a) * k;
+      n.start = ns;
+      n.duration = Math.max(MIN_DUR, ne - ns);
+      touch(n);
+    }
+    return sel;
+  }, true);
+}
+
+/* ------------------------------------------------------------------ duets */
+
+/** The track a duet toggles to (or null for a solo song). */
+export function otherTrack(song: Song, track: number): number | null {
+  if (song.tracks.length < 2) return null;
+  return track === 0 ? 1 : 0;
+}
+
+/** Switch the edited track (selection cleared). */
+export function switchTrack(st: EditState, track: number): EditState {
+  if (track === st.track || !st.song.tracks[track]) return st;
+  return { ...st, track, sel: [] };
+}
+
+/**
+ * "Both sing": copy lines `lineIdxs` of the edited track into track `to` (created as "P2" when the
+ * song is solo). Target notes overlapping a copied line's span are replaced; lines are kept in time order.
+ */
+export function copyLinesToTrack(st: EditState, lineIdxs: number[], to: number): EditState {
+  const src = linesOf(st.song, st.track);
+  const picked = [...new Set(lineIdxs)].map((i) => src[i]).filter((l): l is Line => !!l && l.notes.length > 0);
+  if (!picked.length || to === st.track || to < 0 || to > st.song.tracks.length) return st;
+  const song = cloneSong(st.song);
+  if (!song.tracks[to]) {
+    song.tracks[0].name ||= "P1";
+    song.tracks[to] = { name: `P${to + 1}`, lines: [] };
+  }
+  const tgt = song.tracks[to];
+  for (const l of picked) {
+    const copy: Line = JSON.parse(JSON.stringify(l));
+    for (const n of copy.notes) {
+      delete n.beat;
+      delete n.beats;
+    }
+    for (const tl of tgt.lines) tl.notes = tl.notes.filter((n) => !overlaps(n.start, n.start + n.duration, l.start, l.end));
+    tgt.lines = tgt.lines.filter((tl) => tl.notes.length);
+    tgt.lines.push(copy);
+  }
+  tgt.lines.forEach(refresh);
+  tgt.lines.sort((a, b) => a.start - b.start);
+  return { ...st, song };
+}
+
+/* ------------------------------------------------------------------ snap to melody / onsets */
+
+export interface F0Curve {
+  /** seconds per sample */
+  hop: number;
+  /** MIDI (float) per hop, NaN = unvoiced */
+  midi: Float32Array | number[];
+}
+
+/**
+ * Pitch sung over [start, end] from an f0 curve: median of the voiced frames in the middle 70 % of the
+ * span (attack and release glides ignored). null when less than 30 % of the frames are voiced.
+ */
+export function pitchFromF0(f0: F0Curve, start: number, end: number): number | null {
+  const span = end - start;
+  if (span <= 0 || f0.hop <= 0) return null;
+  const a = start + span * 0.15;
+  const b = end - span * 0.15;
+  const i0 = Math.max(0, Math.floor(a / f0.hop));
+  const i1 = Math.min(f0.midi.length - 1, Math.ceil(b / f0.hop));
+  const vals: number[] = [];
+  let total = 0;
+  for (let i = i0; i <= i1; i++) {
+    total++;
+    const m = f0.midi[i];
+    if (Number.isFinite(m) && m > 0) vals.push(m);
+  }
+  if (!total || vals.length < Math.max(1, total * 0.3)) return null;
+  vals.sort((x, y) => x - y);
+  const mid = vals.length >> 1;
+  return vals.length % 2 ? vals[mid] : (vals[mid - 1] + vals[mid]) / 2;
+}
+
+/** Shift `p` by whole octaves to land as close as possible to `ref` (pitch trackers jump octaves). */
+export function nearestOctave(p: number, ref: number | undefined): number {
+  if (ref === undefined || !Number.isFinite(ref)) return p;
+  return p + 12 * Math.round((ref - p) / 12);
+}
+
+/**
+ * Snap the pitch of `refs` to the reference melody. Each note gets the rounded median f0 over its span,
+ * folded by octaves when it jumps more than 9 semitones from its context: the previous note of the track
+ * (already snapped when selected) or, for the first one, the next note / its own old pitch.
+ * Notes without enough voiced f0 are left alone. Returns the new state and how many notes changed.
+ */
+export function snapPitchToF0(st: EditState, refs: NoteRef[], f0: F0Curve): { state: EditState; changed: number } {
+  let changed = 0;
+  const state = edit(st, refs, (notes, lines) => {
+    const flat = lines.flatMap((l) => l.notes).sort((a, b) => a.start - b.start);
+    const want = new Set(notes);
+    for (let i = 0; i < flat.length; i++) {
+      const n = flat[i];
+      if (!want.has(n)) continue;
+      const raw = pitchFromF0(f0, n.start, n.start + n.duration);
+      if (raw === null) continue;
+      const ctx = flat[i - 1]?.pitch ?? flat[i + 1]?.pitch ?? n.pitch;
+      // octave errors only: a jump of more than 9 semitones from the context is folded to the nearest octave
+      // (real leaps up to a major sixth are kept)
+      const p = Math.round(Math.abs(raw - ctx) > 9 ? nearestOctave(raw, ctx) : raw);
+      if (p !== n.pitch) changed++;
+      n.pitch = p;
+      touch(n);
+    }
+  });
+  return { state, changed };
+}
+
+/**
+ * Snap the start of each note in `refs` to the nearest onset within `tol` seconds (the end stays put,
+ * never shorter than MIN_DUR, never before the previous note's start). Returns how many moved.
+ */
+export function snapStartsToOnsets(
+  st: EditState,
+  refs: NoteRef[],
+  onsets: number[],
+  tol = 0.12,
+): { state: EditState; changed: number } {
+  let changed = 0;
+  const sorted = [...onsets].sort((a, b) => a - b);
+  const state = edit(st, refs, (notes) => {
+    for (const n of notes) {
+      let best: number | null = null;
+      for (const o of sorted) {
+        if (o < n.start - tol) continue;
+        if (o > n.start + tol) break;
+        if (best === null || Math.abs(o - n.start) < Math.abs(best - n.start)) best = o;
+      }
+      if (best === null) continue;
+      const end = n.start + n.duration;
+      const s = Math.max(0, Math.min(best, end - MIN_DUR));
+      if (Math.abs(s - n.start) > 1e-9) changed++;
+      n.start = s;
+      n.duration = end - s;
+      touch(n);
+    }
+  });
+  return { state, changed };
+}
+
+/* ------------------------------------------------------------------ review queue */
+
+/** Uncertain notes of the track in song order (the "Review uncertain" queue). */
+export function reviewQueue(song: Song, track: number): NoteRef[] {
+  return flatRefs(song, track).filter((r) => isUncertain(getNote(song, track, r)!));
+}
+
+/** Mark notes as reviewed (confidence 1, timing and pitch unchanged). */
+export function acceptNotes(st: EditState, refs: NoteRef[]): EditState {
+  return edit(st, refs, (notes) => {
+    for (const n of notes) n.confidence = 1;
+  });
+}
+
+export interface ReviewProgress {
+  /** uncertain notes when the review started */
+  total: number;
+  /** reviewed so far (accepted or edited) */
+  done: number;
+}
+
+/** Progress of a review that started with `total` uncertain notes. */
+export function reviewProgress(song: Song, track: number, total: number): ReviewProgress {
+  const left = reviewQueue(song, track).length;
+  return { total, done: Math.max(0, Math.min(total, total - left)) };
+}
+
+/** Time window played in a loop while reviewing a note: `pad` seconds around it, at least `minLen` long. */
+export function reviewWindow(n: Note, minLen = 2): { start: number; end: number } {
+  const mid = n.start + n.duration / 2;
+  const len = Math.max(minLen, n.duration + 1);
+  const start = Math.max(0, mid - len / 2);
+  return { start, end: start + len };
 }
