@@ -4,6 +4,12 @@ The newest version is at the top. The app shows the top section after an update,
 download page uses it as its release notes. Keep it short and friendly: one line per change, written
 for singers, not developers.
 
+## 0.1.11
+
+- Sign in to Suno right inside KaraOKEY: no more copying tokens, and you stay signed in.
+- Import a whole Suno playlist or profile, or paste many song links at once, then pick the songs you want.
+- Imports wait in a queue that keeps going while you browse, with cancel and retry, and songs you already have are skipped.
+
 ## 0.1.10
 
 - Guests can sing along on their phones: lyrics light up word by word, in time with the TV.
