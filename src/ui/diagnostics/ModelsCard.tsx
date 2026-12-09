@@ -24,6 +24,7 @@ const TASK_LABEL: Record<string, MsgKey> = {
   pitch: "models.taskPitch",
   separation: "models.taskSeparation",
   align: "models.taskAlign",
+  asr: "models.taskAsr",
 };
 
 export function ModelsCard() {
@@ -112,6 +113,7 @@ export function ModelsCard() {
                 <div className="diag__model-head">
                   <span className="diag__model-name">{m.name}</span>
                   <span className="muted">{TASK_LABEL[m.task] ? t(TASK_LABEL[m.task]) : m.task}</span>
+                  {m.optional && <Badge tone="mute">{t("models.optional")}</Badge>}
                   <span className="grow" />
                   <span className="muted">{fmtBytes(m.sizeBytes ?? m.sizeMb * 1e6)}</span>
                   {m.installed ? (

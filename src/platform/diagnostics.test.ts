@@ -42,6 +42,18 @@ describe("models", () => {
     expect(s.total).toBe(2);
   });
 
+  it("leaves optional models out of Download all until they are installed", () => {
+    const withOpt: ModelInfo[] = [
+      ...models,
+      { name: "qwen3-asr-0.6b", task: "asr", sizeMb: 1577, available: true, installed: false, optional: true },
+      { name: "mdx-net-voc-ft", task: "separation", sizeMb: 67, available: true, installed: true, optional: true },
+    ];
+    const s = summarizeModels(withOpt);
+    expect(s.missing.map((m) => m.name)).toEqual(["mel-band-roformer-vocals"]);
+    expect(s.installed).toBe(2);
+    expect(s.total).toBe(3);
+  });
+
   it("folds progress events per model", () => {
     let st = reduceDownload({}, { jobId: "m", stage: "download", progress: 0.1, model: "rmvpe", modelBytes: 5e6, modelTotal: 181e6, speed: 2e6, eta: 88 });
     st = reduceDownload(st, { jobId: "m", stage: "download", progress: 0.2, model: "rmvpe", modelBytes: 9e6 });

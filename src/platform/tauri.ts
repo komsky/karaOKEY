@@ -222,6 +222,7 @@ export const tauriPlatform: Platform = {
     try {
       const sunoToken = await tauriPlatform.getSetting<string>("sunoToken", "");
       const quality = await tauriPlatform.getSetting<string>("importQuality", "");
+      const separation = await tauriPlatform.getSetting<string>("separationProfile", "");
       const params: Record<string, unknown> = {
         jobId,
         libraryDir: await libDir(),
@@ -234,6 +235,7 @@ export const tauriPlatform: Platform = {
         language: req.language && req.language !== "auto" ? req.language : undefined,
         sunoToken: sunoToken || undefined,
         quality: quality === "fast" || quality === "best" ? quality : undefined,
+        separation: separation === "karaoke" || separation === "fast" ? separation : undefined,
       };
       for (const k of Object.keys(params)) if (params[k] === undefined || params[k] === "") delete params[k];
       const res = await invoke<{ songDir: string; songId?: string }>("analyzer_call", { method: "import", params });

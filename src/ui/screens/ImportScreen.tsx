@@ -103,11 +103,27 @@ function useImportQuality(separationInstalled: boolean | undefined) {
   return [effective, set] as const;
 }
 
+type Backing = "vocals" | "karaoke" | "fast";
+
+/** Analyzer `import` param `separation` (separate.py profiles), saved as the `separationProfile` setting. */
+function useBacking() {
+  const [backing, setBacking] = useState<Backing>("vocals");
+  useEffect(() => {
+    void platform.getSetting<string>("separationProfile", "").then((b) => setBacking(b === "karaoke" || b === "fast" ? b : "vocals"));
+  }, []);
+  const set = (b: Backing) => {
+    setBacking(b);
+    void platform.setSetting("separationProfile", b);
+  };
+  return [backing, set] as const;
+}
+
 function AnalyzerCard() {
   const [status, setStatus] = useState<AnalyzerStatus | null>(null);
   const t = useT();
-  const features = (status as (AnalyzerStatus & { features?: { separation?: boolean } }) | null)?.features;
+  const features = (status as (AnalyzerStatus & { features?: { separation?: boolean; transcribe?: boolean } }) | null)?.features;
   const [quality, setQuality] = useImportQuality(status?.installed ? features?.separation : undefined);
+  const [backing, setBacking] = useBacking();
   const [busy, setBusy] = useState(false);
   const [log, setLog] = useState<string[]>([]);
   const logRef = useRef<HTMLPreElement>(null);
@@ -167,6 +183,24 @@ function AnalyzerCard() {
           hint={features?.separation === false ? t("an.quickNoSep") : undefined}
         />
       )}
+      {status?.installed && features?.separation !== false && quality !== "fast" && (
+        <div className="k-field">
+          <span className="k-field__label">{t("an.backing")}</span>
+          <Tabs
+            label={t("an.backing")}
+            value={backing}
+            onChange={setBacking}
+            size="sm"
+            options={[
+              { value: "vocals", label: t("an.backingVocals") },
+              { value: "karaoke", label: t("an.backingKaraoke") },
+              { value: "fast", label: t("an.backingFast") },
+            ]}
+          />
+          <small className="muted">{t(`an.backingHint.${backing}`)}</small>
+        </div>
+      )}
+      {status?.installed && features?.transcribe && <p className="muted">{t("an.lyricsAuto")}</p>}
       {desktop && (
         <Button variant={status?.installed ? "secondary" : "gold"} icon={busy ? undefined : <IconSparkle />} disabled={busy} onClick={setup}>
           {busy ? t("an.settingUp") : status?.installed ? t("an.repair") : t("an.setup")}

@@ -51,10 +51,8 @@ export function FilesForm({ desktop }: { desktop: boolean }) {
   const count = files.length;
   const single = count === 1;
   const singleLink = single && SUNO_RE.test(linkOf(files[0]));
-  const hasLink = (f: AudioSrc) => SUNO_RE.test(linkOf(f));
-  // the analyzer needs lyrics: from Suno (link) or pasted (single file only)
-  const importable = single ? (singleLink || lyrics.trim() ? files : []) : files.filter(hasLink);
-  const missing = count - importable.length;
+  // lyrics come from Suno (link), the paste box (single file), or the analyzer writes them down from the vocals
+  const importable = files;
   const usedPool = new Set([...auto.values()]);
   const leftover = pool.filter((l) => !usedPool.has(l) && !manualLinks.some((m) => sunoIdOf(m) === sunoIdOf(l)));
 
@@ -192,13 +190,6 @@ export function FilesForm({ desktop }: { desktop: boolean }) {
         <Button variant="primary" size="lg" icon={<IconSparkle />} disabled={!desktop || importable.length === 0} onClick={start}>
           {importable.length > 1 ? t("suno.importN", { songs: t("common.songs", { count: importable.length }) }) : t("suno.import1")}
         </Button>
-        {count > 0 && missing > 0 && (
-          <span className="warn-text">
-            {single
-              ? t("files.needOne")
-              : t("files.needMany", { count: missing })}
-          </span>
-        )}
       </div>
     </div>
   );
@@ -208,8 +199,8 @@ function LinkStatus({ link, info, file, fromPool, batch }: { link: string; info:
   const t = useT();
   if (!link)
     return batch ? (
-      <small className="warn-text pair__hint">
-        <IconAlert /> {t("files.needsLink")}
+      <small className="muted pair__hint">
+        <IconSparkle /> {t("files.needsLink")}
       </small>
     ) : (
       <small className="muted pair__hint">{t("files.optionalLink")}</small>

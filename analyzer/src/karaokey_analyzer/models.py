@@ -29,9 +29,18 @@ _last_errors: dict[str, dict] = {}
 
 
 def _spec() -> list[dict]:
-    from . import align, f0, separate
+    """Models the Models card lists. `optional` ones are not part of "Download all" (picked in Settings, or fetched
+    on first use)."""
+    from . import align, f0, separate, transcribe
 
     sep_dir = separate.separation_dir()
+    asr_ok = transcribe.transcribe_available()
+    asr = [
+        {"name": name, "task": "asr", "sizeMb": size, "optional": name != transcribe.DEFAULT_MODEL,
+         "available": asr_ok, "installed": transcribe.asr_installed(name), "dir": str(transcribe.asr_model_dir(name)),
+         "repo": repo}
+        for name, (repo, size) in transcribe.ASR_MODELS.items()
+    ]
     return [
         {"name": "swift-f0", "task": "pitch", "sizeMb": 0.4, "required": True,
          "available": "swift-f0" in f0.available_engines(), "installed": "swift-f0" in f0.available_engines()},
@@ -46,6 +55,11 @@ def _spec() -> list[dict]:
          "dir": str(align.mms_model_dir())},
         {"name": "rmvpe", "task": "pitch", "sizeMb": 362,
          "available": _has("rmvpe_onnx"), "installed": f0.rmvpe_model_path().exists(), "dir": str(f0.rmvpe_model_path().parent)},
+        *asr,
+        {"name": "mel-band-roformer-karaoke", "task": "separation", "file": separate.KARAOKE, "sizeMb": 913, "optional": True,
+         "available": separate.separator_available(), "installed": (sep_dir / separate.KARAOKE).exists(), "dir": str(sep_dir)},
+        {"name": "mdx-net-voc-ft", "task": "separation", "file": separate.FAST, "sizeMb": 67, "optional": True,
+         "available": separate.separator_available(), "installed": (sep_dir / separate.FAST).exists(), "dir": str(sep_dir)},
     ]
 
 
@@ -64,7 +78,8 @@ def _partial_bytes(d: Optional[str]) -> int:
 def list_models() -> dict:
     out = []
     for m in _spec():
-        row = {k: v for k, v in m.items() if k not in ("file", "dir")}
+        row = {k: v for k, v in m.items() if k not in ("file", "dir", "repo")}
+        row.setdefault("optional", False)
         row["sizeBytes"] = int(m["sizeMb"] * 1e6)
         partial = 0 if m["installed"] else _partial_bytes(m.get("dir"))
         if partial:
@@ -161,6 +176,10 @@ def _plan(m: dict, session=None) -> Optional[list[dict]]:
         from .align import MMS_REPO, mms_model_dir
 
         return _hf_files(MMS_REPO, mms_model_dir(), session=session)
+    if m["task"] == "asr":
+        from .transcribe import HF_PATTERNS as ASR_PATTERNS
+
+        return _hf_files(m["repo"], Path(m["dir"]), patterns=ASR_PATTERNS, session=session)
     if m["task"] == "separation":
         return _separation_plan(m["file"])
     return []
@@ -176,6 +195,10 @@ def _fallback_download(m: dict) -> None:
         from .align import ensure_mms
 
         ensure_mms()
+    elif m["task"] == "asr":
+        from .transcribe import ensure_asr
+
+        ensure_asr(m["name"])
 
 
 # ------------------------------------------------------------------ download
@@ -246,7 +269,7 @@ def _download_plan(plan: list[dict], prog: _Progress, job: Job, session=None) ->
 
 def download_models(names: Optional[list[str]] = None, job: Optional[Job] = None, session=None) -> dict:
     job = job or Job("models")
-    specs = [m for m in _spec() if (names is None or m["name"] in names)]
+    specs = [m for m in _spec() if (m["name"] in names if names is not None else not m.get("optional"))]
     todo = [m for m in specs if not m["installed"] and m["available"]]
     skipped = [m["name"] for m in specs if not m["available"]]
     errors: dict[str, str] = {}

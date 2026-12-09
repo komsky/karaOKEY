@@ -94,7 +94,7 @@ def test_quick_import_skips_separation_and_reports_steps(synth_song, tmp_path, m
     calls = []
     d, _ = synth_song
 
-    def fake_separate(audio_path, out_dir, job=None):
+    def fake_separate(audio_path, out_dir, job=None, profile=None):
         calls.append(audio_path)
         out_dir.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(d / "vocals.wav", out_dir / "vocals.wav")

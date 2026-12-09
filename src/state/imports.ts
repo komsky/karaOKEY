@@ -46,6 +46,7 @@ export const STAGE_LABEL: Record<ImportJob["stage"], string> = {
   get download() { return t("istage.download"); },
   get ingest() { return t("istage.ingest"); },
   get separate() { return t("istage.separate"); },
+  get transcribe() { return t("istage.transcribe"); },
   get align() { return t("istage.align"); },
   get syllables() { return t("istage.syllables"); },
   get pitch() { return t("istage.pitch"); },

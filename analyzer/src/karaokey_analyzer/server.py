@@ -93,16 +93,21 @@ class Server:
     # ------------------------------------------------------------------ methods
     def ping(self, params: dict, rid: Any) -> dict:
         from .align import ctc_available
-        from .device import ort_providers, pick_device
+        from .device import ort_providers, pick_device, torch_device
         from .f0 import available_engines
         from .separate import separator_available
+        from .transcribe import transcribe_available
 
         return {
             "version": __version__,
             "device": pick_device(),
             "python": platform.python_version(),
             "providers": ort_providers(),
-            "features": {"separation": separator_available(), "ctc": ctc_available(), "f0": available_engines()},
+            # only once an import has loaded torch: importing it here races with an import job's thread on Windows
+            # ("partially initialized module 'torch'")
+            "torchDevice": torch_device() if "torch" in sys.modules else None,
+            "features": {"separation": separator_available(), "ctc": ctc_available(), "f0": available_engines(),
+                         "transcribe": transcribe_available()},
             "os": platform.platform(),
             "packages": _package_versions(),
         }

@@ -23,7 +23,7 @@ export interface ImportRequest {
 
 export interface ImportProgress {
   jobId: string;
-  stage: "download" | "ingest" | "separate" | "align" | "syllables" | "pitch" | "notes" | "chart" | "done" | "error";
+  stage: "download" | "ingest" | "separate" | "transcribe" | "align" | "syllables" | "pitch" | "notes" | "chart" | "done" | "error";
   /** 0..1 overall */
   progress: number;
   message?: string;

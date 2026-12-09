@@ -9,13 +9,26 @@ uv run karaokey-analyzer serve  # NDJSON JSON-RPC on stdin/stdout, logs on stder
 uv run karaokey-analyzer import --audio song.mp3 --lyrics lyrics.txt --out "%USERPROFILE%\Music\KaraOKEY" [--vocals v.wav] [--suno-url URL --suno-token TOKEN]
 uv run karaokey-analyzer import --suno-url URL --audio "Song title.mp3" --out ...   # Suno metadata + your downloaded MP3, no token
 uv run karaokey-analyzer suno-info URL [URL...]                                   # title/artist/duration per link
+uv run karaokey-analyzer import --audio song.mp3 --out ...                         # no lyrics: transcribed (Qwen3-ASR)
+uv run karaokey-analyzer transcribe song.mp3 --separate [--language pl] [--model qwen3-asr-0.6b] [--out lyrics.txt]
+uv run karaokey-analyzer separate song.mp3 --out stems/ [--profile vocals|karaoke|fast]   # timed, reports the device
 uv run karaokey-analyzer ping | models | download-models | repitch <songDir> --lines 0 3
 uv run karaokey-analyzer bench [--variant en-female-96] [--mode stem|mix|suno|suno-mix|ctc|ctc-mix] [--robust]   # benchmark
 uv run --group dev pytest
 ```
 
 Pipeline: Suno clip JSON / CDN download (+ unofficial aligned-lyrics endpoint when a token is given)
--> Mel-Band RoFormer separation (audio-separator; htdemucs fallback; full mix if none)
+-> separation (audio-separator), profile `separation` / `KARAOKEY_SEPARATION`: `vocals` = Kim's Mel-Band RoFormer
+(12.6 dB vocal SDR, best in audio-separator's list), `karaoke` = Gabox Mel-Band RoFormer karaoke (lead vocal only;
+backing vocals stay in the instrumental), `fast` = UVR-MDX-NET Voc FT ONNX (DirectML on Arc); htdemucs fallback;
+full mix if none. ONNX models get DirectML; torch models run on CUDA / Intel XPU when torch has it, else CPU (a GPU
+failure retries on the CPU)
+-> no lyrics given and none from Suno: `transcribe.py` writes them down. Qwen3-ASR (Apache-2.0, trained on singing and
+whole songs; about half Whisper large-v3's WER on singing benchmarks; 30 languages incl. Polish) through transformers'
+native `Qwen3ASRForConditionalGeneration`: phrases cut at pauses in the vocal stem become lines, the language is
+probed on the longest phrases then forced, loops / fillers / hallucinations dropped, stanzas from long pauses and
+repeated stanzas tagged `[Chorus]`; saved as `lyrics.txt`, cached, status `needs-review`. `KARAOKEY_ASR_MODEL`
+(`qwen3-asr-1.7b` default, `qwen3-asr-0.6b` ~3x faster), `KARAOKEY_ASR_DTYPE`, `KARAOKEY_ASR_BATCH`
 -> word timing: Suno aligned words (repaired + synced, below) > MMS CTC forced alignment (torch, CPU) > model-free
 fallback: one global DP places every lyric syllable on an onset candidate (spectral flux on the vocal stem, pitch-step
 novelty, voicing starts), with silence-inside-a-line, ad-lib/breath ("junk") loudness-weighted, held-line-end and
@@ -59,7 +72,7 @@ an empty `[Chorus x2]`. `ctc` modes feed simulated MMS output (+120 ms bias, jit
 Cache: `<libraryDir>/.cache/<audio sha256>/` (stems, f0, alignment) and `.cache/suno/<id>/`.
 Models: `%LOCALAPPDATA%\KaraOKEY\models` (override `KARAOKEY_MODELS`).
 
-Env: `KARAOKEY_DEVICE=cpu|dml|cuda`, `KARAOKEY_F0=auto|swift|rmvpe|yin`, `KARAOKEY_ALIGN=auto|fallback`,
+Env: `KARAOKEY_DEVICE=cpu|dml|cuda`, `KARAOKEY_TORCH_DEVICE=cpu|cuda|xpu`, `KARAOKEY_SEPARATION=vocals|karaoke|fast`, `KARAOKEY_F0=auto|swift|rmvpe|yin`, `KARAOKEY_ALIGN=auto|fallback`,
 `KARAOKEY_FALLBACK=onsets|legacy` (fallback aligner), `KARAOKEY_SUNO_REFINE=1|0`,
 `KARAOKEY_SEPARATION_MODEL=<audio-separator model file>`, `KARAOKEY_SKIP_SEPARATION=1`.
 
