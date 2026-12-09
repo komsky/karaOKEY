@@ -50,11 +50,11 @@ def torch_device() -> str:
     explicit = os.environ.get("KARAOKEY_TORCH_DEVICE", "").strip().lower()
     if os.environ.get("KARAOKEY_DEVICE", "").strip().lower() == "cpu" and not explicit:
         return "cpu"
+    if explicit in ("cpu", "cuda", "xpu"):
+        return explicit
     try:
         import torch  # type: ignore
 
-        if explicit in ("cpu", "cuda", "xpu"):
-            return explicit
         if torch.cuda.is_available():
             return "cuda"
         xpu = getattr(torch, "xpu", None)
