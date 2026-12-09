@@ -55,12 +55,29 @@ if (wantUv && !existsSync(uvExe)) {
   mkdirSync(tmp, { recursive: true });
   const zip = join(tmp, "uv.zip");
   writeFileSync(zip, Buffer.from(await r.arrayBuffer()));
-  // bsdtar ships with Windows 10+ (tar.exe) and handles zip; on Linux fall back to unzip.
-  try {
-    execFileSync("tar", ["-xf", zip, "-C", tmp], { stdio: "inherit" });
-  } catch {
-    execFileSync("unzip", ["-o", zip, "-d", tmp], { stdio: "inherit" });
+  // Windows 10+ ships bsdtar (System32\tar.exe), which handles zip. Call it by full path: in a Git-bash step a GNU
+  // tar comes first on PATH, reads "C:\..." as a remote host ("Cannot connect to C: resolve failed") and can't unzip.
+  // Then PowerShell's Expand-Archive, then unzip (Linux / macOS).
+  const sysTar = process.platform === "win32" ? join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe") : "tar";
+  const attempts = [
+    () => execFileSync(sysTar, ["-xf", zip, "-C", tmp], { stdio: "inherit" }),
+    () =>
+      execFileSync("powershell", ["-NoProfile", "-Command", `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${tmp}' -Force`], {
+        stdio: "inherit",
+      }),
+    () => execFileSync("unzip", ["-o", zip, "-d", tmp], { stdio: "inherit" }),
+  ];
+  let unpacked = false;
+  for (const a of attempts) {
+    try {
+      a();
+      unpacked = true;
+      break;
+    } catch (e) {
+      console.log(`[prepare-resources] unpack attempt failed: ${e.message}`);
+    }
   }
+  if (!unpacked) throw new Error("could not unpack the uv archive");
   const find = (d) => {
     for (const e of readdirSync(d)) {
       const p = join(d, e);
