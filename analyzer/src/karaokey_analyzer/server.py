@@ -103,7 +103,9 @@ class Server:
             "device": pick_device(),
             "python": platform.python_version(),
             "providers": ort_providers(),
-            "torchDevice": torch_device(),
+            # only once an import has loaded torch: importing it here races with an import job's thread on Windows
+            # ("partially initialized module 'torch'")
+            "torchDevice": torch_device() if "torch" in sys.modules else None,
             "features": {"separation": separator_available(), "ctc": ctc_available(), "f0": available_engines(),
                          "transcribe": transcribe_available()},
             "os": platform.platform(),
