@@ -82,7 +82,7 @@ describe("library parse benchmark (500 songs)", () => {
       `BENCH parse 500 songs (median of 7): IPC JSON.parse ${median(ipcParse).toFixed(1)} ms (${(json.length / 1e6).toFixed(1)} MB) | ` +
         `charts+analysis+meta ${median(full).toFixed(1)} ms | charts only ${median(chartsOnly).toFixed(1)} ms | first 60 ${median(first60).toFixed(1)} ms | receiving it from a worker (structured-clone deserialize) ${median(clone).toFixed(1)} ms`,
     );
-  });
+  }, 30_000); // 7 full rounds take ~5-6.5 s on a shared CI runner (vitest's default 5 s cut it off); prints, asserts no time
 
   it("sliced parse: first screenful quickly, no long task", async () => {
     const scan = syntheticScan(500);
