@@ -56,13 +56,19 @@ Process: `uv run --project <analyzerDir> karaokey-analyzer serve` (stdin/stdout 
 - Event: `{"event": "progress", "jobId": "...", "stage": "separate", "progress": 0.42, "message": "..."}` (stages = ImportProgress.stage)
 
 Methods:
-- `ping` -> `{"version": "0.1.0", "device": "dml|cuda|cpu", "python": "3.11.x"}`
-- `import` params: `{jobId, libraryDir, sunoUrl?, audioPath?, vocalsPath?, lyrics?, title?, artist?, language?, sunoToken?}` -> `{songDir, songId}`.
+- `ping` -> `{"version": "0.1.0", "device": "dml|cuda|cpu", "torchDevice": "cpu|cuda|xpu", "python": "3.11.x",
+  "features": {separation, ctc, transcribe, f0}}`
+- `import` params: `{jobId, libraryDir, sunoUrl?, audioPath?, vocalsPath?, lyrics?, title?, artist?, language?, sunoToken?,
+  quality?, separation?: "vocals"|"karaoke"|"fast", asrModel?: "qwen3-asr-1.7b"|"qwen3-asr-0.6b", transcribe?: false}`
+  -> `{songDir, songId, status, lyricsSource: "provided"|"suno"|"transcribed", language, ...}`.
   Steps: download from Suno if `sunoUrl` (clip JSON: title, lyrics, audio_url, image_url; aligned lyrics with `sunoToken` if given)
-  -> separate (skip if vocalsPath) -> align (Suno aligned words if available, else forced alignment of the lyrics on vocals)
+  -> separate (skip if vocalsPath; `separation` picks the profile) -> transcribe (stage `transcribe`, only when there are
+  no lyrics and no Suno words: Qwen3-ASR on the vocal stem, written to `lyrics.txt`, status `needs-review`)
+  -> align (Suno aligned words if available, else forced alignment of the lyrics on vocals)
   -> syllables -> f0 -> notes -> write song.txt + analysis.json + meta.json + cover.
 - `repitch` params `{songDir, lines?: number[]}` -> `{ok: true}` (rewrites note pitches in song.txt from analysis f0 for those lines, keeps timing).
-- `models` -> `{models: [{name, task, installed, available, sizeMb, sizeBytes, partialBytes?, error?, errorCode?, errorUrl?}], dir}`;
+- `models` -> `{models: [{name, task, installed, available, optional, sizeMb, sizeBytes, partialBytes?, error?, errorCode?, errorUrl?}], dir}`
+  (`task` pitch|separation|align|asr; `optional` models are left out of a `download_models` call without `names`);
   `download_models` params `{jobId, names?}` streams progress events with `bytes/total/modelBytes/modelTotal/speed/eta`. Downloads are
   resumable (HTTP Range into `<file>.part`) and size/SHA-256 verified; network failures carry `code: "network"` and name the URL.
 - `self_test` params `{jobId?, steps?}` -> `{ok, steps: [{name, label, ok, ms, detail}]}`: bundled MP3/M4A decode, SwiftF0, synthetic

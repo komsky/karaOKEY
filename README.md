@@ -105,7 +105,13 @@ unless you swap that model.
 - [RMVPE](https://github.com/Dream-High/RMVPE) vocal pitch estimation (optional): see upstream license
 - [python-audio-separator](https://github.com/nomadkaraoke/python-audio-separator): MIT; **Mel-Band RoFormer** vocal
   separation (Kimberley Jensen's vocal model; architecture by ByteDance research): see the model card for its license;
-  [Demucs / htdemucs](https://github.com/facebookresearch/demucs) (Meta): MIT
+  [Demucs / htdemucs](https://github.com/facebookresearch/demucs) (Meta): MIT. Optional separation profiles, downloaded
+  only when picked in Settings: Mel-Band RoFormer **karaoke** model by Gabox (lead vocal only, keeps backing vocals)
+  and **UVR-MDX-NET Voc FT** (Ultimate Vocal Remover project, ONNX): community models from audio-separator's model
+  list, see their model cards for licenses
+- [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR) (Alibaba Qwen team) speech and singing recognition, used to write
+  down the lyrics of songs imported without them (1.7B and 0.6B, through Transformers' native Qwen3-ASR support):
+  **Apache-2.0**
 - [MMS](https://github.com/facebookresearch/fairseq/tree/main/examples/mms) multilingual speech model (Meta) used for
   CTC forced alignment of lyrics: **CC-BY-NC 4.0**; [PyTorch](https://pytorch.org): BSD-3-Clause;
   [Hugging Face Transformers / Hub](https://github.com/huggingface/transformers): Apache-2.0

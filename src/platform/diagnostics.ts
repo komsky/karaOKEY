@@ -28,6 +28,8 @@ export interface ModelInfo {
   error?: string;
   errorCode?: string;
   errorUrl?: string;
+  /** not part of "Download all": a Settings choice, downloaded on first use or from its own button */
+  optional?: boolean;
 }
 
 export interface ModelsList {
@@ -113,8 +115,9 @@ export function fmtMs(ms: number): string {
 
 /** Totals for the Models card header and the "Download all" button. */
 export function summarizeModels(models: ModelInfo[]): { missing: ModelInfo[]; missingBytes: number; installed: number; total: number } {
-  const usable = models.filter((m) => m.available);
-  const missing = usable.filter((m) => !m.installed);
+  // optional models (Settings choices, fetched on first use) count only once they are installed
+  const usable = models.filter((m) => m.available && (!m.optional || m.installed));
+  const missing = usable.filter((m) => !m.installed && !m.optional);
   const missingBytes = missing.reduce((a, m) => a + Math.max(0, (m.sizeBytes ?? m.sizeMb * 1e6) - (m.partialBytes ?? 0)), 0);
   return { missing, missingBytes, installed: usable.filter((m) => m.installed).length, total: usable.length };
 }

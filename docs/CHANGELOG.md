@@ -4,6 +4,12 @@ The newest version is at the top. The app shows the top section after an update,
 download page uses it as its release notes. Keep it short and friendly: one line per change, written
 for singers, not developers.
 
+## 0.1.15
+
+- Drop in any MP3, even without lyrics: KaraOKEY now listens to the vocals and writes the lyrics down for you, right on your computer (English, Polish and more). Check them in the editor before the party.
+- New Backing track choice in Settings: remove all vocals, keep the backing vocals and harmonies like a real karaoke track, or the fastest option that uses your graphics chip.
+- Batch import of plain MP3s works without Suno links now.
+
 ## 0.1.14
 
 - The tournament bracket shows singers' full names, even on small TVs with big text.
