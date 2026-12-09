@@ -24,10 +24,13 @@ dependencies = [
 # Vocal separation (Mel-Band RoFormer via python-audio-separator; htdemucs fallback). Pulls torch (CPU on Windows from PyPI).
 separation = ["audio-separator>=0.30"]
 # Forced alignment of known lyrics with the MMS CTC aligner (multilingual incl. Polish). Pulls torch + transformers.
-align = ["torch>=2.3", "transformers>=4.40", "huggingface-hub>=0.23"]
+align = ["torch>=2.3", "transformers>=5.13", "huggingface-hub>=0.23"]
+# Lyrics transcription when no lyrics are given (Qwen3-ASR through transformers' native Qwen3ASR, >= 5.13). Same
+# packages as `align`; its own extra so the app's setup installs it and the Models card can name it.
+transcribe = ["torch>=2.3", "transformers>=5.13", "huggingface-hub>=0.23"]
 # RMVPE pitch tracker (ONNX, can run on DirectML). Optional; SwiftF0 is the default.
 rmvpe = ["rmvpe-onnx>=0.2"]
-full = ["karaokey-analyzer[separation,align,rmvpe]"]
+full = ["karaokey-analyzer[separation,align,transcribe,rmvpe]"]
 
 [project.scripts]
 karaokey-analyzer = "karaokey_analyzer.cli:main"

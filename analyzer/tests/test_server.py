@@ -38,6 +38,7 @@ def test_serve_session(synth_song, tmp_path):
     assert "unknown method" in by_id[2]["error"]["message"]
     names = [m["name"] for m in by_id[3]["result"]["models"]]
     assert "swift-f0" in names and "mel-band-roformer-vocals" in names
+    assert "result" in by_id[4], by_id[4]
     res = by_id[4]["result"]
     assert res["songId"] == "Gęś - Zażółć" and Path(res["songDir"]).joinpath("song.txt").exists()
     assert "error" in by_id[5]

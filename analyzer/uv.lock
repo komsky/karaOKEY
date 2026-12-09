@@ -676,6 +676,11 @@ rmvpe = [
 separation = [
     { name = "audio-separator" },
 ]
+transcribe = [
+    { name = "huggingface-hub" },
+    { name = "torch" },
+    { name = "transformers" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -686,8 +691,9 @@ dev = [
 requires-dist = [
     { name = "audio-separator", marker = "extra == 'separation'", specifier = ">=0.30" },
     { name = "huggingface-hub", marker = "extra == 'align'", specifier = ">=0.23" },
+    { name = "huggingface-hub", marker = "extra == 'transcribe'", specifier = ">=0.23" },
     { name = "imageio-ffmpeg", specifier = ">=0.5" },
-    { name = "karaokey-analyzer", extras = ["separation", "align", "rmvpe"], marker = "extra == 'full'" },
+    { name = "karaokey-analyzer", extras = ["separation", "align", "transcribe", "rmvpe"], marker = "extra == 'full'" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "onnxruntime", marker = "sys_platform != 'win32'", specifier = ">=1.17" },
     { name = "onnxruntime-directml", marker = "sys_platform == 'win32'", specifier = ">=1.17" },
@@ -699,9 +705,11 @@ requires-dist = [
     { name = "soundfile", specifier = ">=0.12.1" },
     { name = "swift-f0", specifier = ">=0.3" },
     { name = "torch", marker = "extra == 'align'", specifier = ">=2.3" },
-    { name = "transformers", marker = "extra == 'align'", specifier = ">=4.40" },
+    { name = "torch", marker = "extra == 'transcribe'", specifier = ">=2.3" },
+    { name = "transformers", marker = "extra == 'align'", specifier = ">=5.13" },
+    { name = "transformers", marker = "extra == 'transcribe'", specifier = ">=5.13" },
 ]
-provides-extras = ["separation", "align", "rmvpe", "full"]
+provides-extras = ["separation", "align", "transcribe", "rmvpe", "full"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=8" }]

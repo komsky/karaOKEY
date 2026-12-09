@@ -1,4 +1,18 @@
-"""Vocal separation: Mel-Band RoFormer (python-audio-separator) -> htdemucs -> none (full mix)."""
+"""Vocal separation (python-audio-separator): profile model -> Mel-Band RoFormer -> htdemucs -> none (full mix).
+
+Profiles (import param `separation`, env `KARAOKEY_SEPARATION`), picked from audio-separator's model list by
+MUSDB18-HQ SDR (audio-separator 0.49 `--list_models`, Dec 2026):
+- "vocals" (default): Kim's Mel-Band RoFormer, MIT. Best vocal stem of the list (12.6 dB vocals SDR), so the
+  cleanest input for pitch, lyrics transcription and alignment; the backing track is mix minus vocals.
+- "karaoke": Gabox's Mel-Band RoFormer karaoke model: takes out only the LEAD vocal and keeps backing vocals /
+  harmonies in the instrumental (16.4 dB instrumental SDR), like a real karaoke track; the lead stem is also free of
+  harmonies, which helps pitch tracking.
+- "fast": UVR-MDX-NET Voc FT (ONNX, 10.2 dB): an ONNX model that ONNX Runtime runs on DirectML (Intel Arc and other
+  DX12 GPUs) when available, several times faster than a RoFormer on a CPU.
+Community checkpoints are downloaded on first use from audio-separator's model mirrors (not bundled).
+
+Accelerators: ONNX models get the DirectML provider when onnxruntime-directml offers it; torch models run on CUDA or
+Intel XPU (torch built with XPU support) when `device.torch_device()` says so, and fall back to CPU if that fails."""
 from __future__ import annotations
 
 import logging
@@ -13,7 +27,10 @@ log = logging.getLogger(__name__)
 
 # Kim's Mel-Band RoFormer vocals model (MIT), as named in audio-separator's model list.
 ROFORMER = "vocals_mel_band_roformer.ckpt"
+KARAOKE = "mel_band_roformer_karaoke_gabox.ckpt"
+FAST = "UVR-MDX-NET-Voc_FT.onnx"
 DEMUCS = "htdemucs.yaml"
+PROFILES = {"vocals": ROFORMER, "karaoke": KARAOKE, "fast": FAST}
 STEM_NAMES = {k: k.lower().replace(" ", "_") for k in ("Vocals", "Instrumental", "Other", "Drums", "Bass", "Guitar", "Piano", "No Vocals")}
 
 
@@ -29,20 +46,25 @@ def separator_available() -> bool:
     return importlib.util.find_spec("audio_separator") is not None and importlib.util.find_spec("torch") is not None
 
 
-def model_candidates() -> list[str]:
+def profile_name(profile: Optional[str] = None) -> str:
+    p = (profile or os.environ.get("KARAOKEY_SEPARATION") or "vocals").strip().lower()
+    return p if p in PROFILES else "vocals"
+
+
+def model_candidates(profile: Optional[str] = None) -> list[str]:
     env = os.environ.get("KARAOKEY_SEPARATION_MODEL")
     out = [env] if env else []
-    for m in (ROFORMER, DEMUCS):
+    for m in (PROFILES[profile_name(profile)], ROFORMER, DEMUCS):
         if m not in out:
             out.append(m)
     return out
 
 
-def _make_separator(out_dir: Path):
+def _make_separator(out_dir: Path, accelerate: bool = True):
     from audio_separator.separator import Separator
 
     from .audio import ensure_ffmpeg_on_path
-    from .device import pick_device
+    from .device import ort_provider_list, pick_device, torch_device
 
     ensure_ffmpeg_on_path()  # Separator() runs `ffmpeg -version` and raises without it
 
@@ -50,11 +72,30 @@ def _make_separator(out_dir: Path):
     try:
         import torch_directml  # noqa: F401
 
-        if pick_device() == "dml":
+        if accelerate and pick_device() == "dml":
             kwargs["use_directml"] = True
     except Exception:
         pass
-    return Separator(**kwargs)
+    sep = Separator(**kwargs)
+    if accelerate:
+        try:
+            if pick_device() == "dml" and "DmlExecutionProvider" in ort_provider_list("dml"):
+                # audio-separator only enables DirectML for ONNX together with torch-directml; the ONNX (MDX) models
+                # need just onnxruntime-directml, which the analyzer installs on Windows
+                sep.onnx_execution_provider = ["DmlExecutionProvider", "CPUExecutionProvider"]
+            if torch_device() == "xpu":
+                import torch
+
+                sep.torch_device = torch.device("xpu")
+        except Exception as e:  # noqa: BLE001
+            log.info("separator acceleration not set up: %s", e)
+    return sep
+
+
+def accelerated() -> bool:
+    from .device import pick_device, torch_device
+
+    return pick_device() == "dml" or torch_device() != "cpu"
 
 
 def download_model(name: str) -> None:
@@ -65,22 +106,26 @@ def download_model(name: str) -> None:
         sep.download_model_files(name)
 
 
-def separate(audio_path: Path, out_dir: Path, job=None) -> tuple[Optional[Path], Optional[Path], str]:
+def separate(audio_path: Path, out_dir: Path, job=None, profile: Optional[str] = None) -> tuple[Optional[Path], Optional[Path], str]:
     """Returns (vocals.wav, instrumental.wav, model_name) or (None, None, 'none') if every method failed."""
     out_dir.mkdir(parents=True, exist_ok=True)
     vocals, inst = out_dir / "vocals.wav", out_dir / "instrumental.wav"
     if not separator_available():
         log.warning("audio-separator not installed (install extra 'separation'); skipping separation")
         return None, None, "none"
-    for model in model_candidates():
+    attempts = [(m, True) for m in model_candidates(profile)]
+    if accelerated():
+        # a GPU path that fails (driver, unsupported op, out of memory) is retried on the CPU before the next model
+        attempts = [a for m in model_candidates(profile) for a in ((m, True), (m, False))]
+    for model, accel in attempts:
         try:
             if job:
                 job.check()
-                job.progress("separate", 0.2, f"separating vocals with {model} (first run downloads the model)")
+                job.progress("separate", 0.2, f"separating vocals with {model}{'' if accel else ' on the CPU'} (first run downloads the model)")
             work = out_dir / "work"
             shutil.rmtree(work, ignore_errors=True)
             work.mkdir()
-            sep = _make_separator(work)
+            sep = _make_separator(work, accelerate=accel)
             sep.load_model(model_filename=model)
             with _Heartbeat(job, model):
                 files = sep.separate(str(audio_path), custom_output_names=STEM_NAMES)
@@ -93,7 +138,7 @@ def separate(audio_path: Path, out_dir: Path, job=None) -> tuple[Optional[Path],
         except Exception as e:
             if job and e.__class__.__name__ == "Cancelled":
                 raise
-            log.warning("separation with %s failed: %s", model, e)
+            log.warning("separation with %s%s failed: %s", model, "" if accel else " (CPU)", e)
     return None, None, "none"
 
 

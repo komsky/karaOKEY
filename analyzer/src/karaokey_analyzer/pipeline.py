@@ -177,8 +177,12 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
         job.progress("separate", 0.55, "using the provided vocal stem")
         steps.append("separate:provided-stem")
     else:
-        sep_meta = cdir / "separation.json"
-        stems = cdir / "stems"
+        from .separate import profile_name
+
+        profile = profile_name(params.get("separation"))
+        # one cache per profile: the default keeps the old location so existing caches stay valid
+        sep_meta = cdir / ("separation.json" if profile == "vocals" else f"separation-{profile}.json")
+        stems = cdir / ("stems" if profile == "vocals" else f"stems-{profile}")
         v, i, separation = None, None, "none"
         if sep_meta.exists():
             m = read_json(sep_meta)
@@ -193,7 +197,7 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
             from .separate import separate
 
             job.progress("separate", 0.16, "separating vocals from the backing track")
-            v, i, separation = separate(audio_path, stems, job)
+            v, i, separation = separate(audio_path, stems, job, profile=profile)
             write_json(sep_meta, {"model": separation})
             steps.append(f"separate:{separation}")
         if v is not None and i is not None:
@@ -234,16 +238,30 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
         f0 = F0Track(f0.hop, np.concatenate([f0.hz, np.zeros(n_need - len(f0.hz))]), f0.engine)
     job.check()
 
-    # ---------------------------------------------------------------- align + syllables + notes
+    # ---------------------------------------------------------------- lyrics (given, Suno, or transcribed)
     lyrics = parse_lyrics(lyrics_text)
     suno_words = None
     if suno_raw_words is not None:
         from .suno import parse_aligned_words
 
         suno_words = parse_aligned_words(suno_raw_words) or None
+    lyrics_source = "suno" if source == "suno" and (lyrics.lines or suno_words) and not params.get("lyrics") else "provided"
+    transcript_lang: Optional[str] = None
     if not lyrics.lines and not suno_words:
-        raise ImportError_("no lyrics: paste the song's lyrics (Suno lyrics with [Verse]/[Chorus] tags are fine)")
-    lang = params.get("language") if params.get("language") in ("en", "pl") else detect_language(lyrics_text or " ".join(w.text for w in suno_words or []))
+        t = transcribe_lyrics(params, cdir, vocals_key, voc, vsr, vocals_src is not None, quality, job, warnings, steps)
+        lyrics_text, transcript_lang = t.lyrics, t.language
+        lyrics = parse_lyrics(lyrics_text)
+        lyrics_source = "transcribed"
+        (song_dir / "lyrics.txt").write_text(lyrics_text, encoding="utf-8", newline="\n")
+    job.check()
+
+    # ---------------------------------------------------------------- align + syllables + notes
+    if params.get("language") in ("en", "pl"):
+        lang = params["language"]
+    elif transcript_lang in ("en", "pl"):
+        lang = transcript_lang
+    else:
+        lang = detect_language(lyrics_text or " ".join(w.text for w in suno_words or []))
     akey = sha256_text(lyrics.text + "|" + vocals_key)[:16]
     res = analyze(f0, lyrics, lang, duration, sig, ssr, ctc_audio=(voc, vsr), suno_words=suno_words, ctc_cache=cdir / f"align-ctc-{akey}.json",
                   job=job, warnings=warnings, key_snap=params.get("keySnap", True), separated=vocals_src is not None,
@@ -292,6 +310,7 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
         "separation": separation,
         # extra (non-contract) diagnostics
         "alignmentDetail": align_detail,
+        "lyricsSource": lyrics_source,
         "quality": quality,
         "steps": steps,
         "f0Engine": f0.engine,
@@ -304,7 +323,8 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
         names = lyrics.track_names()
         analysis["duet"] = {"P1": names[0], "P2": names[1], "lineTracks": [list(t) for t in lyrics.line_tracks()]}
     write_json(song_dir / "analysis.json", analysis)
-    meta = {"source": source, "importedAt": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"), "edited": False}
+    meta = {"source": source, "importedAt": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"), "edited": False,
+            "lyricsSource": lyrics_source}
     if suno_id:
         meta["sunoId"] = suno_id
     if style_tags:
@@ -312,12 +332,52 @@ def import_song(params: dict, job: Optional[Job] = None) -> dict:
     write_json(meta_path, meta)
     low = sum(1 for w in words if w.confidence < 0.5)
     status = "needs-review" if align_detail == "fallback-vocal-activity" or low > 0.25 * max(1, len(words)) else "ready"
+    if lyrics_source == "transcribed":
+        status = "needs-review"  # machine-heard lyrics: worth a look in the editor before the party
     job.progress("done", 1.0, f"imported {artist} - {title}", songId=song_dir.name)
     return {
         "songDir": str(song_dir), "songId": song_dir.name, "status": status,
         "alignmentSource": align_src, "alignmentDetail": align_detail, "separation": separation,
         "notes": len(notes), "warnings": warnings, "quality": quality, "steps": steps,
+        "lyricsSource": lyrics_source, "language": lang,
     }
+
+
+def transcribe_lyrics(params: dict, cdir: Path, vocals_key: str, voc: np.ndarray, vsr: int, separated: bool,
+                      quality: str, job: Job, warnings: list[str], steps: list[str]):
+    """No lyrics pasted and none from Suno: hear them (transcribe.py). Cached per audio + stem + model + language."""
+    from .transcribe import Transcript, model_name, transcribe, transcribe_available
+
+    if params.get("transcribe") is False:
+        raise ImportError_("no lyrics: paste the song's lyrics (Suno lyrics with [Verse]/[Chorus] tags are fine)")
+    if not transcribe_available():
+        raise ImportError_("no lyrics: paste the song's lyrics, or repair the AI analyzer in Settings to get "
+                           "automatic lyrics recognition")
+    forced = params.get("language") if params.get("language") in ("en", "pl") else None
+    name = model_name(params.get("asrModel"), quality)
+    tcache = cdir / f"transcript-{name}-{forced or 'auto'}-{vocals_key}-v1.json"
+    if tcache.exists():
+        t = Transcript.from_json(read_json(tcache))
+        job.progress("transcribe", 0.6, "lyrics transcription cached")
+        steps.append(f"transcribe:cached-{t.engine}")
+    else:
+        job.progress("transcribe", 0.56, "no lyrics given: listening to the vocals to write them down")
+        try:
+            t = transcribe(voc, vsr, separated=separated, language=forced, model=name, quality=quality, job=job)
+        except Exception as e:
+            if e.__class__.__name__ == "Cancelled":
+                raise
+            log.warning("transcription failed", exc_info=True)
+            raise ImportError_(f"couldn't transcribe the lyrics ({e}); paste them instead") from e
+        if t.lyrics.strip():
+            write_json(tcache, t.to_json())
+        steps.append(f"transcribe:{t.engine}")
+    if not t.lyrics.strip():
+        raise ImportError_("couldn't hear any sung words in this song (instrumental?); paste the lyrics to import it")
+    if not separated:
+        warnings.append("lyrics were transcribed from the full mix (no vocal separation): expect more mistakes")
+    warnings.append(f"lyrics were transcribed automatically ({len(t.lines)} lines, {t.language}): check them in the editor")
+    return t
 
 
 MIX_GATE_DB = -12.0

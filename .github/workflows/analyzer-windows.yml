@@ -20,7 +20,7 @@ permissions:
 env:
   CLONE_URL: https://github.com/${{ github.repository }}.git
   # extras the app installs (src-tauri/src/analyzer.rs extras_attempts: every extra but "full" = full)
-  EXTRAS: --extra separation --extra align --extra rmvpe
+  EXTRAS: --extra separation --extra align --extra transcribe --extra rmvpe
 
 jobs:
   analyzer:
@@ -124,7 +124,10 @@ jobs:
           time uv run --no-sync karaokey-analyzer download-models > "$OUT/download-models.ndjson" 2> "$OUT/logs/download-models.log"
           grep -v -E "\] download [0-9]+% .*(MB /|MB/s)" "$OUT/logs/download-models.log" || true
           tail -n 1 "$OUT/download-models.ndjson" | tee "$OUT/models.json"
-          uv run --no-sync python -c "import json,sys; m=json.load(open(sys.argv[1],encoding='utf-8')); bad=[r['name'] for r in m['models'] if not r['installed']]; print('errors:', m.get('errors'), 'not installed:', bad); sys.exit(1 if bad or m.get('errors') else 0)" "$OUT/models.json"
+          uv run --no-sync python -c "import json,sys; m=json.load(open(sys.argv[1],encoding='utf-8')); bad=[r['name'] for r in m['models'] if not r['installed'] and not r.get('optional')]; print('errors:', m.get('errors'), 'not installed:', bad); sys.exit(1 if bad or m.get('errors') else 0)" "$OUT/models.json"
+          # optional models (Settings choices): the karaoke and the fast ONNX separation profiles
+          time uv run --no-sync karaokey-analyzer download-models mel-band-roformer-karaoke mdx-net-voc-ft > "$OUT/download-optional.ndjson" 2>> "$OUT/logs/download-models.log"
+          tail -n 1 "$OUT/download-optional.ndjson" | uv run --no-sync python -c "import json,sys; m=json.loads(sys.stdin.read()); print('optional errors:', m.get('errors')); sys.exit(1 if m.get('errors') else 0)"
           du -sh "$(cygpath -u "$KARAOKEY_MODELS")"/* || true
 
       - name: Benchmark, fallback (no models, SwiftF0)
@@ -173,6 +176,73 @@ jobs:
               print("warnings: " + "; ".join(r["warnings"]) + "\n")
           ok = r["separation"] not in ("none", "") and r["alignmentDetail"] == "mms-ctc"
           sys.exit(0 if ok else 1)
+          EOF
+
+      - name: Lyrics test song (Windows speech voice reading the lyrics + synthetic band)
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Speech
+          $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $s.Rate = -1
+          $fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo 16000, ([System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen), ([System.Speech.AudioFormat.AudioChannel]::Mono)
+          $s.SetOutputToWaveFile("$env:OUT\speech.wav", $fmt)
+          $ssml = '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="en-US">'
+          foreach ($line in Get-Content -Encoding utf8 analyzer\tests\fixtures\lyrics\spoken-en.txt) {
+            if ($line -match '^\s*\[') { continue }
+            if ($line.Trim() -eq '') { $ssml += '<break time="3000ms"/>'; continue }
+            $ssml += [System.Security.SecurityElement]::Escape($line) + '<break time="1000ms"/>'
+          }
+          $ssml += '</speak>'
+          $s.SpeakSsml($ssml)
+          $s.Dispose()
+          Get-Item "$env:OUT\speech.wav" | Format-List Name, Length
+
+      - name: Separation profiles + lyrics transcription (Qwen3-ASR) + import without lyrics
+        timeout-minutes: 60
+        working-directory: analyzer
+        run: |
+          set -o pipefail
+          uv run --no-sync python -I tests/ci_lyrics.py song "$OUT/speech.wav" "$OUT/lyrics-song" | tee "$OUT/lyrics-song.json"
+          SONG="$OUT\lyrics-song\song.wav"
+          echo "### Separation profiles (Windows CPU, $(uv run --no-sync python -c "import json,sys; print(json.load(open(sys.argv[1]))['durationSec'])" "$OUT/lyrics-song.json") s song)" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| profile | model | seconds | device |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          for p in vocals karaoke fast; do
+            uv run --no-sync karaokey-analyzer separate "$SONG" --out "$OUT\sep-$p" --profile $p > "$OUT/sep-$p.json" 2> "$OUT/logs/sep-$p.log" || { tail -n 30 "$OUT/logs/sep-$p.log"; exit 1; }
+            cat "$OUT/sep-$p.json"
+            uv run --no-sync python -c "import json,sys; r=json.load(open(sys.argv[1])); print(f\"| {sys.argv[2]} | {r['model']} | {r['seconds']} | {r['device']} |\"); sys.exit(0 if r['model'] != 'none' else 1)" "$OUT/sep-$p.json" $p >> "$GITHUB_STEP_SUMMARY"
+          done
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Lyrics transcription (spoken test song under a synthetic band)" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| run | WER | words | sub / del / ins |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          TRUTH=tests/fixtures/lyrics/spoken-en.txt
+          time uv run --no-sync karaokey-analyzer transcribe "$OUT\sep-vocals\vocals.wav" --model qwen3-asr-1.7b > "$OUT/tr-1.7b.json" 2> "$OUT/logs/tr-1.7b.log" || { tail -n 40 "$OUT/logs/tr-1.7b.log"; exit 1; }
+          uv run --no-sync python -c "import json,sys; r=json.load(open(sys.argv[1],encoding='utf-8')); print(r['lyrics']); print(r['language'], r['seconds'])" "$OUT/tr-1.7b.json"
+          uv run --no-sync python -I tests/ci_lyrics.py score "$OUT/tr-1.7b.json" $TRUTH "qwen3-asr-1.7b, vocal stem ($(uv run --no-sync python -c "import json,sys; print(json.load(open(sys.argv[1]))['seconds']['transcription'])" "$OUT/tr-1.7b.json") s)" | tee -a "$GITHUB_STEP_SUMMARY"
+          time uv run --no-sync karaokey-analyzer transcribe "$SONG" --mix --model qwen3-asr-1.7b > "$OUT/tr-1.7b-mix.json" 2> "$OUT/logs/tr-1.7b-mix.log" || { tail -n 40 "$OUT/logs/tr-1.7b-mix.log"; exit 1; }
+          uv run --no-sync python -I tests/ci_lyrics.py score "$OUT/tr-1.7b-mix.json" $TRUTH "qwen3-asr-1.7b, full mix ($(uv run --no-sync python -c "import json,sys; print(json.load(open(sys.argv[1]))['seconds']['transcription'])" "$OUT/tr-1.7b-mix.json") s)" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          time uv run --no-sync karaokey-analyzer transcribe "$OUT\sep-vocals\vocals.wav" --model qwen3-asr-0.6b > "$OUT/tr-0.6b.json" 2> "$OUT/logs/tr-0.6b.log" || { tail -n 40 "$OUT/logs/tr-0.6b.log"; exit 1; }
+          uv run --no-sync python -I tests/ci_lyrics.py score "$OUT/tr-0.6b.json" $TRUTH "qwen3-asr-0.6b, vocal stem ($(uv run --no-sync python -c "import json,sys; print(json.load(open(sys.argv[1]))['seconds']['transcription'])" "$OUT/tr-0.6b.json") s)" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          # the app's path: drop the MP3, no lyrics -> separate, transcribe, align, chart
+          time uv run --no-sync karaokey-analyzer import --audio "$SONG" --out "$OUT/library" --title "Spoken Night" --artist "KaraOKEY CI" \
+            > "$OUT/import-nolyrics.json" 2> "$OUT/logs/import-nolyrics.log"; s=$?
+          tail -c 3000 "$OUT/logs/import-nolyrics.log"; cat "$OUT/import-nolyrics.json"
+          [ $s -eq 0 ] || exit $s
+          uv run --no-sync python - "$OUT/import-nolyrics.json" >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          import json, sys
+          from pathlib import Path
+          r = json.load(open(sys.argv[1], encoding="utf-8"))
+          lyr = (Path(r["songDir"]) / "lyrics.txt").read_text(encoding="utf-8")
+          print("### Import without lyrics (drop an MP3)\n")
+          print(f"status `{r['status']}`, lyrics `{r.get('lyricsSource')}` ({r.get('language')}), separation `{r['separation']}`, "
+                f"aligner `{r['alignmentDetail']}`, notes {r['notes']}\n")
+          print("steps: `" + " ".join(r["steps"]) + "`\n")
+          print("```\n" + lyr.strip() + "\n```\n")
+          sys.exit(0 if r.get("lyricsSource") == "transcribed" and r["notes"] > 20 else 1)
           EOF
 
       - name: Save uv packages + managed Python

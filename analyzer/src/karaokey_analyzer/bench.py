@@ -334,3 +334,35 @@ def score_import(analysis_json: Path | str, truth_json: Path | str) -> dict:
             "medianErr": round(float(np.median(errs)), 3), "within100": round(float(np.mean(errs <= 0.1) * 100), 1),
             "within200": round(float(np.mean(errs <= 0.2) * 100), 1), "separation": a.get("separation"),
             "alignmentDetail": a.get("alignmentDetail"), "f0Engine": a.get("f0Engine"), "steps": a.get("steps")}
+
+
+def word_error_rate(reference: str, hypothesis: str) -> dict:
+    """WER between two lyrics texts: section tags ([Chorus]) and punctuation ignored, case-folded, apostrophes kept.
+    Returns {wer, ref, sub, del, ins}."""
+    import re
+
+    def words(t: str) -> list[str]:
+        t = re.sub(r"\[[^\]]*\]", " ", t)
+        return re.findall(r"[\w']+", t.lower().replace("’", "'"))
+
+    r, h = words(reference), words(hypothesis)
+    n, m = len(r), len(h)
+    # edit-distance table with back-pointers for the error kinds
+    d = np.zeros((n + 1, m + 1), np.int32)
+    d[:, 0] = np.arange(n + 1)
+    d[0, :] = np.arange(m + 1)
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            d[i, j] = min(d[i - 1, j] + 1, d[i, j - 1] + 1, d[i - 1, j - 1] + (r[i - 1] != h[j - 1]))
+    i, j, sub, dele, ins = n, m, 0, 0, 0
+    while i > 0 or j > 0:
+        if i > 0 and j > 0 and d[i, j] == d[i - 1, j - 1] + (r[i - 1] != h[j - 1]):
+            sub += r[i - 1] != h[j - 1]
+            i, j = i - 1, j - 1
+        elif i > 0 and d[i, j] == d[i - 1, j] + 1:
+            dele += 1
+            i -= 1
+        else:
+            ins += 1
+            j -= 1
+    return {"wer": round(float(d[n, m]) / max(1, n), 4), "ref": n, "sub": int(sub), "del": dele, "ins": ins}

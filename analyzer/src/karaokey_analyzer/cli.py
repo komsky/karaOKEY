@@ -36,6 +36,20 @@ def main(argv: list[str] | None = None) -> int:
     imp.add_argument("--artist")
     imp.add_argument("--language", choices=["en", "pl", "auto"], default="auto")
     imp.add_argument("--quality", choices=["best", "fast"], default="best")
+    imp.add_argument("--separation", choices=["vocals", "karaoke", "fast"], help="separation profile (default vocals)")
+    imp.add_argument("--asr-model", choices=["qwen3-asr-1.7b", "qwen3-asr-0.6b"], help="lyrics model when no lyrics are given")
+    tr = sub.add_parser("transcribe", help="write down the lyrics of a song (vocal stem or full mix)")
+    tr.add_argument("audio")
+    tr.add_argument("--mix", action="store_true", help="the audio is a full mix (not a separated vocal stem)")
+    tr.add_argument("--separate", action="store_true", help="separate the vocals first (audio is a full mix)")
+    tr.add_argument("--language", choices=["en", "pl", "auto"], default="auto")
+    tr.add_argument("--model", choices=["qwen3-asr-1.7b", "qwen3-asr-0.6b"])
+    tr.add_argument("--out", help="also write the lyrics to this .txt file")
+    tr.add_argument("--profile", choices=["vocals", "karaoke", "fast"], help="separation profile for --separate")
+    sp = sub.add_parser("separate", help="split a song into vocals.wav + instrumental.wav (timed)")
+    sp.add_argument("audio")
+    sp.add_argument("--out", required=True)
+    sp.add_argument("--profile", choices=["vocals", "karaoke", "fast"])
     bp = sub.add_parser("bench", help="timing/pitch benchmark on synthetic songs with ground truth")
     from .bench import add_args as bench_args
 
@@ -105,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
         params = {"jobId": "cli-" + uuid.uuid4().hex[:6], "libraryDir": args.out, "audioPath": args.audio,
                   "vocalsPath": args.vocals, "instrumentalPath": args.instrumental, "sunoUrl": args.suno_url,
                   "sunoToken": args.suno_token, "title": args.title, "artist": args.artist, "language": args.language,
-                  "quality": args.quality}
+                  "quality": args.quality, "separation": args.separation, "asrModel": args.asr_model}
         if args.lyrics:
             with open(args.lyrics, encoding="utf-8-sig") as f:
                 params["lyrics"] = f.read()
@@ -116,6 +130,50 @@ def main(argv: list[str] | None = None) -> int:
             from .util import redact
 
             emit({"error": {"message": redact(str(e)), **({"code": e.code} if isinstance(getattr(e, "code", None), str) else {})}})
+            return 1
+    elif args.cmd == "transcribe":
+        import tempfile
+        import time
+        from pathlib import Path
+
+        from .audio import load_audio
+        from .transcribe import transcribe
+        from .util import Job
+
+        job = Job("cli-transcribe", lambda e: None)
+        t0 = time.monotonic()
+        path, separated, sep_sec = args.audio, not args.mix, None
+        with tempfile.TemporaryDirectory() as td:
+            if args.separate:
+                from .separate import separate
+
+                v, _i, model = separate(Path(path), Path(td), job, profile=args.profile)
+                sep_sec = round(time.monotonic() - t0, 1)
+                if v is None:
+                    emit({"error": {"message": "separation failed"}})
+                    return 1
+                path, separated = str(v), True
+            audio, sr = load_audio(path)
+            t1 = time.monotonic()
+            t = transcribe(audio, sr, separated=separated, language=None if args.language == "auto" else args.language,
+                           model=args.model, job=job)
+        out = t.to_json()
+        out["seconds"] = {"separation": sep_sec, "transcription": round(time.monotonic() - t1, 1)}
+        if args.out:
+            Path(args.out).write_text(t.lyrics, encoding="utf-8")
+        emit(out)
+    elif args.cmd == "separate":
+        import time
+        from pathlib import Path
+
+        from .device import accelerator_summary
+        from .separate import separate
+
+        t0 = time.monotonic()
+        v, i, model = separate(Path(args.audio), Path(args.out), None, profile=args.profile)
+        emit({"vocals": str(v) if v else None, "instrumental": str(i) if i else None, "model": model,
+              "seconds": round(time.monotonic() - t0, 1), "device": accelerator_summary()})
+        if v is None:
             return 1
     elif args.cmd == "suno-info":
         from .suno import suno_info
